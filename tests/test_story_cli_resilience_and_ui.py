@@ -288,32 +288,45 @@ class StoryResilienceTests(unittest.TestCase):
             self.assertIn("invalid Unity bundle header", res2.message)
 
     def test_audit_parallel_timeout_does_not_deadlock(self):
+        from threading import Event
+
         with tempfile.TemporaryDirectory() as td:
             tl = Path(td) / "tl"
             res = tl / "src" / "BepInEx" / "Translation" / "en" / "RedirectedResources"
             res.mkdir(parents=True)
             work = Path(td) / "work"
             paths = story_config.WorkflowPaths(translation_root=tl, work_dir=work)
-            audit = installed_bundles.Audit(paths, progress=lambda *_: None, workers=2, item_timeout=0.15)
             items = [
                 installed_bundles.Candidate(res / f"storydata_100000{i}.unity3d", Path(f"storydata_100000{i}.unity3d"),
                                             ADV, f"100000{i}", False, None)
                 for i in (1, 2)
             ]
 
-            def slow_first(item):
-                if item.sid == "1000001":
-                    time.sleep(3.0)
-                return bundle_integrity.Health(item, "OK", "a" * 64, 1, "", None, "", ())
+            # With one worker the second item is still pending when the first expires.
+            for workers in (1, 2):
+                with self.subTest(workers=workers):
+                    audit = installed_bundles.Audit(paths, progress=lambda *_: None,
+                                                    workers=workers, item_timeout=0.15)
+                    release = Event()
 
-            t0 = time.monotonic()
-            out = list(audit.parallel(
-                items, slow_first,
-                timeout_factory=lambda item, exc: bundle_integrity.Health(item, "CORRUPT", "", 0, str(exc), None, "", ()),
-            ))
-            self.assertLess(time.monotonic() - t0, 1.0)
-            self.assertEqual([r.status for r in out], ["CORRUPT", "OK"])
-            self.assertIn("PARSE_TIMEOUT", out[0].reason)
+                    def slow_first(item, gate=release):
+                        if item.sid == "1000001":
+                            gate.wait(3.0)
+                        return bundle_integrity.Health(item, "OK", "a" * 64, 1, "", None, "", ())
+
+                    t0 = time.monotonic()
+                    try:
+                        out = list(audit.parallel(
+                            items, slow_first,
+                            timeout_factory=lambda item, exc: bundle_integrity.Health(
+                                item, "CORRUPT", "", 0, str(exc), None, "", ()),
+                        ))
+                    finally:
+                        release.set()
+                    self.assertLess(time.monotonic() - t0, 1.0)
+                    self.assertEqual([r.item for r in out], items)
+                    self.assertEqual([r.status for r in out], ["CORRUPT", "OK"])
+                    self.assertIn("PARSE_TIMEOUT", out[0].reason)
 
     def test_kyouka_streaming_popen_timeout_and_stdout_cap(self):
         with tempfile.TemporaryDirectory() as td:
@@ -1192,6 +1205,22 @@ class StoryRev4HardeningAndQCTests(unittest.TestCase):
         )
         self.assertTrue(any(e.code == "extreme_stripping_slot" for e in errs))
 
+        for box, sources, level in (
+            (1, ("ありがとう", "ありがとうね"), "warning"),
+            (1, ("今日はいい天気だ", "明日も晴れるかな"), "error"),
+            (None, ("今日はいい天気だ", "明日も晴れるかな"), None),
+        ):
+            fields = [a | {"box": box} for a in _make_addr([(s, "") for s in sources])]
+            errors, warnings = story_qc.check_translation_qc(
+                {}, {"1": "Thanks!", "2": "Thanks!"}, fields, family=ADV, sid="1000001")
+            hits = [severity for severity, rows in (("error", errors), ("warning", warnings))
+                    for finding in rows if finding.code == "duplicate_multiline_slot"]
+            self.assertEqual(hits, [level] if level else [])
+        choice = _make_addr([(long_jp, "")])[0] | {"role": "choice"}
+        for value, rejected in (("OK!", False), ("Yes", False), ("X", True)):
+            errors, _ = story_qc.check_translation_qc({}, {"1": value}, [choice], family=ADV, sid="1000001")
+            self.assertEqual(any(e.code == "choice_length_mismatch" for e in errors), rejected)
+
         # Hard reject: intra-box duplicate slot across distinct JP lines.
         dup_addr = [{
             "rows": [0], "arg": 1, "box": 1, "segment": 0, "role": "dialogue",
@@ -1253,9 +1282,62 @@ class StoryRev4HardeningAndQCTests(unittest.TestCase):
             "episodes": [{"id": "1000001", "batch": "b01", "segment": "w01", "status": "Pending"}],
             "batches": [],
         }])
+        sentinel = story_dashboard.render_unified(
+            [{"run": "example", "note": "@LIVE_CONFIG@"}], live_config={"live": True, "token": "only-once"})
+        self.assertEqual(sentinel.count("only-once"), 1)
+        self.assertIn("@LIVE_CONFIG@", sentinel)
+        self.assertNotIn(' style="', html)
+        self.assertIn("collapsedBatches", html)
         self.assertIn("runUiState", html)
         self.assertIn("GitHub MCP (Not published yet", html)
         self.assertIn("Local Only", html)
+
+    def test_worker_fix_events_wire_echo_and_corrupt_seen(self):
+        fixes = []
+        self.assertEqual(story_worker.auto_fix("A・B… Hello !", fixes=fixes), "A·B... Hello!")
+        self.assertEqual([event["kind"] for event in fixes], ["latin_middot", "ellipsis", "punctuation"])
+        self.assertEqual(fixes[1]["after"], fixes[2]["before"])
+        with self.assertRaisesRegex(ValueError, "wire echo"):
+            story_worker._prepare_value({"text": "こんにちは"}, "Hello @v4")
+        with tempfile.TemporaryDirectory() as td:
+            path = story_worker._seen_file(Path(td))
+            seen = story_worker._load_seen(Path(td), "job")
+            for bad in ({"step": True}, {"batch_count": []}, {"spk_step": {"x": None}}):
+                story_worker.save(path, seen | bad)
+                with self.assertRaises(ValueError):
+                    story_worker._load_seen(Path(td), "job", reset=True)
+                self.assertEqual(story_worker.read(path), seen | bad)
+
+    def test_pre_cancel_and_output_folder_guards(self):
+        from threading import Event
+
+        event = Event()
+        event.set()
+        for mapper in (story_parallel.parallel_map, story_parallel.parallel_process_map):
+            with self.assertRaises(KeyboardInterrupt):
+                mapper([1, 2], abs, cancel_event=event)
+        self.assertEqual(story_config.validate_output_subdir("Auto//Misora"), "Auto/Misora")
+        for bad in ("C:folder", "//server/share", "Auto/../other", "/Auto"):
+            with self.assertRaises((ValueError, story_config.StoryError)):
+                story_config.validate_output_subdir(bad)
+
+    def test_dry_run_distinguishes_equal_and_conflicting_returns(self):
+        with tempfile.TemporaryDirectory() as td:
+            path = Path(td) / "local.json"
+            answer = {"version": 4, "lines": {"1": "Hello"}}
+            story_worker.save(path, answer)
+            lib = mock.Mock(installed=set())
+            lib._reply.return_value = path
+            lib.review.return_value = None, None, {}
+            record = {"bindings": {"1000001": {"file": "episode"}}, "exchange": True}
+            for reply, rc in ((answer, 0), (answer | {"lines": {"1": "Bye"}}, 2)):
+                lib._web_results.return_value = [("episode.json", json.dumps(reply).encode(), "main")]
+                with redirect_stdout(io.StringIO()) as out:
+                    code = story_dispatch._collect_dry_run(
+                        lib, "run", None, record, {"episode.json": "1000001"}, [], False, None)
+                self.assertEqual(code, rc)
+                self.assertIn(f"conflict {int(bool(rc))}", out.getvalue())
+            self.assertEqual(story_worker.read(path), answer)
 
     def test_worker_box_boundary_and_box_atomic_self_heal(self):
         # 1. Box-boundary windowing: must finish active box instead of splitting mid-box.
@@ -1265,6 +1347,8 @@ class StoryRev4HardeningAndQCTests(unittest.TestCase):
         }
         win = story_worker._window(lines, list(lines.keys()))
         self.assertEqual(len(win), 315)
+        with self.assertRaisesRegex(ValueError, "atomic window"):
+            story_worker._window({k: v | {"box": 1} for k, v in lines.items()}, list(lines))
         self.assertEqual(lines[win[-1]]["box"], 999)
 
         # 2. Box-atomic inline self-heal (1010500 #71-73 pattern) + 2nd-failure partial save.
@@ -1326,6 +1410,17 @@ class StoryRev4HardeningAndQCTests(unittest.TestCase):
             self.assertTrue(any(item[0] == "4" for item in ctx_row))
             b2 = next(r[1] for r in rows2 if r[0] == "batch")
 
+            checkpoint = root / "results" / ".ckpt_1010500.json"
+            original = checkpoint.read_bytes()
+            with redirect_stdout(io.StringIO()), mock.patch("sys.stderr", io.StringIO()):
+                story_worker.run_worker(root, {"batch": b2, "t": {"2": "日本語", "3": "[[G_M_2005]]"}})
+            partial = story_worker.read(checkpoint)
+            self.assertNotIn("box_staged", partial)
+            self.assertEqual(set(partial["isolated"]), {"3"})
+            self.assertEqual(partial["t"]["2"], "celebrating me")
+            self.assertEqual(partial["t"]["1"], "A sky full of blooming fireworks")
+            checkpoint.write_bytes(original)
+
             # 2nd attempt: #3 still fails -> valid siblings #1 & #2 MUST be saved, only #3 isolated!
             out3 = io.StringIO()
             with redirect_stdout(out3), mock.patch("sys.stderr", io.StringIO()):
@@ -1344,6 +1439,7 @@ class StoryRev4HardeningAndQCTests(unittest.TestCase):
             ckpt = json.loads((root / "results" / ".ckpt_1010500.json").read_text("utf-8"))
             self.assertNotIn("box_staged", ckpt)
             self.assertEqual(sorted(ckpt["t"].keys()), ["1", "2", "4"])
+            self.assertEqual(ckpt["t"]["2"], "in full bloom,")
             self.assertEqual(sorted(ckpt["isolated"].keys()), ["3"])
 
     def test_worker_inline_self_heal_handles_seven_bracket_errors(self):

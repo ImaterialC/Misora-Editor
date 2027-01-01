@@ -490,6 +490,8 @@ class LipSyncOthersDocument:
 
     def restore_state(self, state: Sequence[Tuple[int, str]]) -> None:
         state = tuple(state)
+        if len({uid for uid, _ in state}) != len(state):
+            raise ValueError("Duplicate LipSyncOthers row UID.")
         if len(state) != len(self.all_records) or any(
             uid != rec.uid for (uid, _), rec in zip(state, self.all_records)
         ):

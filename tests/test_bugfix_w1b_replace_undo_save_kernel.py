@@ -5,6 +5,7 @@ instantiate a Tk root or toplevel widget, so the suite is runnable on a display-
 """
 from __future__ import annotations
 
+import ntpath
 import queue
 import tempfile
 import unittest
@@ -647,12 +648,13 @@ class TestBugfixW1BReplaceUndoSaveKernel(unittest.TestCase):
                     getattr(app, "on_redo" if action == "redo" else "on_undo")()
                     restore.assert_not_called()
                     journal_state = app.undo_journal._get_state(str(app.current_file_path))
-                    # pop_undo/pop_redo leaves the half-applied op on the opposite
-                    # stack; the failure guard must not transfer it back again.
-                    if action == "undo":
-                        self.assertEqual([o.label for o in journal_state.redo_stack], ["two-delta operation"])
-                    else:
-                        self.assertEqual([o.label for o in journal_state.undo_stack], ["two-delta operation"])
+                    # Wave 4 (S04-B21): incomplete compensation quarantines the half-applied
+                    # op off both stacks and invalidates saved_revision until reconciliation.
+                    self.assertEqual(journal_state.undo_stack, [])
+                    self.assertEqual(journal_state.redo_stack, [])
+                    self.assertEqual([o.label for o in journal_state.quarantined_ops], ["two-delta operation"])
+                    self.assertIsNone(journal_state.saved_revision)
+                    self.assertFalse(app.undo_journal.is_clean(str(app.current_file_path)))
                     self.assertIn("rollback failed", app.set_status.call_args.args[0].lower())
 
     def test_06_on_save_uses_canonical_matched_key_for_case_variant_open_documents(self):
@@ -1767,6 +1769,338 @@ class TestV155LocalAdvHostKernel(TestV154NativeAdvEditing):
                 self.assertTrue(ok, msg)
                 self.assertEqual(dest.read_bytes(), b"BUNDLE_BYTES")
             app._sync_modified_boxes_to_xuat.assert_not_called()
+
+
+class TestWave4DesktopCoreKernels(unittest.TestCase):
+    """Focused headless regressions for Wave 4 (S04-B01..B23) without real Tk roots."""
+
+    def _make_base_app(self, root: Path):
+        app = TestBugfixW1BReplaceUndoSaveKernel._make_app(self, root)
+        app._active_doc_lifetime_id = "life-1"
+        app._widget_owners = {
+            "dialogue": None, "continuous": None, "box0": None,
+            "quick_edit": None, "speaker": None, "subtitle": None,
+        }
+        app._widget_owner_meta = {}
+        app._selected_boxes = set()
+        app._locked_boxes = set()
+        app._original_metadata_by_path = {}
+        app._raw_edit_mode = False
+        app._is_glossary_armed = Mock(return_value=False)
+        app._guard_save_plain_text_xu003 = Mock(return_value=True)
+        app._guard_save_story_xu003 = Mock(return_value=True)
+        return app
+
+    def test_w4a_bulk_text_undo_redo_conflict_compensation_and_legacy_refusal(self):
+        """S04-B01/B08: Bulk text Undo/Redo enforces SHA preflight, live-preimage rollback, and ownership-aware compensation."""
+        from core.text_encoding import ExternalFileModifiedError, write_atomic_encoded
+        from core.undo_journal import BulkFileDelta
+
+        with tempfile.TemporaryDirectory(prefix="misora_w4a_") as td:
+            root = Path(td)
+            f1 = (root / "a.txt").resolve()
+            f2 = (root / "b.txt").resolve()
+            f1.write_bytes(b"old one\r\n")
+            f2.write_bytes(b"old two\r\n")
+            app = self._make_base_app(root)
+            app.current_file_path = f1
+            app.scope_var.set("folder")
+            app.folder_path_var.set(str(root))
+            app.undo_journal.set_active_file(str(f1))
+            app.open_documents = {
+                f1: {"doc": None, "encoding": "utf-8", "has_bom": False, "newline": "\r\n",
+                     "dirty": False, "plain_text": "old one\r\n", "saved_text": "old one\r\n",
+                     "source_fingerprint": misora.compute_file_fingerprint(f1)},
+                f2: {"doc": None, "encoding": "utf-8", "has_bom": False, "newline": "\r\n",
+                     "dirty": False, "plain_text": "old two\r\n", "saved_text": "old two\r\n",
+                     "source_fingerprint": misora.compute_file_fingerprint(f2)},
+            }
+
+            with patch.object(misora.messagebox, "askyesno", return_value=True), \
+                 patch.object(misora.messagebox, "showinfo", return_value=None):
+                app.on_replace_all()
+
+            self.assertEqual(f1.read_bytes(), b"new one\r\n")
+            self.assertEqual(f2.read_bytes(), b"new two\r\n")
+
+            # 1) External edit on f2 before Undo -> refused with zero writes and stacks intact
+            f2.write_bytes(b"external edit\r\n")
+            app.on_undo()
+            self.assertEqual(f1.read_bytes(), b"new one\r\n")
+            self.assertEqual(f2.read_bytes(), b"external edit\r\n")
+            self.assertEqual(app.undo_journal.get_undo_depth(f1), 1)
+            self.assertEqual(app.undo_journal.get_redo_depth(f1), 0)
+
+            # Restore f2 to post-replace bytes -> Undo -> Redo round-trip succeeds exactly
+            f2.write_bytes(b"new two\r\n")
+            app.on_undo()
+            self.assertEqual(f1.read_bytes(), b"old one\r\n")
+            self.assertEqual(f2.read_bytes(), b"old two\r\n")
+            app.on_redo()
+            self.assertEqual(f1.read_bytes(), b"new one\r\n")
+            self.assertEqual(f2.read_bytes(), b"new two\r\n")
+
+            # 2) f2 fails mid-Undo AND a third party edits f1 during compensation -> f1 external edit preserved & op quarantined
+            real_write = misora.write_atomic_utf8
+            writes = {"n": 0}
+
+            def _fail_second_and_race_first(path, content, **kwargs):
+                writes["n"] += 1
+                if writes["n"] == 1:
+                    real_write(path, content, **kwargs)
+                    return
+                f1.write_bytes(b"third party won\r\n")
+                raise OSError("f2 write failure")
+
+            with patch.object(misora, "write_atomic_utf8", side_effect=_fail_second_and_race_first), \
+                 patch.object(misora.messagebox, "showerror", return_value=None):
+                app.on_undo()
+
+            self.assertEqual(f1.read_bytes(), b"third party won\r\n")
+            self.assertTrue(app.open_documents[f1]["stale_disk_diverged"])
+            self.assertTrue(app.undo_journal.has_quarantined_ops(f1))
+            self.assertFalse(app.undo_journal.is_clean(f1))
+
+            # 3) Ambiguous legacy text BulkFileDelta without file_digests is refused
+            legacy_delta = BulkFileDelta("legacy", [(str(f2), "old two\r\n", "new two\r\n")])
+            self.assertFalse(app._apply_delta(legacy_delta, reverse=True, refresh_ui=False))
+
+            # 4) Conditional write_atomic_encoded rejects mismatched expected_source_sha256
+            with self.assertRaises(ExternalFileModifiedError):
+                write_atomic_encoded(f2, "other", expected_source_sha256="0" * 64)
+
+    def test_w4b_flush_gate_structural_snapshot_rollback_and_prune_mixed_bulk(self):
+        """S04-B02/B12/B21/B22: Failed flush blocks Undo, sync_manager error rolls back snapshot delta, prune_file drops whole mixed BulkFileDelta."""
+        from core.story_ast import BoxSnapshot
+        from core.undo_journal import BoxSnapshotReplaceDelta, BulkFileDelta
+
+        with tempfile.TemporaryDirectory(prefix="misora_w4b_") as td:
+            root = Path(td)
+            fp = (root / "story.v2.txt").resolve()
+            other = (root / "other.txt").resolve()
+            doc = StoryDocument([Record(cmd_id=6, cmd_name="print", args=["Peco", "Orig"])])
+            app = self._make_base_app(root)
+            app.current_file_path = fp
+            app.current_doc = doc
+            app.open_documents = {
+                fp: {"doc": doc, "dirty": False, "locked_box_uids": set(),
+                     "original_jp_by_uid": {doc.boxes[0].uid: "OrigJP"}, "modified_box_uids": set()}
+            }
+            app._original_jp_by_uid = {doc.boxes[0].uid: "OrigJP"}
+            app._ensure_delta_target_active = Mock(return_value=True)
+            app._resync_box_indices_from_uids = Mock()
+            app.undo_journal.set_active_file(str(fp))
+
+            # 1) Failed active flush blocks on_undo before popping stack
+            snap_old = BoxSnapshot("Peco", "", "print", ["Orig"])
+            snap_new = BoxSnapshot("Peco", "", "print", ["New"])
+            delta = BoxSnapshotReplaceDelta(0, snap_old, snap_new, file_path=str(fp))
+            app.undo_journal.record(delta, label="Replace Box")
+            app._flush_active_widget = Mock(return_value=False)
+            app.on_undo()
+            self.assertEqual(app.undo_journal.get_undo_depth(fp), 1)
+
+            # 2) sync_manager.register_jp_key failure inside BoxSnapshotReplaceDelta rolls back AST + metadata
+            sync_mgr = Mock()
+            sync_mgr.unregister_jp_keys = Mock()
+            sync_mgr.register_jp_key = Mock(side_effect=[RuntimeError("sync boom"), None])
+            app.sync_manager = sync_mgr
+            with self.assertRaises(RuntimeError):
+                app._apply_delta(delta, reverse=False, refresh_ui=False)
+            self.assertEqual(doc.boxes[0].clean_text, "Orig")
+            self.assertIn(doc.boxes[0].uid, app._original_jp_by_uid)
+
+            # 3) prune_file(other) drops whole mixed BulkFileDelta from fp's stack (never partial)
+            app.undo_journal.record(BulkFileDelta("Bulk", [(str(fp), "a", "b"), (str(other), "c", "d")]))
+            app.undo_journal.prune_file(str(other))
+            state = app.undo_journal._get_state(str(fp))
+            self.assertFalse(any(isinstance(d, BulkFileDelta) for op in state.undo_stack for d in op.deltas))
+
+    def test_w4c_render_ownership_continuous_speaker_folder_and_case_aliases(self):
+        """S04-B03/B09/B10/B11/B19/B20: Partial render unowned, cross-box fallback removed, speaker error returns False, folder count/scope guarded."""
+        with tempfile.TemporaryDirectory(prefix="misora_w4c_") as td:
+            root = Path(td)
+            fp = (root / "Story.txt").resolve()
+            doc = StoryDocument([
+                Record(cmd_id=6, cmd_name="print", args=["Peco", "Box1"]),
+                Record(cmd_id=6, cmd_name="print", args=["Kokkoro", "Box2"]),
+            ])
+            app = self._make_base_app(root)
+            app.current_file_path = fp
+            app.current_doc = doc
+            app.current_box_idx = 0
+
+            # 1) S04-B10: Cross-box mismatch rejected even if widget.edit_modified() is True
+            class _ModText(_Text):
+                def edit_modified(self, *_a):
+                    return True
+            app.txt_dialogue = _ModText("Box1 edited")
+            app._stamp_widget_owner("dialogue", app._expected_widget_owner("dialogue"))
+            self.assertTrue(app._widget_owner_matches("dialogue"))
+            app.current_box_idx = 1
+            self.assertFalse(app._widget_owner_matches("dialogue"))
+
+            # 2) S04-B09: Speaker commit exception in _flush_active_widget returns False
+            app.current_box_idx = 0
+            app.entry_speaker = object()
+            app.focus_get = Mock(return_value=app.entry_speaker)
+            app._is_widget_in_speaker_popup = Mock(return_value=False)
+            app._close_speaker_autocomplete = Mock()
+            app.speaker_var = _Value("NewSpeaker")
+            app.is_box_locked = Mock(return_value=False)
+            app._stamp_widget_owner("speaker", app._expected_widget_owner("speaker"))
+            app._commit_speaker_edit = Mock(side_effect=RuntimeError("speaker boom"))
+            with patch.object(misora.messagebox, "showerror", return_value=None):
+                self.assertFalse(app._flush_active_widget())
+
+            # 3) S04-B11: Compiled/disabled txt_continuous is never flushed
+            app.current_doc = None
+            app.var_continuous_view.set(True)
+            app.var_preview_compiled.set(True)
+            app.txt_continuous = _Text("compiled view")
+            app.focus_get = Mock(return_value=None)
+            app._commit_widget_edit = Mock()
+            self.assertTrue(app._flush_active_widget())
+            app._commit_widget_edit.assert_not_called()
+
+            # 4) S04-B19: _save_active_document_state resolves Windows case alias
+            upper_k = Path(str(fp).upper())
+            app.open_documents = {upper_k: {"dirty": False, "plain_text": ""}}
+            app.current_file_path = Path(str(fp).lower())
+            app._plain_text_content = "updated"
+            app.is_dirty = True
+            app._save_active_document_state = misora.MisoraApp._save_active_document_state.__get__(app)
+            with patch.object(misora.os.path, "normcase", ntpath.normcase):
+                app._save_active_document_state()
+            self.assertTrue(app.open_documents[upper_k]["dirty"])
+            self.assertEqual(app.open_documents[upper_k]["plain_text"], "updated")
+
+            # 5) S04-B20: _process_opened_folder keeps scope unchanged when 0 files open
+            (root / "one.txt").write_text("x", encoding="utf-8")
+            (root / "two.txt").write_text("y", encoding="utf-8")
+            app.scope_var.set("project")
+            app._sync_scope_widgets = Mock()
+            app._save_user_prefs = Mock()
+            app._check_batch_safety = Mock(return_value=True)
+            app.open_file = Mock(return_value=False)
+            with patch.object(misora.messagebox, "askyesnocancel", return_value=True):
+                app._process_opened_folder(root, source_label="Test")
+            self.assertEqual(app.scope_var.get(), "project")
+
+    def test_w4d_text_conflict_cache_miss_bookkeeping_raw_and_cut(self):
+        """S04-B05/B06/B07/B15/B16/B17: Text conflict preflight, strict cache-miss recovery, isolated bookkeeping, Raw/Cut rollback."""
+        with tempfile.TemporaryDirectory(prefix="misora_w4d_") as td:
+            root = Path(td)
+            fp = (root / "notes.txt").resolve()
+            fp.write_bytes(b"\xef\xbb\xbfhello\r\n")
+            app = self._make_base_app(root)
+            app.current_file_path = fp
+            app.current_doc = None
+            app.is_bundle_file = False
+            app.txt_dialogue = _Text("edited")
+            app.txt_continuous = _Text("")
+            app.var_continuous_view.set(False)
+            app.var_preview_compiled.set(False)
+            app._get_backup_dir.return_value = None
+
+            # 1) S04-B17: Cache miss recovers BOM/CRLF strictly; missing source on cache miss refuses save
+            app.open_documents = {}
+            self.assertTrue(app.on_save())
+            self.assertEqual(fp.read_bytes(), b"\xef\xbb\xbfedited")
+
+            missing_fp = (root / "missing.txt").resolve()
+            app.current_file_path = missing_fp
+            with patch.object(misora.messagebox, "showerror", return_value=None):
+                self.assertFalse(app.on_save())
+            self.assertFalse(missing_fp.exists())
+
+            # 2) S04-B05: External text edit prompts Cancel/Overwrite; Overwrite binds to reviewed version
+            app.current_file_path = fp
+            init_fp = misora.compute_file_fingerprint(fp)
+            app.open_documents = {
+                fp: {"doc": None, "encoding": "utf-8", "has_bom": True, "newline": "\r\n",
+                     "dirty": True, "plain_text": "edited", "saved_text": "edited",
+                     "source_fingerprint": init_fp}
+            }
+            fp.write_bytes(b"\xef\xbb\xbfexternal\r\n")
+            with patch.object(misora.messagebox, "askyesnocancel", return_value=None):
+                self.assertFalse(app.on_save())
+            self.assertEqual(fp.read_bytes(), b"\xef\xbb\xbfexternal\r\n")
+
+            # 3) S04-B15: Preflight exception restores stale_disk_diverged
+            app.open_documents[fp]["stale_disk_diverged"] = True
+            app._handle_stale_disk_diverged_before_save = Mock(side_effect=RuntimeError("preflight boom"))
+            with patch.object(misora.messagebox, "showerror", return_value=None):
+                self.assertFalse(app.on_save())
+            self.assertTrue(app.open_documents[fp]["stale_disk_diverged"])
+            app._handle_stale_disk_diverged_before_save = misora.MisoraApp._handle_stale_disk_diverged_before_save.__get__(app)
+            app.open_documents[fp]["stale_disk_diverged"] = False
+
+            # 4) S04-B16: Post-write bookkeeping error does NOT report Save Failed
+            app.open_documents[fp]["source_fingerprint"] = misora.compute_file_fingerprint(fp)
+            app._record_saved_checkpoint = Mock(side_effect=RuntimeError("cp boom"))
+            with patch.object(misora.messagebox, "showerror", return_value=None) as err_box:
+                self.assertTrue(app.on_save())
+                err_box.assert_not_called()
+
+            # 5) S04-B06 & S04-B07: Raw entry blocks on failed flush; save_project preserves dirty raw draft on Cancel; cut rolls back on journal error
+            doc = StoryDocument([Record(cmd_id=6, cmd_name="print", args=["Peco", "Hello"])])
+            app.current_doc = doc
+            app.txt_raw = _Text("#!priconne-story\nprint#6\nPeco\nChanged\n")
+            app._flush_active_widget = Mock(return_value=False)
+            app._raw_edit_mode = False
+            app.on_enter_raw_edit_mode()
+            self.assertFalse(app._raw_edit_mode)
+
+            app._raw_edit_mode = True
+            app._flush_active_widget = Mock(return_value=True)
+            with patch.object(misora.messagebox, "askyesnocancel", return_value=None):
+                self.assertFalse(app.save_project(root / "proj.misora"))
+            self.assertTrue(app._raw_edit_mode)
+
+            app._selected_boxes = {0}
+            app.is_box_locked = Mock(return_value=False)
+            app.on_box_copy = Mock(return_value=True)
+            app._resync_box_indices_from_uids = Mock()
+            app.sync_manager = Mock()
+            app.undo_journal.record = Mock(side_effect=RuntimeError("journal boom"))
+            app.on_box_cut()
+            self.assertEqual(len(doc.boxes), 1)
+            app.sync_manager.unregister_jp_keys.assert_not_called()
+
+    def test_w4e_prescan_base_exception_and_grab_failure_cleanup(self):
+        """S04-B23: Worker BaseException does not hang run_scan; _wait cleans up on grab_set TclError."""
+        import tkinter as tk
+        from ui import replace_prescan_dialog as prescan
+
+        class _CustomBase(BaseException):
+            pass
+
+        parent = SimpleNamespace(_test_bypass_dialogs=True)
+        with self.assertRaises(_CustomBase):
+            prescan.run_scan(parent, lambda _stopped: (_ for _ in ()).throw(_CustomBase("boom")))
+
+        # Verify _wait cleans up window and restores prior grab when grab_set raises TclError
+        prev_grab = Mock()
+        prev_grab.winfo_exists.return_value = True
+        fake_parent = Mock()
+        fake_parent.grab_current.return_value = prev_grab
+        fake_parent.winfo_rootx.return_value = 0
+        fake_parent.winfo_rooty.return_value = 0
+        fake_parent.winfo_width.return_value = 800
+        fake_parent.winfo_height.return_value = 600
+
+        fake_win = Mock()
+        fake_win.winfo_reqwidth.return_value = 200
+        fake_win.winfo_reqheight.return_value = 100
+        fake_win.winfo_exists.return_value = True
+        fake_win.grab_set.side_effect = tk.TclError("grab failed")
+        cancelled = []
+        with self.assertRaises(tk.TclError):
+            prescan._wait(fake_parent, fake_win, lambda: cancelled.append(True), Mock())
+        self.assertEqual(cancelled, [True])
+        fake_win.destroy.assert_called()
+        prev_grab.grab_set.assert_called_once()
 
 
 if __name__ == "__main__":

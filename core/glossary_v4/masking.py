@@ -59,7 +59,7 @@ _PROTECTED_SPAN_RE_V1 = re.compile(
     r"|\\n|\r\n|\r|\n|%3D",
     re.IGNORECASE,
 )
-PROTECTED_SPAN_RE = re.compile(
+_PROTECTED_SPAN_RE_V2 = re.compile(
     _PROTECTED_SPAN_RE_V1.pattern + r"|\[color(?:=|\ue000)[^\]\r\n]*\]|\[/color\]",
     _PROTECTED_SPAN_RE_V1.flags,
 )
@@ -78,10 +78,16 @@ _STRUCTURAL_PROTECTED_RE_V1 = re.compile(
     r"|\\n|\r\n|\r|\n",
     re.IGNORECASE,
 )
-STRUCTURAL_PROTECTED_RE = re.compile(
+_STRUCTURAL_PROTECTED_RE_V2 = re.compile(
     _STRUCTURAL_PROTECTED_RE_V1.pattern + r"|\[color(?:=|%3D|\ue000)[^\]\r\n]*\]|\[/color\]",
     _STRUCTURAL_PROTECTED_RE_V1.flags,
 )
+# Preserve the entire URL, stopping before markup, explicit breaks or
+# surrounding dialogue punctuation. Keep internal query punctuation.
+_URL = r"""|https?://[^\s\\<>\[\]{}"「」『』。、！？（）]+(?<![.,!?:;'…)])"""
+PROTECTED_SPAN_RE = re.compile(_PROTECTED_SPAN_RE_V2.pattern + _URL, re.IGNORECASE)
+STRUCTURAL_PROTECTED_RE = re.compile(_STRUCTURAL_PROTECTED_RE_V2.pattern + _URL, re.IGNORECASE)
+
 KATAKANA_STUTTER_RE = re.compile(r"([ァ-ヶ]{1,2})[ーッっ]?([、・… \t\u3000]+)$")
 _SINGLE_KANJI_RE = re.compile(r"[\u3400-\u4dbf\u4e00-\u9fff\u3005]")
 KISHI_STUTTER_RE = re.compile(r"(?:^|[\s「『（(。！？!?…　]|\\n)き[、・…]+$")
@@ -206,7 +212,9 @@ def _avoid_pattern_for_entry(term: str, entry: Dict[str, Any]) -> re.Pattern[str
 class GlossaryPlaceholderEngine:
     """Per-snapshot indexes shared across segments of one assignment."""
 
-    def __init__(self, snapshot: Snapshot, *, protected_span_re: re.Pattern[str] | None = None) -> None:
+    def __init__(self, snapshot: Snapshot, *, protected_span_re: re.Pattern[str] | None = None,
+                 structural_re: re.Pattern[str] = STRUCTURAL_PROTECTED_RE) -> None:
+        self.structural_re = structural_re
         self.protected_span_re = protected_span_re or PROTECTED_SPAN_RE
         self.entries_by_id = {row["id"]: row for name in DOMAINS for row in snapshot.domain(name)}
         self.active_entries = tuple(row for row in self.entries_by_id.values()
@@ -724,8 +732,8 @@ class GlossaryPlaceholderEngine:
         fixed_en, applied_fixes = self._auto_fix_avoid_restored(restored, audit_ids)
         if applied_fixes:
             norm_fixed = re.sub(r"\\n|\r\n|\r|\n", " ", fixed_en)
-            pre_spans = [m.group(0) for m in STRUCTURAL_PROTECTED_RE.finditer(restored)]
-            fix_spans = [m.group(0) for m in STRUCTURAL_PROTECTED_RE.finditer(fixed_en)]
+            pre_spans = [m.group(0) for m in self.structural_re.finditer(restored)]
+            fix_spans = [m.group(0) for m in self.structural_re.finditer(fixed_en)]
             if (
                 len(fixed_en) <= MAX_TRANSLATION
                 and not ("=" in fixed_en and "=" not in restored)
@@ -820,7 +828,7 @@ class GlossaryPlaceholderEngine:
                     candidates.append((s, e, rec, int(eid), str(entry.get("jp") or "")))
         if not candidates:
             return restored, []
-        protected = [(m.start(), m.end()) for m in STRUCTURAL_PROTECTED_RE.finditer(restored)]
+        protected = [(m.start(), m.end()) for m in self.structural_re.finditer(restored)]
         candidates.sort(key=lambda item: (-(item[1] - item[0]), item[0]))
         chosen: List[Tuple[int, int, str, int, str]] = []
         for s, e, rec, eid, jp in candidates:

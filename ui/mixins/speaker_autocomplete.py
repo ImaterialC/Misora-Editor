@@ -397,7 +397,10 @@ class SpeakerAutocompleteMixin:
                 getattr(self, "replace_entry", None),
                 getattr(self, "txt_box0_summary", None),
             )
-            if cur_focus is not None and cur_focus in active_editors:
+            if cur_focus is not None and (cur_focus in active_editors or
+                    (cur_focus is not self.entry_speaker and
+                     getattr(cur_focus, "winfo_class", lambda: "")() in
+                     ("Text", "Entry", "TEntry", "TCombobox", "Spinbox", "TSpinbox"))):
                 return
             if not hasattr(self, "entry_speaker") or not self.entry_speaker.winfo_exists():
                 return
@@ -406,9 +409,6 @@ class SpeakerAutocompleteMixin:
             try:
                 self.entry_speaker.focus_force()
                 self.entry_speaker.icursor("end")
-                upd = getattr(self, "update", None)
-                if callable(upd):
-                    upd()
             except Exception:
                 pass
         finally:

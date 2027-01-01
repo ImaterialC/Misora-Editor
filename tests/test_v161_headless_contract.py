@@ -85,6 +85,16 @@ class TestV161Batch3Mecab02AndQ18(unittest.TestCase):
         self.assertIn("wakati", modern.to_dict())
         self.assertIn("ruby_scope", modern.to_dict())
 
+    def test_preview_reset_and_nested_ruby_keep_base_text(self):
+        from ui.preview_ruby import parse_preview_ruby
+
+        line, = parse_preview_ruby("[color=#ff0000][b]A[/][c]123456[/c]B[-]C[rub:o][rub:i]D[/rub][/rub]{1}")
+        runs = [run for cell in line for run in cell.runs]
+        self.assertEqual("".join(run.text for run in runs), "ABCD{1}")
+        self.assertEqual([run.style.color for run in runs[:3]], ["#ff0000", "#123456", None])
+        self.assertFalse(runs[1].style.bold)
+        self.assertEqual([cell.reading for cell in line if cell.reading], ["o"])
+
     def test_formatter_and_preview_ruby_pure_parse(self):
         from ui.preview_ruby import parse_preview_ruby
 
@@ -190,6 +200,107 @@ class TestV161Batch6Perf01XuatAndSearch(unittest.TestCase):
             self.assertTrue(engine.invalidate_path(target))
             res3 = engine.search_directory(text_root, opts)
             self.assertEqual(len(res3), 11)
+
+
+class WaveOneConsumerGuards(unittest.TestCase):
+    def test_stale_selected_doc_blocks_both_scopes(self):
+        from core.inject_workflow import OpenDocDescriptor, build_inject_plan
+
+        doc = OpenDocDescriptor(Path("a.unity3d"), True, "story", True, True, True)
+        for scope in ("current", "all_dirty"):
+            plan = build_inject_plan([doc], scope=scope, mode="in_place", dest_dir=None)
+            self.assertFalse(plan.can_execute)
+            self.assertIn("stale", plan.blocking_reason)
+
+    def test_single_color_close(self):
+        from core.installed_bundles import hazards
+
+        self.assertEqual(list(hazards("[color=#ffffff]text[-]")), [])
+        self.assertTrue(list(hazards("[color=#ffffff]text[-][-]")))
+
+    def test_sibling_deadline_and_worker_exception_abort_before_publish(self):
+        from unittest.mock import Mock, patch
+        from core import installed_bundles as ib
+
+        for expired in (False, True):
+            audit = SimpleNamespace(cancelled=False, workers=2, item_timeout=1, progress=Mock())
+            first, second = Mock(), Mock()
+            second.result.side_effect = RuntimeError("parse error")
+            with (
+                patch.object(ib, "ThreadPoolExecutor") as factory,
+                patch.object(ib, "wait", return_value=({second}, {first})),
+                patch.object(ib.time, "monotonic", side_effect=[0, 0.5, 1.1 if expired else 0.6]),
+            ):
+                pool = factory.return_value
+                pool.submit.side_effect = [first, second]
+                with self.assertRaises(TimeoutError if expired else RuntimeError):
+                    list(ib.Audit.parallel(audit, ["a", "b"], str))
+                pool.shutdown.assert_called_once_with(wait=False, cancel_futures=True)
+            first.cancel.assert_called_once()
+            if expired:
+                second.result.assert_not_called()
+            audit.progress.assert_not_called()
+
+    def test_duplicate_media_rows_and_invalid_timestamps(self):
+        from core.subtitle_doc import SubtitleDocument, canonical_f32
+        from core.lipsync_others import LipSyncOthersDocument
+
+        for value in (True, "1.0", float("inf"), float("nan")):
+            with self.assertRaises(ValueError):
+                canonical_f32(value)
+        name = "movie_123456789"
+        tree = {"m_Name": name, "recordList": [
+            {"text": "cue", "startTime": 0.0, "endTime": 1.0, "extra": 42},
+        ]}
+        doc = SubtitleDocument.from_typetree(tree, asset_name=name)
+        row = doc.rows[0]
+        with self.assertRaises(ValueError):
+            doc.replace_rows([row, row])
+        self.assertIs(doc.rows[0], row)
+        self.assertEqual(doc.to_typetree(), tree)
+        rows = [SimpleNamespace(uid=1, lines=text) for text in ("first", "second")]
+        with self.assertRaises(ValueError):
+            LipSyncOthersDocument.restore_state(SimpleNamespace(all_records=rows), [(1, "a"), (1, "b")])
+        self.assertEqual([r.lines for r in rows], ["first", "second"])
+
+    def test_raw_navigation_and_mirror_stop_on_failed_flush(self):
+        from unittest.mock import Mock
+        from ui.kernels.adv_host_kernel import _refresh_quick_edit_pane
+        from ui.mixins.bottom_dock import BottomDockMixin
+
+        flush = Mock(return_value=False)
+        app = SimpleNamespace(_bottom_tab="quick_edit", _qe_session={"dirty": True},
+                              _flush_quick_edit_session=flush)
+        BottomDockMixin._switch_bottom_tab(app, "raw")
+        self.assertEqual(app._bottom_tab, "quick_edit")
+        app._bottom_tab = "raw"
+        _refresh_quick_edit_pane(app)
+        flush.assert_called_with(sync_from_widget=False)
+        self.assertTrue(app._qe_session["dirty"])
+
+    def test_quick_edit_ignores_inactive_or_stale_previous_box(self):
+        from unittest.mock import Mock
+        from ui.kernels.adv_host_kernel import _flush_quick_edit_session
+
+        doc = SimpleNamespace(boxes=[SimpleNamespace(uid=1), SimpleNamespace(uid=2)])
+        widget = Mock()
+        app = SimpleNamespace(current_doc=doc, current_box_idx=1, txt_quick_edit=widget,
+                              _qe_seg_widgets=[widget], _qe_session={"doc": doc, "box_uid": 1, "dirty": False})
+        for tab, stale in (("raw", False), ("raw", True), ("quick_edit", True)):
+            app._bottom_tab, app._qe_stale = tab, stale
+            self.assertTrue(_flush_quick_edit_session(app, sync_from_widget=True))
+        widget.get.assert_not_called()
+        app._qe_stale = False
+        self.assertFalse(_flush_quick_edit_session(app, sync_from_widget=True))
+
+    def test_field_defaults_stay_local(self):
+        from core.adv_commands import BoxAdvState, SegmentAdvState, TEXT_SIZE, CHANGE_WINDOW, TEXT_SPACING_Y
+
+        segment = SegmentAdvState(1, (), False, False)
+        box = BoxAdvState(0, (segment,), (), ())
+        self.assertEqual(box.field(TEXT_SIZE), "Default (~23)")
+        self.assertEqual(box.field(CHANGE_WINDOW), "Default (~Normal)")
+        self.assertEqual(box.field(TEXT_SPACING_Y), "Unknown")
 
 
 if __name__ == "__main__":

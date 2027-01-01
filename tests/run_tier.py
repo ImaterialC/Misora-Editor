@@ -1,8 +1,8 @@
 """Risk-tiered unittest runner for Misora Editor.
 
 Tiers:
-- Tier 0 (smoke-only): config defaults, icons/visual assets, docs, launchers,
-  and version-only bumps (__init__.py). Compile + hygiene + JSON/asset smoke
+- Tier 0 (smoke-only): config defaults, icons/visual assets, docs and launchers.
+  Compile + hygiene + JSON/asset smoke
   run in CI; unit tests are skipped.
 - Tier 1 (core safety): architecture boundary guards, core data/binary/AST/XUAT
   integrity, Undo/Replace/Save kernels, security hardening, CSIF codec, Unicode
@@ -64,13 +64,6 @@ TIER2_MODULES: tuple[str, ...] = (
     "tests.test_bugfix_w3a_ui_shell_codec",
 )
 
-_TIER1_EXACT: frozenset[str] = frozenset(
-    {
-        "requirements.txt",
-        "tools/release/requirements.txt",
-    }
-)
-
 _TIER0_PREFIXES: tuple[str, ...] = (
     "docs/",
     "assets/",
@@ -95,7 +88,6 @@ _TIER0_SUFFIXES: tuple[str, ...] = (
 
 _TIER0_EXACT: frozenset[str] = frozenset(
     {
-        "__init__.py",
         "misora_config.default.json",
         "LICENSE",
         ".gitignore",
@@ -116,8 +108,7 @@ _TIER2_PREFIXES: tuple[str, ...] = (
     "core/translation_inspector.py",
     "core/installed_bundles.py",
     "core/mtl_",
-    "core/atlas_",
-    "core/mecab_",
+    "core/mecab/",
     "core/ruler_tiers.py",
     "core/adv_",
     "core/original_snapshot.py",
@@ -138,6 +129,12 @@ _TIER2_PREFIXES: tuple[str, ...] = (
 
 _TIER2_EXACT: frozenset[str] = frozenset(
     {
+        "__init__.py",
+        "misora.py",
+        "core/search_engine.py",
+        "core/inject_workflow.py",
+        "tools/generate_symbol_index.py",
+        ".github/workflows/release.yml",
         ".github/workflows/ci-headless.yml",
         "tests/run_tier.py",
     }
@@ -152,7 +149,7 @@ def classify_path(raw_path: str) -> int:
         path = path[2:]
     if not path:
         return 0
-    if path in _TIER1_EXACT:
+    if Path(path).name.lower().startswith("requirements") and path.lower().endswith(".txt"):
         return 1
     if (
         path in _TIER0_EXACT
@@ -172,7 +169,7 @@ def detect_changed_files(base: str | None) -> list[str] | None:
         candidates.append(["git", "diff", "--name-only", f"{cleaned_base}...HEAD"])
         candidates.append(["git", "diff", "--name-only", cleaned_base, "HEAD"])
     else:
-        candidates.append(["git", "diff", "--name-only", "HEAD~1", "HEAD"])
+        return None
 
     for cmd in candidates:
         try:
@@ -189,9 +186,15 @@ def detect_changed_files(base: str | None) -> list[str] | None:
 def resolve_tier(requested: str, base: str | None) -> tuple[str, list[str] | None]:
     if requested != "auto":
         return requested, None
+    # A docs/index push can be the first successful run for an untagged release.
+    if os.environ.get("RELEASE_PUSH") == "true":
+        from tools.release import git, read_repo_version
+        tag = "v" + read_repo_version()
+        if git("tag", "--list", tag) != tag:
+            return "2", None
     changed = detect_changed_files(base)
     if not changed:
-        return "1", None
+        return "2", None
     level = max(classify_path(p) for p in changed)
     return str(level), changed
 
@@ -238,7 +241,7 @@ def main(argv: list[str] | None = None) -> int:
     if tier == "0":
         print(
             "[run_tier] Tier 0 (smoke-only): skipping unit tests for "
-            "config/asset/docs/version-only change."
+            "config/asset/docs-only change."
         )
         return 0
 

@@ -93,7 +93,7 @@ def get_text_selection_palette(theme: Dict[str, str]) -> Dict[str, str]:
     bg_editor = str(t.get("bg_editor", t.get("bg_panel", "#ffffff")) or "#ffffff")
     bg_panel = str(t.get("bg_panel", bg_editor) or bg_editor)
     hl_bg = str(t.get("highlight_bg", "") or "")
-    is_light = wcag_relative_luminance(bg_editor) >= 0.179
+    is_light = is_light_theme(bg_panel)
 
     if is_light:
         bg = "#b9d5ff"
@@ -138,7 +138,7 @@ def is_light_theme(theme_or_bg: Dict[str, str] | str) -> bool:
     if isinstance(theme_or_bg, str):
         bg = theme_or_bg
     else:
-        bg = theme_or_bg.get("bg_dark", theme_or_bg.get("bg_panel", "#000000"))
+        bg = theme_or_bg.get("bg_panel", theme_or_bg.get("bg_dark", "#000000"))
     return wcag_relative_luminance(bg) >= 0.179
 
 
@@ -169,6 +169,8 @@ def best_contrast_fg(
         return light_fg
     c_dark = wcag_contrast_ratio(bg_hex, dark_fg)
     c_light = wcag_contrast_ratio(bg_hex, light_fg)
+    if max(c_dark, c_light) < 4.5:
+        return "#000000" if is_light_theme(bg_hex) else "#ffffff"
     return light_fg if c_light >= c_dark else dark_fg
 
 
@@ -269,10 +271,19 @@ def get_all_script_card_palette(
 
     sel_bg = blend_hex_color(bg_panel, accent_blue, 0.14 if is_light else 0.22)
     sel_rail_bg = blend_hex_color(bg_panel, accent_blue, 0.24 if is_light else 0.34)
+    def distinct(color, *used):
+        # At most len(used) consecutive 24-bit values can collide.
+        occupied = {value.lower() for value in used}
+        for step in range(len(used) + 1):
+            candidate = f"#{(int(color[1:], 16) + step) % 0x1000000:06x}"
+            if candidate not in occupied:
+                return candidate
+
     if sel_bg.lower() in {bg_panel.lower(), hl_bg.lower()}:
-        sel_bg = blend_hex_color(bg_panel, "#3b82f6", 0.18 if is_light else 0.28)
+        sel_bg = distinct(blend_hex_color(bg_panel, "#3b82f6", 0.18 if is_light else 0.28), bg_panel, hl_bg)
     if sel_rail_bg.lower() in {bg_panel.lower(), hl_bg.lower(), sel_bg.lower()}:
-        sel_rail_bg = blend_hex_color(bg_panel, "#2563eb", 0.28 if is_light else 0.40)
+        sel_rail_bg = distinct(blend_hex_color(bg_panel, "#2563eb", 0.28 if is_light else 0.40),
+                               bg_panel, hl_bg, sel_bg)
 
     if is_active and is_selected:
         card_bg = hl_bg
@@ -305,6 +316,8 @@ def get_all_script_card_palette(
 
     return {
         "card_bg": card_bg,
+        "fg": best_contrast_fg(card_bg, theme.get("fg_text", "#14141a")),
+        "rail_fg": best_contrast_fg(rail_bg, theme.get("fg_text", "#14141a")),
         "hdr_bg": hdr_bg,
         "rail_bg": rail_bg,
         "border_col": border_col,

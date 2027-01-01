@@ -9,7 +9,7 @@ from dataclasses import asdict, dataclass
 from pathlib import Path
 from typing import AbstractSet, Any, Callable, Mapping, Sequence
 
-from . import continuation_box, installed_bundles, story_worker as worker, translation_inspector
+from . import word_wrap, continuation_box, installed_bundles, story_worker as worker, translation_inspector
 from .glossary_v4.masking import PROTECTED_SPAN_RE
 from .lipsync_others import is_placeholder_lines
 from .story_family import ADV, LIPSYNC, MOVIE, Family
@@ -141,19 +141,22 @@ def check_translation_qc(
     box_slots: dict[int, list[str]] = {}
     prev_slot: tuple[str, Any, int, int] | None = None
 
-    for field in addresses:
+    groups = {}
+    for field_idx, field in enumerate(addresses):
         role = field.get("role", "dialogue")
         box_id = field.get("box")
         who = field.get("who")
         ids_map = field.get("ids") or {}
-        slot_pairs: list[tuple[str, str, str]] = []
+        group = (("box", box_id) if family is ADV and box_id is not None
+                 and role in ("dialogue", "narration") else ("field", field_idx))
         for _offset, key in ids_map.items():
             if key not in restored:
                 errors.append(QCFinding("qc", "error", "missing_slot", f"missing translated slot #{key}", key))
                 continue
             src_text = src_map.get(key, "")
             dst_text = restored[key]
-            slot_pairs.append((key, src_text, dst_text))
+            if role in SPOKEN_ROLES:
+                groups.setdefault(group, []).append((key, src_text, dst_text))
 
             if _ILLEGAL_BREAK_HACK_RE.search(dst_text) and not _ILLEGAL_BREAK_HACK_RE.search(src_text):
                 errors.append(QCFinding(
@@ -173,7 +176,9 @@ def check_translation_qc(
                         key,
                     ))
                 elif ((jp_n <= 6 and en_n >= 32 and any(sep in dst_text for sep in (", ", "—", " - ")))
-                      or (jp_n >= 14 and en_n < 4)):
+                      or (jp_n >= 14 and en_n < 4 and not re.fullmatch(
+                          r"(?:yes|no|ok|okay|sure|fine|yep|nope|agreed)[.!?…]*", dst_text.strip(), re.I
+                      ))):
                     choice_shift_hits.append(key)
                     errors.append(QCFinding(
                         "qc", "error", "choice_length_mismatch",
@@ -220,24 +225,24 @@ def check_translation_qc(
                     ))
                 prev_slot = (role, who, jp_n, en_n)
 
-        # 2. Intra-box duplicate slot check (multi-line box where distinct JP lines got identical EN)
-        if len(slot_pairs) >= 2 and role in SPOKEN_ROLES:
-            seen_en: dict[str, tuple[str, str]] = {}
-            for key, src_text, dst_text in slot_pairs:
-                norm_src = _strip_markup(src_text).strip()
-                if _jp_char_count(src_text) < 4:
-                    continue
-                norm_dst = " ".join(dst_text.casefold().split())
-                if not norm_dst:
-                    continue
-                prev = seen_en.get(norm_dst)
-                if prev is not None and prev[1] != norm_src:
-                    errors.append(QCFinding(
-                        "qc", "error", "duplicate_multiline_slot",
-                        f"slot #{key}: duplicates slot #{prev[0]} inside the same multi-line box", key,
-                    ))
-                else:
-                    seen_en[norm_dst] = (key, norm_src)
+    # 2. Distinct segments of one ADV box can live in separate fields.
+    for pairs in groups.values():
+        seen_en = {}
+        for key, src_text, dst_text in pairs:
+            norm_src = _strip_markup(src_text).strip()
+            length = _jp_char_count(src_text)
+            norm_dst = " ".join(dst_text.casefold().split())
+            if length < 4 or not norm_dst:
+                continue
+            prev = seen_en.get(norm_dst)
+            if prev and prev[1] != norm_src:
+                hard = min(prev[2], length) >= 7
+                (errors if hard else warnings).append(QCFinding(
+                    "qc", "error" if hard else "warning", "duplicate_multiline_slot",
+                    f"slot #{key}: duplicates slot #{prev[0]} inside the same multi-line box", key,
+                ))
+            if not prev or length > prev[2]:
+                seen_en[norm_dst] = (key, norm_src, length)
 
     # 3. Rule C: Episode-level severe systematic stripping ("penggundulan")
     if total_spoken_lines >= EPISODE_MIN_SPOKEN_LINES and total_jp_chars >= EPISODE_MIN_JP_CHARS:
@@ -336,6 +341,27 @@ def _measure_px_54d() -> tuple[Callable[[str], int], int] | tuple[None, None]:
 def _has_wrappable_space(line: str) -> bool:
     plain = _strip_markup(line).strip()
     return " " in plain and len(plain.split()) >= 3
+
+
+def glued_adv_boundaries(doc, source_by_slot):
+    """Inspect live arguments, since Seg.text may still contain pre-injection text."""
+    brk = doc.break_char or "\n"
+    for box_num, box in enumerate(doc.boxes, 1):
+        for prev, nxt in zip(box.segs, box.segs[1:]):
+            left, right = prev.record, nxt.record
+            i = 1 if left.cmd_name == "print" else 0
+            j = 1 if right.cmd_name == "print" else 0
+            if i >= len(left.args) or j >= len(right.args):
+                continue
+            left_key, right_key = (left.uid, i), (right.uid, j)
+            if left_key not in source_by_slot and right_key not in source_by_slot:
+                continue
+            a, b = left.args[i], right.args[j]
+            edges = word_wrap.missing_space_edges(a, b, break_char=brk)
+            if edges and not word_wrap.needs_inter_segment_space(
+                source_by_slot.get(left_key, a), source_by_slot.get(right_key, b), break_char=brk
+            ):
+                yield box_num, left, i, right, j, edges
 
 
 def check_compiled_bundle_health(
@@ -457,6 +483,7 @@ def check_compiled_bundle_health(
 
                 # Check every modified dialogue/narration/label/meta field in compiled doc.
                 measure_fn, safe_width = _measure_px_54d() if wrap_enabled else (None, None)
+                source_by_slot = {}
                 seen_boxes: set[int] = set()
                 for field in addresses:
                     role = field.get("role", "dialogue")
@@ -478,6 +505,8 @@ def check_compiled_bundle_health(
                                 f"compiled ADV record #{post_idx} missing arg {arg_idx}",
                             ))
                             continue
+                        if role in ("dialogue", "narration"):
+                            source_by_slot[rec.uid, arg_idx] = orig_raw
                         compiled_text = rec.args[arg_idx]
                         if not compiled_text.strip() and orig_raw.strip():
                             errors.append(QCFinding(
@@ -559,6 +588,13 @@ def check_compiled_bundle_health(
                                     "qc", "warning", "over_3_lines_box",
                                     f"record #{post_idx}: compiled box has {len(norm.split(chr(10)))} lines (>3)",
                                 ))
+
+                for box_num, _, _, _, _, edges in glued_adv_boundaries(doc, source_by_slot):
+                    errors.append(QCFinding(
+                        "qc", "error", "glued_multisegment_boundary",
+                        f"box #{box_num}: missing space across multi-segment boundary "
+                        f"({edges[0]!r} + {edges[1]!r})",
+                    ))
 
             elif family is LIPSYNC:
                 if expected_texts is not None:

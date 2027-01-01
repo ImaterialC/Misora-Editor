@@ -78,7 +78,7 @@ class SubtitleWorkspaceController:
                                    values=("All", "JP", "Non-JP", "Modified", "Warnings", "Repeats", "Locked"))
         self.filters.pack(side="left", padx=4)
         self.filters.bind("<<ComboboxSelected>>", self.filter_rows)
-        self.find = ttk.Entry(bar, width=12, textvariable=self.query)
+        self.find = ttk.Entry(bar, exportselection=False, width=12, textvariable=self.query)
         self.find.pack(side="left", fill="x", expand=True)
         self.find.bind("<KeyRelease>", self.filter_rows)
         _button(bar, "Clear", self.clear_filter)
@@ -134,7 +134,7 @@ class SubtitleWorkspaceController:
         self.times = []
         for label, var in (("In", self.start), ("Out", self.end)):
             ttk.Label(timing, text=label).pack(side="left", padx=3)
-            entry = ttk.Entry(timing, width=12, textvariable=var)
+            entry = ttk.Entry(timing, exportselection=False, width=12, textvariable=var)
             entry.pack(side="left")
             entry.bind("<Return>", lambda e: self.flush_pending_edits())
             entry.bind("<Escape>", lambda e: self.reset_times())
@@ -310,7 +310,7 @@ class SubtitleWorkspaceController:
             warn = any(not f.startswith(("REPEAT_", "NON_JP")) for f in diag.flags)
             passes = {"All": True, "Modified": modified, "Locked": locked, "JP": r.text and not r.is_non_jp,
                       "Non-JP": r.is_non_jp, "Warnings": warn, "Repeats": repeat}
-            if not passes[s.filter] or (query and query not in r.text.casefold() and query not in src.casefold()):
+            if not passes.get(s.filter, True) or (query and query not in r.text.casefold() and query not in src.casefold()):
                 continue
             self.visible.append(i)
             flags = " ".join(k for k, v in (("L", locked), ("*", modified), ("!", warn), ("=", repeat)) if v)
@@ -513,7 +513,9 @@ class SubtitleWorkspaceController:
         if not self.flush_pending_edits():
             return
         s = self.session
-        old = s.original.by_uid[self.row.uid]
+        old = s.original.by_uid.get(self.row.uid)
+        if old is None:
+            return
         draft = s.stage_cue()
         draft.set_row_text(s.index, old.text)
         if s.timing_unlocked:

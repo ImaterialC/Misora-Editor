@@ -1,7 +1,9 @@
 """Read-only Story reset plans and locked execution. Never follow job-supplied paths."""
 from __future__ import annotations
 
+import hashlib
 import os
+from contextlib import nullcontext
 import re
 import stat
 from dataclasses import dataclass
@@ -54,19 +56,27 @@ class ResetPreview:
     remote_runs: tuple[str, ...] = ()
     remote_warnings: tuple[str, ...] = ()
 
+    remote_head_sha: str | None = None
+    remote_run_trees: tuple[tuple[str, str], ...] = ()
+    include_remote: bool = True
+    endpoint_digest: str = ""
+    roots: tuple[Path | None, ...] = ()
+    disputed: int = 0
+
     @property
     def bundles(self) -> tuple[Path, ...]:
         return (tuple(r.destination.path for r in self.receipts if r.destination is not None)
-                + tuple(item.path for item in self.remaining))
+                + tuple(item.path for item in self.remaining if not item.directory))
 
     @property
     def paths(self) -> tuple[Path, ...]:
         """Exact deletion order, excluding journal updates and the persistent lock."""
-        return self.bundles + tuple(item.path for item in self.work)
+        return (tuple(r.destination.path for r in self.receipts if r.destination is not None)
+                + tuple(item.path for item in (*self.remaining, *self.work)))
 
     @property
     def directory_count(self) -> int:
-        return sum(item.directory for item in self.work)
+        return sum(item.directory for item in (*self.remaining, *self.work))
 
     @property
     def file_count(self) -> int:
@@ -98,6 +108,8 @@ def _roots(paths, installed, config_path):
                  _REPO_ROOT / "assets", _REPO_ROOT / "docs", _REPO_ROOT / ".git"]
     if config_path is not None and config_path.resolve() != work / DEFAULT_CONFIG_FILENAME:
         protected.append(config_path)
+    if cdn := os.environ.get("MISORA_CDN_ROOT"):
+        protected.append(Path(cdn).expanduser())
     if os.name == "nt":
         protected.append(Path(r"D:\CDN"))
     for target in (work, output):
@@ -111,7 +123,7 @@ def _roots(paths, installed, config_path):
     if any(part.casefold() in ("redirectedresources", "glossary") for part in work.parts):
         raise ValueError("work_dir cannot be inside RedirectedResources or a glossary")
     checked(work / ".local" / ".lock")
-    return work, output
+    return work, output, tuple(p.resolve() if p else None for p in (work, output, paths.translation_root, config_path, *protected))
 
 
 def _entry(path: Path) -> _Entry:
@@ -123,24 +135,40 @@ def _entry(path: Path) -> _Entry:
     # Directory timestamps change as we unlink their children.
     identity = (info.st_dev, info.st_ino)
     if not directory:
-        identity += (info.st_size, info.st_mtime_ns)
+        with path.open("rb") as stream:
+            digest = hashlib.file_digest(stream, "sha256").digest()
+        identity += (info.st_size, info.st_mtime_ns, int.from_bytes(digest, "big"))
     return _Entry(path, directory, identity)
 
 
 def _children(path):
-    return sorted(path.iterdir()) if checked(path).exists() else ()
+    try:
+        checked(path).stat()
+    except FileNotFoundError:
+        return ()
+    return sorted(path.iterdir())
 
 
-def _tree(path, *, bundles=False, directory=None):
+def _tree(path, *, bundles=False, directory=None, warnings=None):
     """Postorder enumeration. No recursive delete can absorb an unreviewed addition."""
     item = _entry(path)
     if directory is not None and item.directory != directory:
-        raise ValueError(f"Unexpected reset target type: {path}")
-    if item.directory:
-        if bundles and (path.name.startswith(".") or path.name.casefold() in IGNORED_RESOURCE_DIRS):
+        if warnings is not None:
+            warnings.append(f"Skipping unrelated entry of unexpected type: {path}")
             return
+        raise ValueError(f"Unexpected reset target type: {path}")
+    if bundles and (path.name.startswith(".") or path.name.casefold() in IGNORED_RESOURCE_DIRS):
+        return
+    if item.directory:
+        removable = True
         for child in sorted(path.iterdir()):
-            yield from _tree(child, bundles=bundles)
+            last = None
+            for last in _tree(child, bundles=bundles):
+                yield last
+            if last is None or last.path != child:
+                removable = False
+        if bundles and directory is None and removable:
+            yield item
     if bundles:
         if not item.directory and path.suffix.lower() == ".unity3d":
             yield item
@@ -150,8 +178,8 @@ def _tree(path, *, bundles=False, directory=None):
         yield item
 
 
-def active_runs(paths: WorkflowPaths) -> tuple[str, ...]:
-    work, _ = _roots(paths, False, None)
+def active_runs(paths: WorkflowPaths, *, warnings=None) -> tuple[str, ...]:
+    work, _, _ = _roots(paths, False, None)
     if not paths.translation_root:
         raise ValueError("Configure translation_root to identify active runs")
     runs = []
@@ -160,30 +188,31 @@ def active_runs(paths: WorkflowPaths) -> tuple[str, ...]:
             try:
                 record = read_record(work, path.stem, paths.translation_root / _RESOURCES)
             except (ValueError, OSError, StoryError, KeyError, TypeError) as exc:
-                print(f"Warning: Skipping unreadable run record {path.name}: {exc}")
+                if warnings is not None:
+                    warnings.append(f"Skipping unreadable run record {path.name}: {exc}")
                 continue
             if record.get("version") == 4 and record.get("active") is True:
                 runs.append(path.stem)
     return tuple(runs)
 
 
-def _work_entries(work, runs, *, include_proven_ledger: bool = False):
+def _work_entries(work, runs, warnings, *, include_proven_ledger: bool = False):
     # None means all work. An empty selection must never widen to all work.
     state = work / ".local"
     caches = _ALL_CACHES if include_proven_ledger else _WORK_CACHES
     if runs is None:
         for path in _children(work):
             if _SINGLE_ZIP.fullmatch(path.name):
-                yield from _tree(path, directory=False)
+                yield from _tree(path, directory=False, warnings=warnings)
             elif path.name in (*_RUN_FOLDERS, "inbox"):
-                yield from _tree(path, directory=True)
-            elif any(re.fullmatch(f.pattern, path.name) for f in FAMILIES.values()) and checked(path).is_dir():
-                yield from _tree(path, directory=True)
+                yield from _tree(path, directory=True, warnings=warnings)
+            elif any(re.fullmatch(f.pattern, path.name) for f in FAMILIES.values()):
+                yield from _tree(path, directory=True, warnings=warnings)
         for path in _children(state):
             if RUN.fullmatch(path.name) or path.name in ("glossary_snapshots", "web_cache"):
-                yield from _tree(path, directory=True)
+                yield from _tree(path, directory=True, warnings=warnings)
             elif path.name in caches or (path.suffix == ".json" and RUN.fullmatch(path.stem)):
-                yield from _tree(path, directory=False)
+                yield from _tree(path, directory=False, warnings=warnings)
         return
     for run in runs:
         for name in _RUN_FOLDERS:
@@ -214,8 +243,13 @@ def _install_plan(work, output):
             continue
         run = folder.name
         record = checked(folder.with_suffix(".json"))
+        if not checked(folder).is_dir():
+            continue
+        journals = _children(folder)
+        if not any(p.suffix.lower() == ".json" for p in journals):
+            continue
         saved = read_record(work, run, output.parent.parent) if record.exists() else None
-        for journal in _children(folder):
+        for journal in journals:
             if journal.suffix.lower() != ".json":
                 continue
             evidence = _entry(journal)
@@ -255,18 +289,16 @@ def _install_plan(work, output):
 
 def _remote_plan(paths: WorkflowPaths, scope: str, runs: tuple[str, ...], *,
                  include_remote: bool = True,
-                 remote_url_override: str | None = None) -> tuple[str | None, tuple[str, ...], tuple[str, ...]]:
+                 remote_url_override: str | None = None):
     if not include_remote or scope not in ("active", "all") or not paths.web_repo:
-        return None, (), ()
+        return None, (), (), None, ()
     slug = paths.web_repo.strip()
     try:
-        existing = story_web.list_remote_misora_runs(slug, state_dir=None, remote_url=remote_url_override)
+        head, trees = story_web.inspect_remote_misora_runs(slug, state_dir=None, remote_url=remote_url_override)
     except (OSError, ValueError) as exc:
-        return slug, (), (f"GitHub remote cleanup skipped ({exc}). Local reset can still proceed.",)
-    if scope == "all":
-        return slug, existing, ()
-    matched = tuple(sorted(set(existing) & set(runs)))
-    return slug, matched, ()
+        return slug, (), (f"GitHub remote cleanup skipped ({exc}). Local reset can still proceed.",), None, ()
+    selected = tuple(sorted(trees if scope == "all" else set(trees).intersection(runs)))
+    return slug, selected, (), head, tuple(sorted(trees.items()))
 
 
 def preview_reset(paths: WorkflowPaths, scope: str, run: str | None = None, *,
@@ -276,52 +308,58 @@ def preview_reset(paths: WorkflowPaths, scope: str, run: str | None = None, *,
     """Plan without creating directories, taking a write lock or repairing receipts."""
     if scope not in SCOPES or run is not None and (scope != "active" or not RUN.fullmatch(run)):
         raise ValueError("Select a reset scope. --run requires active and a valid run ID")
-    work, output = _roots(paths, scope in ("installed", "all"), config_path)
+    work, output, roots = _roots(paths, scope in ("installed", "all"), config_path)
+    warnings = []
     runs = ()
     if scope == "active":
-        runs = active_runs(paths)
+        runs = active_runs(paths, warnings=warnings)
         if run is not None:
             if run not in runs:
                 raise ValueError(f"Not an active run: {run}")
             runs = (run,)
-    if show_progress:
-        with _progress.Spinner(f"Scanning reset targets ({scope})", auto_tick=True, cancel_hint=True):
-            receipts, remaining, warnings = _install_plan(work, output) if output else ((), (), ())
-            entries = () if scope == "installed" else tuple(
-                _work_entries(work, runs if scope == "active" else None, include_proven_ledger=scope == "all")
-            )
-            remote_slug, remote_runs, remote_warnings = _remote_plan(
-                paths, scope, runs, include_remote=include_remote, remote_url_override=remote_url_override,
-            )
-    else:
-        receipts, remaining, warnings = _install_plan(work, output) if output else ((), (), ())
+    spinner = (_progress.Spinner(f"Scanning reset targets ({scope})", auto_tick=True, cancel_hint=True)
+               if show_progress else nullcontext())
+    with spinner:
+        receipts, remaining, disputes = _install_plan(work, output) if output else ((), (), ())
         entries = () if scope == "installed" else tuple(
-            _work_entries(work, runs if scope == "active" else None, include_proven_ledger=scope == "all")
+            _work_entries(work, runs if scope == "active" else None, warnings, include_proven_ledger=scope == "all")
         )
-        remote_slug, remote_runs, remote_warnings = _remote_plan(
+        slug, remote, notices, head, trees = _remote_plan(
             paths, scope, runs, include_remote=include_remote, remote_url_override=remote_url_override,
         )
-    return ResetPreview(scope, run, runs, entries, receipts, remaining, warnings,
-                        remote_slug=remote_slug, remote_runs=remote_runs, remote_warnings=remote_warnings)
+    return ResetPreview(scope, run, runs, entries, receipts, remaining, (*warnings, *disputes),
+                        remote_slug=slug, remote_runs=remote, remote_warnings=notices,
+                        remote_head_sha=head, remote_run_trees=trees, include_remote=include_remote,
+                        endpoint_digest=hashlib.sha256((remote_url_override or "").encode()).hexdigest(),
+                        roots=roots, disputed=len(disputes))
 
 
 def execute_reset(paths: WorkflowPaths, preview: ResetPreview, *,
                   config_path: Path | None = None, show_progress: bool = False,
                   remote_url_override: str | None = None) -> None:
     """Rebuild the confirmed plan under the workflow lock before the first deletion."""
-    work, output = _roots(paths, preview.scope in ("installed", "all"), config_path)
-    if preview.scope == "all" and preview.warnings:
+    work, output, roots = _roots(paths, preview.scope in ("installed", "all"), config_path)
+    if roots != preview.roots:
+        raise ValueError("Reset targets changed. Preview again before deleting.")
+    if preview.scope == "all" and preview.disputed:
         raise ValueError("Reset All stopped to preserve disputed files and their receipts")
     with lock(ensure_safe_directory(work / ".local"), action=f"reset:{preview.scope}"):
         plan = preview_reset(
             paths, preview.scope, preview.selected_run, config_path=config_path,
-            include_remote=bool(preview.remote_runs), remote_url_override=remote_url_override,
+            include_remote=preview.include_remote, remote_url_override=remote_url_override,
         )
-        if (plan.scope != preview.scope or plan.selected_run != preview.selected_run
-                or plan.runs != preview.runs or plan.work != preview.work
-                or plan.receipts != preview.receipts or plan.remaining != preview.remaining
-                or plan.warnings != preview.warnings):
+        if plan != preview:
             raise ValueError("Reset targets changed. Preview again before deleting.")
+        remote_commit = None
+        if preview.remote_runs:
+            if not preview.remote_head_sha:
+                raise ValueError("Missing reviewed remote head")
+            remote_commit, removed = story_web.prune_remote_misora_runs(
+                preview.remote_slug, runs=preview.remote_runs, all_runs=False,
+                expected_head_sha=preview.remote_head_sha, state_dir=None, remote_url=remote_url_override,
+            )
+            if not remote_commit or removed != preview.remote_runs:
+                raise ValueError("Remote cleanup not confirmed. Preview again before local reset.")
         updated = {}
         total_ops = len(plan.receipts) + len(plan.remaining) + len(plan.work)
         bar_ctx = _progress.ProgressBar(total_ops, f"Executing reset ({preview.scope})") if (show_progress and total_ops) else None
@@ -348,14 +386,10 @@ def execute_reset(paths: WorkflowPaths, preview: ResetPreview, *,
                     item.path.rmdir()
                 else:
                     item.path.unlink()
+        except (Exception, KeyboardInterrupt) as exc:
+            if remote_commit:
+                exc.add_note(f"Remote cleanup committed at {remote_commit}. Preview local reset again.")
+            raise
         finally:
             if bar_ctx:
                 bar_ctx.__exit__(None, None, None)
-        if preview.remote_slug and preview.remote_runs:
-            story_web.prune_remote_misora_runs(
-                preview.remote_slug,
-                runs=preview.remote_runs,
-                all_runs=(preview.scope == "all"),
-                state_dir=None,
-                remote_url=remote_url_override,
-            )

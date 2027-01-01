@@ -69,9 +69,11 @@ def canonical_f32(value: Any) -> float:
     """Convert numeric ``value`` to its canonical IEEE-754 single-precision float."""
     if isinstance(value, bool):
         raise ValueError(f"Expected finite float for subtitle timestamp, got bool ({value!r}).")
+    if not isinstance(value, (int, float)):
+        raise ValueError(f"Expected a numeric subtitle timestamp, got {value!r}.")
     try:
         parsed = float(value)
-    except (TypeError, ValueError) as exc:
+    except (TypeError, ValueError, OverflowError) as exc:
         raise ValueError(f"Invalid subtitle timestamp value: {value!r}") from exc
     if not math.isfinite(parsed):
         raise ValueError(f"Subtitle timestamp must be finite, got {value!r}.")
@@ -221,6 +223,8 @@ def capture_subtitle_snapshot(doc: "SubtitleDocument") -> SubtitleLoadSnapshot:
             text=row.text,
         )
         snaps.append(snap)
+        if row.uid in by_uid:
+            raise ValueError(f"Duplicate subtitle row UID: {row.uid}")
         by_uid[row.uid] = snap
     return SubtitleLoadSnapshot(
         asset_name=doc.asset_name,
@@ -391,8 +395,7 @@ class SubtitleDocument:
     def restore_row_timing(self, index: int, start_time: float, end_time: float) -> None:
         """Restore ``rows[index]`` timing fields during Undo/Redo without rejecting pre-existing negative CDN timings."""
         row = self._check_index(index)
-        row.start_time = canonical_f32(start_time)
-        row.end_time = canonical_f32(end_time)
+        row.start_time, row.end_time = canonical_f32(start_time), canonical_f32(end_time)
 
     def insert_row(
         self,
@@ -476,10 +479,14 @@ class SubtitleDocument:
             raise ValueError(
                 f"Subtitle row count ({len(new_rows)}) exceeds MAX_SUBTITLE_RECORDS ({MAX_SUBTITLE_RECORDS})."
             )
+        seen_uids: set[int] = set()
         cloned: List[SubtitleRow] = []
         for idx, row in enumerate(new_rows):
             if not isinstance(row, SubtitleRow):
                 raise ValueError(f"replace_rows[{idx}] must be a SubtitleRow.")
+            if row.uid in seen_uids:
+                raise ValueError(f"Duplicate subtitle row UID: {row.uid}")
+            seen_uids.add(row.uid)
             _validate_text_str(row.text, field_label=f"replace_rows[{idx}].text")
             cloned.append(
                 SubtitleRow(

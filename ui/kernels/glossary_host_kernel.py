@@ -251,7 +251,8 @@ def _invalidate_doc_glossary_by_path(
         open_k = find_key(file_path) if callable(find_key) else None
         if open_k is not None and open_k in open_docs and isinstance(open_docs[open_k], dict):
             old_id = open_docs[open_k].get("glossary_lifetime_id")
-            self._invalidate_glossary_lifetime(old_id)
+            if old_id and not (is_cur and old_id == cur_active):
+                self._invalidate_glossary_lifetime(old_id)
             if reassign_active:
                 open_docs[open_k]["glossary_lifetime_id"] = new_id or self._new_doc_lifetime_id()
             else:
@@ -1150,8 +1151,11 @@ def _show_paste_preview_and_apply(
     if result.is_sparse:
         targets = []
         for blk in result.blocks:
-            if blk.index is None or not (1 <= blk.index <= total_boxes):
-                raise IndexError(f"Sparse index #{blk.index} is out of range. Document has {total_boxes} boxes.")
+            if type(blk.index) is not int or not (1 <= blk.index <= total_boxes):
+                host.messagebox.showwarning(
+                    "Invalid paste target", f"Sparse index #{blk.index} is outside 1–{total_boxes}.", parent=self
+                )
+                return False
             targets.append((blk.index - 1, blk))
         count = len(targets)
         start_idx = 0
@@ -1206,7 +1210,8 @@ def _show_paste_preview_and_apply(
                 return False
         else:
             dlg = host.ScriptPastePreviewDialog(self, result, start_idx if not result.is_sparse else 0, source_label=source_label)
-            self.wait_window(dlg)
+            if getattr(dlg, "winfo_exists", lambda: True)():
+                self.wait_window(dlg)
             if not dlg.confirmed:
                 return False
             apply_speakers = dlg.apply_speakers
@@ -1260,6 +1265,8 @@ def _show_paste_preview_and_apply(
     saved_locked_uids = set(getattr(self, "_locked_box_uids", set()))
     saved_jp_by_uid = dict(getattr(self, "_original_jp_by_uid", {}))
     saved_box_idx = self.current_box_idx
+    saved_modified = set(self._modified_boxes)
+    saved_modified_uids = set(getattr(self, "_modified_box_uids", ()))
     saved_is_box0 = getattr(self, "is_box0_active", False)
     new_box_idx = saved_box_idx
 
@@ -1320,6 +1327,8 @@ def _show_paste_preview_and_apply(
         pending_deltas: List[Any] = []
         mutated_box_uids: List[Tuple[int, Optional[int]]] = []
         if merged:
+            if saved_records is None:
+                raise ValueError("Cannot record a structural LipSync paste without the original records.")
             new_box_idx = max(0, min(saved_box_idx, len(self.current_doc.boxes) - 1)) if self.current_doc.boxes else 0
             pending_deltas.append(
                 host.DocumentRecordsDelta(
@@ -1403,6 +1412,9 @@ def _show_paste_preview_and_apply(
             self.current_doc.records = saved_records
             self.current_doc.removed_records = saved_removed
             self.current_doc._rebuild_boxes()
+        self._modified_boxes = saved_modified
+        self._modified_box_uids = saved_modified_uids
+        self.current_box_idx = saved_box_idx
         with self.undo_journal._lock:
             if self.undo_journal._batch is not None:
                 del self.undo_journal._batch.deltas[batch_start_len:]

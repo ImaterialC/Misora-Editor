@@ -9,6 +9,7 @@ from core import tier2_backup as backup
 from core.tier2_backup import require
 from ui.kernels import tier2_kernel
 from ui.legacy_seam import legacy_host as legacy
+from ui.modal_grab import acquire_modal
 
 
 def _preview(app, title, summary, rows, commit):
@@ -96,7 +97,7 @@ def _preview(app, title, summary, rows, commit):
     apply.pack(side="right")
     ttk.Button(bar, text="Cancel", command=win.destroy).pack(side="right", padx=8)
     render(0)
-    win.grab_set()
+    acquire_modal(win)
 
 
 def _describe(snapshot):
@@ -279,4 +280,4 @@ def show_xuat_backup(app):
 
     ttk.Button(win, text="Create backup…", command=lambda: choose(False)).pack(fill="x", padx=16)
     ttk.Button(win, text="Selective revert…", command=lambda: choose(True)).pack(fill="x", padx=16, pady=8)
-    win.grab_set()
+    acquire_modal(win)

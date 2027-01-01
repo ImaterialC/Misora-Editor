@@ -63,6 +63,7 @@ def _execute(job, selection, row, option, cancel, progress):
         reverted = []
         failed = []
         unwrapped_slots = merged_continuations = fixed_illegal_breaks = skipped_multibreak = 0
+        fixed_glued = 0
         cancelled = False
         for i, target in enumerate(targets, 1):
             if cancel.is_set():
@@ -75,6 +76,7 @@ def _execute(job, selection, row, option, cancel, progress):
                 unwrapped_slots += int(info.get("unwrapped_slots", 0))
                 merged_continuations += int(info.get("merged_continuations", 0))
                 fixed_illegal_breaks += int(info.get("fixed_illegal_breaks", 0))
+                fixed_glued += int(info.get("fixed_glued_boundaries", 0))
                 skipped_multibreak += int(info.get("skipped_multibreak", 0))
             except Exception as exc:
                 failed.append((str(target.item.relative), str(exc) or type(exc).__name__))
@@ -85,6 +87,7 @@ def _execute(job, selection, row, option, cancel, progress):
             "unwrapped_slots": unwrapped_slots,
             "merged_continuations": merged_continuations,
             "fixed_illegal_breaks": fixed_illegal_breaks,
+            "fixed_glued_boundaries": fixed_glued,
             "skipped_multibreak": skipped_multibreak,
             "cancelled": cancelled,
         }
@@ -375,6 +378,7 @@ class BundleAuditDialog:
                 o = sum(getattr(r, "overflow_boxes", 0) for r in eligible)
                 il = sum(getattr(r, "illegal_break_slots", 0) for r in eligible)
                 lines.append(f"Wrapped slots: {w}   ·   PA-04 splits: {c}   ·   >3L boxes: {o}   ·   Illegal breaks: {il}")
+                lines.append(f"Boxes missing spaces: {sum(getattr(r, 'glued_multiseg_boxes', 0) for r in eligible)}")
             for r in selected[:12]:
                 lines.append(f"  {r.item.relative}   [{r.status}]")
             if len(selected) > 12:
@@ -498,6 +502,7 @@ class BundleAuditDialog:
                 ACTIONS[action],
                 f"Revert Auto Word Wrap across {len(targets):,} eligible ADV bundle(s)?\n\n"
                 f"Wrapped slots: {w}  ·  PA-04 splits: {c}  ·  >3L boxes: {o}  ·  Illegal breaks: {il}\n\n"
+                f"Boxes missing spaces: {sum(getattr(r, 'glued_multiseg_boxes', 0) for r in targets)}\n"
                 "Each file receives a verified .bak rollback before writing.\n"
                 "Clean open tabs will close. Unsaved edits block recovery.\nContinue?",
                 parent=self.window,
@@ -523,6 +528,7 @@ class BundleAuditDialog:
                 ACTIONS[action],
                 f"Revert Auto Word Wrap on {len(targets):,} selected ADV bundle(s)?\n\n"
                 f"Detected wrapped slots: {w}  ·  PA-04 splits: {c}\n\n"
+                f"Boxes missing spaces: {sum(getattr(r, 'glued_multiseg_boxes', 0) for r in targets)}\n"
                 "Each file receives a verified .bak rollback before writing.\n"
                 "Clean open tabs will close. Unsaved edits block recovery.\nContinue?",
                 parent=self.window,
@@ -550,6 +556,8 @@ class BundleAuditDialog:
                 "quarantine": "Move this installed file into quarantine. A copy will be preserved.",
                 "repair": "Rebuild the container from CDN and preserve the aligned script.",
                 "revert_wrap": "Deterministically unwrap soft breaks and merge verified PA-04 continuation boxes."}.get(action)
+        if action == "revert_wrap":
+            note += f"\nBoxes missing spaces: {getattr(row, 'glued_multiseg_boxes', 0)}"
         if action == "restore":
             note = f"Replace with verified backup\n{option.path}"
         if action == "fill":
@@ -606,6 +614,7 @@ class BundleAuditDialog:
                                   args=(self.events, self._scan_gen, self.cancel, job, self.selection, row, option))
         try:
             thread.start()
+            self._worker_thread = thread
         except RuntimeError as exc:
             self._complete(None, str(exc))
             return
@@ -692,6 +701,7 @@ class BundleAuditDialog:
                     f"Unwrapped slots: {result['unwrapped_slots']}   ·   "
                     f"Merged PA-04 boxes: {result['merged_continuations']}   ·   "
                     f"Fixed illegal breaks: {result['fixed_illegal_breaks']}",
+                    f"Fixed missing spaces: {result['fixed_glued_boundaries']}",
                 ]
                 if result["skipped_multibreak"]:
                     lines.append(f"Skipped multi-break slots (preserved): {result['skipped_multibreak']}")
@@ -709,6 +719,7 @@ class BundleAuditDialog:
                     f"Unwrapped slots: {info['unwrapped_slots']}   ·   "
                     f"Merged PA-04 boxes: {info['merged_continuations']}   ·   "
                     f"Fixed illegal breaks: {info['fixed_illegal_breaks']}\n"
+                    f"Fixed missing spaces: {info.get('fixed_glued_boundaries', 0)}\n"
                     f"Skipped multi-break slots: {info['skipped_multibreak']}\n"
                     f"Rollback file\n{rollback}"
                 )
@@ -740,7 +751,21 @@ class BundleAuditDialog:
                 self.window.after_cancel(self.timer)
             self.timer = None
         if self.reservation:
-            self.app._bundle_mutating = ()
+            worker = getattr(self, "_worker_thread", None)
+            if worker and worker.is_alive():
+                worker.join(timeout=0.25)
+            app, lease = self.app, self.app._bundle_mutating
+
+            def release_when_done():
+                if app._bundle_mutating is not lease:
+                    return
+                if worker and worker.is_alive():
+                    with suppress(tk.TclError, RuntimeError):
+                        app.after(100, release_when_done)
+                else:
+                    app._bundle_mutating = ()
+
+            release_when_done()
             self.reservation = None
         self.pending = None
         self.rows = self.filtered = ()

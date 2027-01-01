@@ -26,21 +26,44 @@ def _window(parent, title, message):
 
 
 def _wait(parent, window, cancel, focus):
-    previous = parent.grab_current()
-    window.protocol("WM_DELETE_WINDOW", cancel)
-    window.bind("<Escape>", lambda event: cancel())
-    window.update_idletasks()
-    x = parent.winfo_rootx() + (parent.winfo_width() - window.winfo_reqwidth()) // 2
-    y = parent.winfo_rooty() + (parent.winfo_height() - window.winfo_reqheight()) // 2
-    window.geometry(f"{x:+d}{y:+d}")
-    window.deiconify()
     try:
+        previous = parent.grab_current()
+    except tk.TclError:
+        previous = None
+    try:
+        window.protocol("WM_DELETE_WINDOW", cancel)
+        window.bind("<Escape>", lambda event: cancel())
+        window.update_idletasks()
+        x = parent.winfo_rootx() + (parent.winfo_width() - window.winfo_reqwidth()) // 2
+        y = parent.winfo_rooty() + (parent.winfo_height() - window.winfo_reqheight()) // 2
+        window.geometry(f"{x:+d}{y:+d}")
+        window.deiconify()
         window.grab_set()
         focus.focus_set()
         parent.wait_window(window)
+    except Exception:
+        try:
+            cancel()
+        except Exception:
+            pass
+        try:
+            if window.winfo_exists():
+                window.destroy()
+        except Exception:
+            pass
+        raise
     finally:
-        if previous is not None and previous.winfo_exists():
-            previous.grab_set()
+        try:
+            if window.winfo_exists():
+                window.grab_release()
+        except Exception:
+            pass
+        if previous is not None:
+            try:
+                if previous.winfo_exists():
+                    previous.grab_set()
+            except tk.TclError:
+                pass
 
 
 def ask_prescan(parent, scope, candidates, dirty, query, replacement):
@@ -55,7 +78,11 @@ def ask_prescan(parent, scope, candidates, dirty, query, replacement):
     def choose(value="cancel"):
         nonlocal choice
         choice = value
-        window.destroy()
+        try:
+            if window.winfo_exists():
+                window.destroy()
+        except tk.TclError:
+            pass
 
     ttk.Button(window, text="Scan & Preview", command=lambda: choose("scan")).pack(fill="x")
     ttk.Button(window, text="Narrow to Current File",
@@ -67,15 +94,15 @@ def ask_prescan(parent, scope, candidates, dirty, query, replacement):
 
 
 def run_scan(parent, scan, *args):
-    """Discard cancelled results even when a parser is still finishing a file."""
+    """Discard cancelled results even when a parser is still finishing a file (S04-B23)."""
     stopped = threading.Event()
-    results = queue.SimpleQueue()
+    results: queue.SimpleQueue = queue.SimpleQueue()
 
     def work():
         try:
-            results.put(scan(stopped, *args))
-        except Exception as exc:
-            results.put(exc)
+            results.put(("ok", scan(stopped, *args)))
+        except BaseException as exc:
+            results.put(("err", exc))
 
     worker = threading.Thread(target=work, name="ReplacePreview", daemon=True)
     if getattr(parent, "_test_bypass_dialogs", False) is True:
@@ -86,30 +113,64 @@ def run_scan(parent, scan, *args):
         bar = ttk.Progressbar(window, mode="indeterminate", length=320)
         bar.pack(fill="x", pady=(0, 12))
         bar.start()
+        timer = None
+        closed = False
+
+        def _cleanup_dialog():
+            nonlocal timer, closed
+            if closed:
+                return
+            closed = True
+            if timer is not None:
+                try:
+                    window.after_cancel(timer)
+                except tk.TclError:
+                    pass
+                timer = None
+            try:
+                bar.stop()
+            except tk.TclError:
+                pass
+            try:
+                if window.winfo_exists():
+                    window.destroy()
+            except tk.TclError:
+                pass
 
         def cancel():
             stopped.set()
-            window.after_cancel(timer)
-            bar.stop()
-            window.destroy()
+            _cleanup_dialog()
 
         def poll():
             nonlocal timer
-            if results.empty():
-                timer = window.after(60, poll)
-            else:
-                bar.stop()
-                window.destroy()
+            timer = None
+            if closed or stopped.is_set():
+                return
+            if not results.empty() or not worker.is_alive():
+                _cleanup_dialog()
+                return
+            try:
+                if window.winfo_exists():
+                    timer = window.after(60, poll)
+            except tk.TclError:
+                stopped.set()
+                _cleanup_dialog()
 
         button = ttk.Button(window, text="Cancel", command=cancel)
         button.pack(anchor="e")
         worker.start()
         timer = window.after(60, poll)
         _wait(parent, window, cancel, button)
-        if stopped.is_set() or results.empty():
-            stopped.set()
+        _cleanup_dialog()
+        if stopped.is_set():
             return None
-    outcome = results.get()
-    if isinstance(outcome, Exception):
-        raise outcome
-    return outcome
+
+    if stopped.is_set():
+        return None
+    try:
+        status, payload = results.get_nowait()
+    except queue.Empty:
+        raise RuntimeError("Replace All preview worker terminated without producing a result.")
+    if status == "err":
+        raise payload
+    return payload

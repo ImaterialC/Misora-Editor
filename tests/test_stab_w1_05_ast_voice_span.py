@@ -1231,5 +1231,42 @@ class TestV155LocalAdvOverrides(unittest.TestCase):
         self.assertFalse(adv_edits.command_only(base, adv_edits.snapshot(mixed)))
 
 
+class WaveOneVoiceAndUndo(unittest.TestCase):
+    def test_preceding_and_mid_box_voice_order_and_flags(self):
+        from core.story_ast import Record, StoryDocument
+
+        doc = StoryDocument([
+            Record(9, "voice", ["a", "1"], "Sound"),
+            Record(12, "touch", ["vo_b", "2"]),
+            Record(6, "print", ["A", "one"]),
+            Record(9, "voice", ["c", "3"], "Sound"),
+            Record(12, "touch", ["vo_d", "4"]),
+            Record(6, "print", ["A", "two"]),
+            Record(6, "print", ["B", "next"]),
+        ])
+        before = doc.to_binary()
+        original = doc.records[0]
+        snapshot = doc.boxes[0].snapshot()
+        self.assertEqual([v[0] for v in snapshot.voices], [0, 1, 1])
+        doc.replace_box(0, snapshot)
+        self.assertEqual(doc.to_binary(), before)
+        self.assertIs(doc.records[0], original)
+        self.assertEqual(doc.records[3].category, "Sound")
+        self.assertIsNone(doc.boxes[1].voice_record)
+
+    def test_last_edit_can_discard_segment_payload(self):
+        from core.undo_journal import BoxEditDelta, MasterUndoJournal
+
+        journal = MasterUndoJournal()
+        journal.set_active_file("x")
+        journal.record(BoxEditDelta(0, "A", "A", "one", "two", file_path="x",
+                                    old_seg_texts=["one"], new_seg_texts=["two"]))
+        journal.record(BoxEditDelta(0, "A", "A", "two", "three", file_path="x"))
+        self.assertEqual(journal.pop_undo().deltas[0].old_seg_texts, ["one"])
+        final = journal.pop_redo().deltas[0]
+        self.assertEqual(final.new_text, "three")
+        self.assertIsNone(final.new_seg_texts)
+
+
 if __name__ == "__main__":
     unittest.main()

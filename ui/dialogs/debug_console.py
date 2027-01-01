@@ -35,13 +35,9 @@ def filter_log_entries(entries: Iterable[Any], level: str = "All", query: str = 
     return result
 
 
-def _entry_key(entry: Any) -> tuple[str, str, str, str]:
-    return (
-        str(getattr(entry, "timestamp", "")),
-        str(getattr(entry, "level", "")),
-        str(getattr(entry, "category", "")),
-        str(getattr(entry, "message", "")),
-    )
+def _entry_key(entry: Any) -> int:
+    # History and queue retain the very same LogEntry objects during seeding.
+    return id(entry)
 
 
 class DebugConsoleController:
@@ -56,6 +52,7 @@ class DebugConsoleController:
         self.entries: deque[Any] = deque(maxlen=2000)
         self._paused_pending: deque[Any] = deque(maxlen=2000)
         self.paused = False
+        self.pause_dropped = 0
         self._started = False
         self._stopped = False
         self._poll_job: Optional[str] = None
@@ -65,14 +62,14 @@ class DebugConsoleController:
         self._window_factory = window_factory
 
     def attach(self, view: Any) -> None:
-        if view not in self.views:
-            self.views.append(view)
         setter = getattr(view, "set_entries", None)
         if callable(setter):
             setter(list(self.entries))
         pause_setter = getattr(view, "set_paused", None)
         if callable(pause_setter):
             pause_setter(self.paused)
+        if view not in self.views:
+            self.views.append(view)
 
     def detach(self, view: Any) -> None:
         try:
@@ -114,43 +111,61 @@ class DebugConsoleController:
         except Exception:
             drained = []
         if self.paused:
+            drained = list(drained)
+            self.pause_dropped += max(0, len(self._paused_pending) + len(drained) - 2000)
             self._paused_pending.extend(drained)
         else:
             self._append(drained)
         self._schedule()
 
     def _append(self, items: Iterable[Any]) -> None:
-        for item in items:
-            self.entries.append(item)
-        if items:
-            self._broadcast()
+        batch = list(items)
+        if batch:
+            self.entries.extend(batch)
+            self._broadcast(batch)
 
-    def _broadcast(self) -> None:
+    def _detach_if_closed(self, view):
+        try:
+            if not view.winfo_exists():
+                self.detach(view)
+        except (AttributeError, tk.TclError):
+            pass
+
+    def _broadcast(self, batch=None) -> None:
         snapshot = list(self.entries)
         for view in tuple(self.views):
             setter = getattr(view, "set_entries", None)
             if callable(setter):
                 try:
-                    setter(snapshot)
+                    append = getattr(view, "append_entries", None)
+                    if batch and callable(append):
+                        append(batch, snapshot)
+                    else:
+                        setter(snapshot)
                 except Exception:
-                    self.detach(view)
+                    self._detach_if_closed(view)
 
     def set_paused(self, paused: bool) -> None:
         paused = bool(paused)
         if self.paused == paused:
             return
         self.paused = paused
+        if paused:
+            self.pause_dropped = 0
         if not paused and self._paused_pending:
             pending = list(self._paused_pending)
             self._paused_pending.clear()
             self._append(pending)
+        if not paused and self.pause_dropped:
+            from core.logger import LogEntry
+            self._append([LogEntry("", "Warning", "Console", f"{self.pause_dropped} earlier entries dropped while paused")])
         for view in tuple(self.views):
             setter = getattr(view, "set_paused", None)
             if callable(setter):
                 try:
                     setter(self.paused)
                 except Exception:
-                    self.detach(view)
+                    self._detach_if_closed(view)
 
     def toggle_pause(self) -> None:
         self.set_paused(not self.paused)
@@ -162,6 +177,8 @@ class DebugConsoleController:
         self._broadcast()
 
     def open_popout(self, master: Any = None) -> Any:
+        if self._stopped:
+            return None
         if self._window is not None:
             try:
                 if self._window.winfo_exists():
@@ -193,15 +210,19 @@ class DebugConsoleController:
                 except Exception:
                     pass
         factory = self._view_factory or DebugConsoleView
-        view = factory(window, self, is_popout=True)
-        self._popout_view = view
-        packer = getattr(view, "pack", None)
-        if callable(packer):
-            packer(fill="both", expand=True)
-        self.attach(view)
-        protocol = getattr(window, "protocol", None)
-        if callable(protocol):
-            protocol("WM_DELETE_WINDOW", self.close_popout)
+        try:
+            view = factory(window, self, is_popout=True)
+            self._popout_view = view
+            packer = getattr(view, "pack", None)
+            if callable(packer):
+                packer(fill="both", expand=True)
+            self.attach(view)
+            protocol = getattr(window, "protocol", None)
+            if callable(protocol):
+                protocol("WM_DELETE_WINDOW", self.close_popout)
+        except Exception:
+            self.close_popout()
+            raise
         return window
 
     def close_popout(self) -> None:
@@ -317,7 +338,7 @@ class DebugConsoleView(tk.Frame):
             self._attach_tooltip(button, f"Show {level} log entries")
 
         self._search_entry = tk.Entry(
-            self.toolbar, textvariable=self._search, width=24, relief="solid", bd=1,
+            self.toolbar, textvariable=self._search, width=24, relief="solid", bd=1, exportselection=False,
         )
         self._search_entry.pack(side="left", padx=(3, 6))
         self._attach_tooltip(self._search_entry, "Search visible log messages")
@@ -476,13 +497,21 @@ class DebugConsoleView(tk.Frame):
         self._entries = list(entries)
         self._render()
 
+    def append_entries(self, batch, snapshot):
+        if (len(self._entries) + len(batch) != len(snapshot)
+                or self._level.get() != "All" or self._search.get()):
+            self.set_entries(snapshot)
+            return
+        self._render(batch)
+        self._entries = snapshot
+
     def set_paused(self, paused: bool) -> None:
         try:
             self.btn_pause.configure(text="Resume" if paused else "Pause")
         except Exception:
             pass
 
-    def _render(self) -> None:
+    def _render(self, batch=None) -> None:
         if not hasattr(self, "text") or self._level is None or self._search is None:
             return
         try:
@@ -491,10 +520,13 @@ class DebugConsoleView(tk.Frame):
         except Exception:
             return
 
-        entries = filter_log_entries(self._entries, self._level.get(), self._search.get())
+        entries = batch if batch is not None else filter_log_entries(
+            self._entries, self._level.get(), self._search.get())
+        top, bottom = self.text.yview()
         try:
             self.text.configure(state="normal")
-            self.text.delete("1.0", "end")
+            if batch is None:
+                self.text.delete("1.0", "end")
             for entry in entries:
                 line = entry.format_line() if callable(getattr(entry, "format_line", None)) else str(entry)
                 level = str(getattr(entry, "level", "") or "").strip().upper()
@@ -504,12 +536,12 @@ class DebugConsoleView(tk.Frame):
                     )
                 )
                 self.text.insert("end", line + "\n", tag or ())
-            self.text.configure(state="disabled")
-            if entries:
+            if bottom >= 0.999:
                 self.text.see("end")
-        except Exception:
-            # A pop-out may be destroyed while a queued broadcast is rendering.
-            return
+            elif batch is None:
+                self.text.yview_moveto(top)
+        finally:
+            self.text.configure(state="disabled")
 
     def _toggle_pause(self) -> None:
         if self.controller is not None:

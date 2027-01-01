@@ -4,6 +4,7 @@ from __future__ import annotations
 
 from typing import Any, Callable, Dict, Iterable, List, Optional, Set, Tuple
 
+from core.xuat_index import CacheState
 from ui.legacy_seam import legacy_host as host
 
 
@@ -173,10 +174,22 @@ def _sync_modified_boxes_to_xuat(
         backup_path_fn=host.make_collision_resistant_backup_path,
     )
 
+    recovery = getattr(result, "reconciliation_required", {}) or {}
+    rolled_back = getattr(result, "rolled_back_paths", ()) or ()
+    affected = set(recovery).union(rolled_back)
+    if affected:
+        lines = [f"Reconciliation required: {path} ({reason})" for path, reason in recovery.items()]
+        lines.extend(f"Rolled back: {path}" for path in sorted(rolled_back))
+        warning = "\n".join(lines)
+        self.logger.warning("XUAT Sync", warning)
+        self._supersede_xuat_build()
+        self._publish_xuat(None)
+        host.messagebox.showwarning("XUAT batch recovery", warning, parent=self)
+
     search_engine = getattr(self, "search_engine", None)
     if search_engine is not None:
-        synced_paths = getattr(result, "synced_file_paths", None)
-        if synced_paths:
+        synced_paths = affected.union(getattr(result, "synced_file_paths", ()) or ())
+        if synced_paths and callable(getattr(search_engine, "invalidate_path", None)):
             inv = getattr(search_engine, "invalidate_path", None)
             if callable(inv):
                 for sp in synced_paths:
@@ -184,7 +197,7 @@ def _sync_modified_boxes_to_xuat(
                         inv(sp)
                     except Exception:
                         pass
-        elif getattr(result, "synced_files", None):
+        elif affected or getattr(result, "synced_files", None):
             clear_fn = getattr(search_engine, "clear_cache", None)
             if callable(clear_fn):
                 try:
@@ -248,7 +261,9 @@ def _supersede_xuat_build(self):
     if self._xuat_index_cancel is not None:
         self._xuat_index_cancel.set()
     self._xuat_index_cancel = None
-    self._xuat_index_callbacks.clear()
+    pending, self._xuat_index_callbacks = self._xuat_index_callbacks, []
+    owner = vars(self).pop("_xuat_ready_owner", None)
+    was_loading = self._xuat_loading
     cancelled = vars(self).pop("_xuat_on_superseded", None)
     self._xuat_loading = False
     self._xuat_state = host.CacheState.UNINITIALIZED
@@ -256,12 +271,21 @@ def _supersede_xuat_build(self):
         self.after_cancel(self._xuat_index_poll_id)
         self._xuat_index_poll_id = None
     seq = self._xuat_index_seq
-    if cancelled:
-        cancelled()
+    callbacks = [cancelled] if cancelled else []
+    if was_loading:
+        for item in pending:
+            generation, callback = item
+            if item is not owner and generation == seq - 1:
+                callbacks.append(lambda cb=callback: cb(None, "XUAT scan superseded"))
+    for callback in callbacks:
+        try:
+            callback()
+        except Exception as exc:
+            self.logger.exception("XUAT cancellation callback failed", exc)
     return seq
 
 
-def _publish_xuat(self, snapshot, *, unavailable):
+def _publish_xuat(self, snapshot, *, unavailable=CacheState.FAILED):
     self._xuat_loading = False
     self._xuat_state = snapshot.state if snapshot is not None else unavailable
     snapshot_changed = snapshot != self.xuat_entries
@@ -318,7 +342,8 @@ def _refresh_xuat_index_async(
         sync_card(self)
     self._xuat_on_superseded = on_superseded
     if on_ready is not None:
-        self._xuat_index_callbacks.append((seq, on_ready))
+        self._xuat_ready_owner = (seq, on_ready)
+        self._xuat_index_callbacks.append(self._xuat_ready_owner)
 
     mgr = getattr(self, "_progress_mgr", None) if show_progress else None
     if mgr is not None:
@@ -470,13 +495,17 @@ def _poll_xuat_index_queue(self) -> None:
 
     if latest_applied:
         self._xuat_on_superseded = None
+        vars(self).pop("_xuat_ready_owner", None)
         pending_cbs = list(getattr(self, "_xuat_index_callbacks", ()))
         self._xuat_index_callbacks = []
         for _cb_seq, cb in pending_cbs:
-            if processing_seq != self._xuat_index_seq or getattr(self, "_destroyed", False):
+            if getattr(self, "_destroyed", False):
                 break
             try:
-                cb(latest_idx, latest_err)
+                if processing_seq != self._xuat_index_seq:
+                    cb(None, "XUAT scan superseded")
+                else:
+                    cb(latest_idx, latest_err)
             except Exception as exc:
                 self.logger.exception("XUAT refresh callback failed", exc)
     elif self.winfo_exists() and not getattr(self, "_destroyed", False):
@@ -505,7 +534,6 @@ def on_import_from_xuat(self, xuat_index: Optional[host.XuatIndex] = None) -> Op
     if getattr(self, "_side_drawer_visible", False) and getattr(self, "_side_drawer_tab", "") == "mtl":
         self._close_side_drawer()
 
-    idx = xuat_index if xuat_index is not None else self._get_or_build_xuat_index()
     existing = getattr(self, "_import_xuat_dialog", None)
     if existing is not None:
         try:
@@ -516,6 +544,7 @@ def on_import_from_xuat(self, xuat_index: Optional[host.XuatIndex] = None) -> Op
         except Exception:
             pass
 
+    idx = xuat_index if xuat_index is not None else self._get_or_build_xuat_index()
     dlg = host.ImportFromXUATDialog(self, idx)
     self._import_xuat_dialog = dlg
     return dlg

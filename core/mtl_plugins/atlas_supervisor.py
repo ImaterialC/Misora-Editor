@@ -24,7 +24,7 @@ import time
 from pathlib import Path
 from typing import Any, Callable, Deque, Dict, List, Optional, Tuple
 
-from core.mtl_plugins import canonical_atlas_identity, scrub_secrets
+from core.mtl_plugins import canonical_atlas_identity, checked_seconds, scrub_secrets
 from core.win32_process import (
     ProcessControl,
     _FILE_ATTRIBUTE_REPARSE_POINT,
@@ -253,7 +253,7 @@ class AtlasSupervisor:
         self._generation: int = 0
         self._idle_seq: int = 0
         self._req_id: int = 0
-        self._idle_timeout_sec = max(1.0, float(idle_timeout_sec))
+        self._idle_timeout_sec = max(1.0, checked_seconds(idle_timeout_sec))
         self._idle_timer: Optional[threading.Timer] = None
         self._worker: Optional[_WorkerHandle] = None
         self._shutting_down: bool = False
@@ -413,7 +413,7 @@ class AtlasSupervisor:
         if cancel_event is not None and cancel_event.is_set():
             raise RequestCancelledError("ATLAS translation cancelled.")
 
-        budget = max(1.0, float(timeout_sec or 12.0))
+        budget = max(1.0, checked_seconds(timeout_sec))
         deadline = time.monotonic() + budget
         self._acquire_slot(cancel_event, deadline)
 
@@ -745,7 +745,7 @@ def detect_atlas_candidates(*, py_launcher_timeout: float = 2.0) -> Tuple[List[s
                 text=True,
                 encoding="utf-8",
                 errors="replace",
-                timeout=max(0.5, float(py_launcher_timeout)),
+                timeout=max(0.5, checked_seconds(py_launcher_timeout)),
                 creationflags=create_no_window,
             )
         except (OSError, subprocess.SubprocessError):

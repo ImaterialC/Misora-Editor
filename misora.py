@@ -124,8 +124,8 @@ try:
         PROFILE_CALIBRATED_S23_NORMAL, evaluate_dialogue_resize, measure_resize_widths,
         NGUI_TAG_RE, NGUI_TOKEN_RE, RUBY_RE, SIZE_RE, PLACEHOLDER_RE, normalize_gradient_syntax, strip_tags, get_rendered_length, measure_line_lengths,
         protect_secret, unprotect_secret, redact_secret,
-        DecodedText, detect_encoding_and_decode, encode_with_metadata,
-        read_text_file_strictly, write_atomic_encoded,
+        DecodedText, ExternalFileModifiedError, detect_encoding_and_decode, encode_with_metadata,
+        read_text_file_strictly, write_atomic_bytes, write_atomic_encoded,
         WORKSPACE_SCHEMA_VERSION, MISORA_WORKSPACE_EXT, WorkspaceError,
         LockedKeyEntry, WorkspaceFileEntry, WorkspaceDiffEntry, WorkspaceSession,
         safe_relpath, resolve_workspace_file_path, match_active_file,
@@ -230,8 +230,8 @@ except ImportError:
         PROFILE_CALIBRATED_S23_NORMAL, evaluate_dialogue_resize, measure_resize_widths,
         NGUI_TAG_RE, NGUI_TOKEN_RE, RUBY_RE, SIZE_RE, PLACEHOLDER_RE, normalize_gradient_syntax, strip_tags, get_rendered_length, measure_line_lengths,
         protect_secret, unprotect_secret, redact_secret,
-        DecodedText, detect_encoding_and_decode, encode_with_metadata,
-        read_text_file_strictly, write_atomic_encoded,
+        DecodedText, ExternalFileModifiedError, detect_encoding_and_decode, encode_with_metadata,
+        read_text_file_strictly, write_atomic_bytes, write_atomic_encoded,
         WORKSPACE_SCHEMA_VERSION, MISORA_WORKSPACE_EXT, WorkspaceError,
         LockedKeyEntry, WorkspaceFileEntry, WorkspaceDiffEntry, WorkspaceSession,
         safe_relpath, resolve_workspace_file_path, match_active_file,
@@ -474,9 +474,21 @@ def write_atomic_utf8(
     encoding: str = "utf-8",
     has_bom: bool = False,
     newline: Optional[str] = None,
+    *,
+    expected_source_sha256: Optional[str] = None,
+    verify_postimage: bool = False,
 ) -> None:
-    """Write text content atomically: delegates to write_atomic_encoded (S3 / S8b-3)."""
-    write_atomic_encoded(path, content, encoding=encoding, has_bom=has_bom, newline=newline)
+    """Write text content atomically: delegates to write_atomic_encoded (S3 / S8b-3 / S04-B08)."""
+    kwargs: Dict[str, Any] = {
+        "encoding": encoding,
+        "has_bom": has_bom,
+        "newline": newline,
+    }
+    if expected_source_sha256 is not None:
+        kwargs["expected_source_sha256"] = expected_source_sha256
+    if verify_postimage:
+        kwargs["verify_postimage"] = True
+    write_atomic_encoded(path, content, **kwargs)
 
 
 def make_collision_resistant_backup_path(
@@ -574,27 +586,33 @@ def _document_edit_checkpoint(app: Any):
     entry_dirty = entry.get("dirty", missing) if entry is not None else missing
     try:
         yield
-    except Exception:
-        if lipsync:
-            doc.restore_state(prev_state)
-        else:
-            doc.records = prev_records
-            doc.removed_records = prev_removed
-            doc._rebuild_boxes()
-        app._original_jp_by_uid = prev_orig_jp
-        app._modified_box_uids = prev_mod_uids
-        app._locked_box_uids = prev_locked
-        app.current_box_idx = prev_box_idx
-        app.is_box0_active = prev_box0
-        app.is_dirty = prev_dirty
-        if entry is not None:
-            if entry_dirty is missing:
-                entry.pop("dirty", None)
+    except Exception as primary:
+        try:
+            if lipsync:
+                doc.restore_state(prev_state)
             else:
-                entry["dirty"] = entry_dirty
-        app._resync_box_indices_from_uids()
-        # Index-only modifications may not yet have been lifted to UIDs.
-        app._modified_boxes = prev_mod_boxes
+                doc.records = prev_records
+                doc.removed_records = prev_removed
+                doc._rebuild_boxes()
+            app._original_jp_by_uid = prev_orig_jp
+            app._modified_box_uids = prev_mod_uids
+            app._locked_box_uids = prev_locked
+            app.current_box_idx = prev_box_idx
+            app.is_box0_active = prev_box0
+            app.is_dirty = prev_dirty
+            if entry is not None:
+                if entry_dirty is missing:
+                    entry.pop("dirty", None)
+                else:
+                    entry["dirty"] = entry_dirty
+            resync = _safe_host_attr(app, "_resync_box_indices_from_uids")
+            if callable(resync):
+                resync()
+        except Exception as cleanup:
+            raise primary from cleanup
+        finally:
+            # Index-only modifications may not yet have been lifted to UIDs.
+            state["_modified_boxes"] = prev_mod_boxes
         raise
 
 
@@ -1590,7 +1608,7 @@ class MisoraApp(ChromeMixin, PanelsMixin, BottomDockMixin, SideDrawerMixin, Spea
             raw_text: str, base_tags: Tuple[str, ...] = ()) -> None:
         return theme_style_kernel._insert_compiled_ngui_text(self, widget, insert_pos, raw_text, base_tags)
 
-    def _insert_text_wrapper(self, open_tag: str, close_tag: str, default_inner: str = "") -> Optional[tk.Text]:
+    def _insert_text_wrapper(self, open_tag: str, close_tag: str, default_inner: str = "", *, replace_selection: bool = False) -> Optional[tk.Text]:
         """Wrap the current selection (or insert at caret) in the active dialogue editor."""
         self._current_edit_source = "format"
         mutated: Optional[tk.Text] = None
@@ -1600,7 +1618,7 @@ class MisoraApp(ChromeMixin, PanelsMixin, BottomDockMixin, SideDrawerMixin, Spea
                 try:
                     sel_first = target.index("sel.first")
                     sel_last = target.index("sel.last")
-                    selected_txt = target.get(sel_first, sel_last)
+                    selected_txt = default_inner if replace_selection else target.get(sel_first, sel_last)
                     target.delete(sel_first, sel_last)
                     target.insert(sel_first, f"{open_tag}{selected_txt}{close_tag}")
                 except tk.TclError:
@@ -1616,7 +1634,7 @@ class MisoraApp(ChromeMixin, PanelsMixin, BottomDockMixin, SideDrawerMixin, Spea
                     try:
                         sel_first = target.index("sel.first")
                         sel_last = target.index("sel.last")
-                        selected_txt = target.get(sel_first, sel_last)
+                        selected_txt = default_inner if replace_selection else target.get(sel_first, sel_last)
                         target.delete(sel_first, sel_last)
                         target.insert(sel_first, f"{open_tag}{selected_txt}{close_tag}")
                     except tk.TclError:
@@ -1634,7 +1652,7 @@ class MisoraApp(ChromeMixin, PanelsMixin, BottomDockMixin, SideDrawerMixin, Spea
                         b1 = self._find_continuous_box_at_index(sel_first)
                         b2 = self._find_continuous_box_at_index(sel_last)
                         if b1 is not None and b1 == b2:
-                            selected_txt = target.get(sel_first, sel_last)
+                            selected_txt = default_inner if replace_selection else target.get(sel_first, sel_last)
                             target.delete(sel_first, sel_last)
                             target.insert(sel_first, f"{open_tag}{selected_txt}{close_tag}")
                         else:
@@ -1649,7 +1667,7 @@ class MisoraApp(ChromeMixin, PanelsMixin, BottomDockMixin, SideDrawerMixin, Spea
                 try:
                     sel_first = target.index("sel.first")
                     sel_last = target.index("sel.last")
-                    selected_txt = target.get(sel_first, sel_last)
+                    selected_txt = default_inner if replace_selection else target.get(sel_first, sel_last)
                     target.delete(sel_first, sel_last)
                     target.insert(sel_first, f"{open_tag}{selected_txt}{close_tag}")
                 except tk.TclError:
@@ -1793,7 +1811,7 @@ class MisoraApp(ChromeMixin, PanelsMixin, BottomDockMixin, SideDrawerMixin, Spea
             if selected_base:
                 mutated = self._insert_text_wrapper(f"[rub:{r_txt}]", "[/rub]")
             else:
-                mutated = self._insert_text_wrapper(f"[rub:{r_txt}]", "[/rub]", default_inner=b_txt)
+                mutated = self._insert_text_wrapper(f"[rub:{r_txt}]", "[/rub]", default_inner=b_txt, replace_selection=True)
             target = mutated or self._get_active_text_widget()
             if target:
                 self._commit_widget_edit(target)
@@ -1917,7 +1935,7 @@ class MisoraApp(ChromeMixin, PanelsMixin, BottomDockMixin, SideDrawerMixin, Spea
             getattr(self, "folder_path_entry", None),
             getattr(self, "txt_mtl_all_scratchpad", None),
             getattr(getattr(self, "debug_console_view", None), "text", None),
-            getattr(getattr(self, "ai_prompt_panel", None), "txt_ai_prompt", None),
+            getattr(getattr(self, "_ai_prompt_panel", None), "txt_ai_prompt", None),
         ]
         if getattr(self, "_raw_edit_mode", False):
             aux.append(getattr(self, "txt_raw", None))
@@ -1982,9 +2000,8 @@ class MisoraApp(ChromeMixin, PanelsMixin, BottomDockMixin, SideDrawerMixin, Spea
                 focused = self.focus_get()
             except Exception:
                 focused = getattr(event, "widget", None) if event is not None else None
-            if self._is_auxiliary_input_widget(focused) or self._is_auxiliary_input_widget(
-                getattr(event, "widget", None) if event is not None else None
-            ):
+            if any(self._is_auxiliary_input_widget(w) or self._is_readonly_viewer_widget(w)
+                   for w in (focused, getattr(event, "widget", None))):
                 return None
         callback()
         return "break" if return_break else None
@@ -2044,11 +2061,13 @@ class MisoraApp(ChromeMixin, PanelsMixin, BottomDockMixin, SideDrawerMixin, Spea
             return None
 
         # 2b. Read-only viewers: keep Ctrl+C/A native and block stray text-mutating keys from leaking to root.
-        if self._is_readonly_viewer_widget(widget) and is_ctrl and not is_alt and not is_shift:
+        if self._is_readonly_viewer_widget(widget) and is_ctrl:
+            if is_alt:
+                return None
+            if key_lower in ("p", "b", "i", "u", "r", "v", "x", "z", "y", "l", "n", "t"):
+                return "break"
             if key_lower in ("c", "a"):
                 return None
-            if key_lower in ("p", "b", "i", "u", "r", "v", "x"):
-                return "break"
 
         if vars(self).get("subtitle_session") and is_ctrl:
             if is_alt and not is_shift and key_lower == "s":
@@ -2089,10 +2108,11 @@ class MisoraApp(ChromeMixin, PanelsMixin, BottomDockMixin, SideDrawerMixin, Spea
 
         # 5. Ctrl+V in editor widget: CSIF detection
         if is_ctrl and not is_shift and not is_alt and key_lower == "v":
+            if not isinstance(widget, tk.Text) or str(widget.cget("state")) != "normal":
+                return None
             clip_text = self.safe_clipboard_get()
             if clip_text and sniff_format(clip_text) == "csif":
-                w = event.widget if isinstance(event.widget, tk.Widget) else self._get_active_text_widget()
-                self._handle_editor_csif_paste(w, clip_text)
+                self._handle_editor_csif_paste(widget, clip_text)
                 return "break"
             return None  # Let standard paste proceed
 
@@ -2253,7 +2273,7 @@ class MisoraApp(ChromeMixin, PanelsMixin, BottomDockMixin, SideDrawerMixin, Spea
         if is_alt_modifier(getattr(event, "state", 0)):
             return None
         w = getattr(event, "widget", None)
-        if not isinstance(w, tk.Entry):
+        if not isinstance(w, (tk.Entry, ttk.Entry)):
             return None
         try:
             if not w.winfo_exists():
@@ -2269,8 +2289,9 @@ class MisoraApp(ChromeMixin, PanelsMixin, BottomDockMixin, SideDrawerMixin, Spea
         self.bind_class("Text", "<<SelectAll>>", self._on_text_select_all)
         self.bind_class("Text", "<<Copy>>", self._on_text_copy)
         self.bind_class("Text", "<<Cut>>", self._on_text_cut)
-        self.bind_class("Entry", "<Control-a>", self._on_entry_select_all)
-        self.bind_class("Entry", "<Control-A>", self._on_entry_select_all)
+        for cls in ("Entry", "TEntry"):
+            self.bind_class(cls, "<Control-a>", self._on_entry_select_all)
+            self.bind_class(cls, "<Control-A>", self._on_entry_select_all)
         dual = getattr(self, "_dual_view_controller", None)
         for w in (
             getattr(self, "txt_dialogue", None),
@@ -2297,6 +2318,8 @@ class MisoraApp(ChromeMixin, PanelsMixin, BottomDockMixin, SideDrawerMixin, Spea
                 self._install_shortcuts_bindtag(w)
 
         if getattr(self, "txt_dialogue", None) is not None:
+            from ui.live_preview import on_dialogue_focus_out
+            self.txt_dialogue.bind("<FocusOut>", lambda e: on_dialogue_focus_out(self), add="+")
             self.txt_dialogue.bind(
                 "<Button-1>",
                 lambda e: box_edit_kernel.ensure_dialogue_workspace_ready(self, e),
@@ -2330,11 +2353,13 @@ class MisoraApp(ChromeMixin, PanelsMixin, BottomDockMixin, SideDrawerMixin, Spea
         self.bind("<Control-o>", _on_ctrl_o)
         self.bind("<Control-O>", _on_ctrl_o)
         self.bind("<Control-s>", lambda e: self._guard_root_shortcut(e, self.on_save_project, return_break=True))
+        self.bind("<Control-S>", lambda e: None if e.state & 1 else self._guard_root_shortcut(e, self.on_save_project, return_break=True))
         self.bind("<Control-Shift-S>", lambda e: self._guard_root_shortcut(e, self.on_inject, return_break=True))
         self.bind("<Control-Shift-s>", lambda e: self._guard_root_shortcut(e, self.on_inject, return_break=True))
         self.bind("<Control-Alt-s>", lambda e: self._guard_root_shortcut(e, self.on_save, allow_alt=True, return_break=True))
         self.bind("<Control-Alt-S>", lambda e: self._guard_root_shortcut(e, self.on_save, allow_alt=True, return_break=True))
         self.bind("<Control-q>", lambda e: self._guard_root_shortcut(e, self._on_app_exit, return_break=True))
+        self.bind("<Control-Q>", lambda e: None if e.state & 1 else self._guard_root_shortcut(e, self._on_app_exit, return_break=True))
         self.bind("<Control-r>", lambda e: self._guard_root_shortcut(e, self.on_insert_ruby, block_auxiliary=True, return_break=True))
         self.bind("<Control-R>", lambda e: self._guard_root_shortcut(e, self.on_insert_ruby, block_auxiliary=True, return_break=True))
         self.bind("<Control-p>", lambda e: self._guard_root_shortcut(e, self.on_insert_playername, block_auxiliary=True, return_break=True))
@@ -2358,16 +2383,17 @@ class MisoraApp(ChromeMixin, PanelsMixin, BottomDockMixin, SideDrawerMixin, Spea
         self.bind("<Alt-Up>", lambda e: self._guard_root_shortcut(e, self.on_prev_box, allow_alt=True))
         self.bind("<Alt-Down>", lambda e: self._guard_root_shortcut(e, self.on_next_box, allow_alt=True))
         self.bind("<Control-t>", lambda e: self._guard_root_shortcut(e, self.on_open_translator_assistant, block_auxiliary=True))
-        self.bind("<Control-Shift-T>", lambda e: self._guard_root_shortcut(e, self.on_copy_ai_prompt))
-        self.bind("<Control-Shift-t>", lambda e: self._guard_root_shortcut(e, self.on_copy_ai_prompt))
-        self.bind("<Control-Shift-C>", lambda e: self._guard_root_shortcut(e, self.on_copy_script))
-        self.bind("<Control-Shift-c>", lambda e: self._guard_root_shortcut(e, self.on_copy_script))
+        self.bind("<Control-T>", lambda e: None if e.state & 1 else self._guard_root_shortcut(e, self.on_open_translator_assistant, block_auxiliary=True))
+        self.bind("<Control-Shift-T>", lambda e: self._guard_root_shortcut(e, self.on_copy_ai_prompt, block_auxiliary=True))
+        self.bind("<Control-Shift-t>", lambda e: self._guard_root_shortcut(e, self.on_copy_ai_prompt, block_auxiliary=True))
+        self.bind("<Control-Shift-C>", lambda e: self._guard_root_shortcut(e, self.on_copy_script, block_auxiliary=True))
+        self.bind("<Control-Shift-c>", lambda e: self._guard_root_shortcut(e, self.on_copy_script, block_auxiliary=True))
         self.bind("<Control-Shift-V>", lambda e: self._guard_root_shortcut(e, self.on_paste_cross_box, block_auxiliary=True))
         self.bind("<Control-Shift-v>", lambda e: self._guard_root_shortcut(e, self.on_paste_cross_box, block_auxiliary=True))
-        self.bind("<Control-Shift-I>", lambda e: self._guard_root_shortcut(e, self.on_import_script))
-        self.bind("<Control-Shift-i>", lambda e: self._guard_root_shortcut(e, self.on_import_script))
-        self.bind("<Control-Shift-E>", lambda e: self._guard_root_shortcut(e, self.on_export_script))
-        self.bind("<Control-Shift-e>", lambda e: self._guard_root_shortcut(e, self.on_export_script))
+        self.bind("<Control-Shift-I>", lambda e: self._guard_root_shortcut(e, self.on_import_script, block_auxiliary=True))
+        self.bind("<Control-Shift-i>", lambda e: self._guard_root_shortcut(e, self.on_import_script, block_auxiliary=True))
+        self.bind("<Control-Shift-E>", lambda e: self._guard_root_shortcut(e, self.on_export_script, block_auxiliary=True))
+        self.bind("<Control-Shift-e>", lambda e: self._guard_root_shortcut(e, self.on_export_script, block_auxiliary=True))
         self.bind("<Control-l>", lambda e: self._guard_root_shortcut(e, self.on_toggle_lock_current_box, block_auxiliary=True))
         self.bind("<Control-L>", lambda e: self._guard_root_shortcut(e, self.on_toggle_lock_current_box, block_auxiliary=True))
         self.bind("<Control-Alt-x>", lambda e: self._guard_root_shortcut(e, self.on_box_cut, allow_alt=True, block_auxiliary=True))
@@ -2379,7 +2405,7 @@ class MisoraApp(ChromeMixin, PanelsMixin, BottomDockMixin, SideDrawerMixin, Spea
         self.bind("<Control-Alt-a>", lambda e: self._guard_root_shortcut(e, self.on_select_whole_story, allow_alt=True, block_auxiliary=True))
         self.bind("<Control-Alt-A>", lambda e: self._guard_root_shortcut(e, self.on_select_whole_story, allow_alt=True, block_auxiliary=True))
         self.bind("<Control-Alt-BackSpace>", lambda e: self._guard_root_shortcut(e, self.on_delete_artificial_box, allow_alt=True, block_auxiliary=True, return_break=True))
-        self.bind("<F8>", lambda e: self._guard_root_shortcut(e, lambda: None if vars(self).get("subtitle_session") else self.on_translate_current_box(), return_break=True))
+        self.bind("<F8>", lambda e: self._guard_root_shortcut(e, lambda: None if vars(self).get("subtitle_session") else self.on_translate_current_box(), block_auxiliary=True, return_break=True))
         self.bind_class("Toplevel", "<Map>", self._on_toplevel_map_win_chrome, add="+")
 
     def _on_ctrl_h(self, _e: Optional[tk.Event] = None) -> Optional[str]:
@@ -2540,8 +2566,10 @@ class MisoraApp(ChromeMixin, PanelsMixin, BottomDockMixin, SideDrawerMixin, Spea
         return mtl_host_kernel._remap_locks_and_jp_keys(self, stable_locks,
             old_jp_by_ordinal, old_clean_by_ordinal, old_boxes, old_locked_uids)
 
-    def on_apply_raw_commands(self) -> None:
-        return box_clipboard_raw_kernel.on_apply_raw_commands(self)
+    def on_apply_raw_commands(self, *, confirm: bool = True, preserve_draft_on_error: bool = False) -> bool:
+        return box_clipboard_raw_kernel.on_apply_raw_commands(
+            self, confirm=confirm, preserve_draft_on_error=preserve_draft_on_error
+        )
 
     # -------------------------------------------------------------------------
     # Continuous View: Box Card Stream Architecture & Two-Way Sync
@@ -2879,6 +2907,14 @@ class MisoraApp(ChromeMixin, PanelsMixin, BottomDockMixin, SideDrawerMixin, Spea
     def _reload_diverged_entry_from_disk(self, file_path: Path, entry: Dict[str, Any]) -> bool:
         return document_io_kernel._reload_diverged_entry_from_disk(self, file_path, entry)
 
+    def _prompt_external_text_conflict(self, file_path: Path,
+            entry: Optional[Dict[str, Any]], is_active: bool, is_missing: bool = False) -> bool:
+        return document_io_kernel._prompt_external_text_conflict(self, file_path, entry, is_active, is_missing)
+
+    def _check_external_text_conflict_before_save(self, file_path: Path,
+            entry: Optional[Dict[str, Any]], is_active: bool) -> Tuple[bool, Optional[str]]:
+        return document_io_kernel._check_external_text_conflict_before_save(self, file_path, entry, is_active)
+
     def _prompt_external_bundle_conflict(self, file_path: Path,
             entry: Optional[Dict[str, Any]], is_active: bool, is_missing: bool = False) -> bool:
         return document_io_kernel._prompt_external_bundle_conflict(self, file_path, entry, is_active, is_missing)
@@ -2988,8 +3024,19 @@ class MisoraApp(ChromeMixin, PanelsMixin, BottomDockMixin, SideDrawerMixin, Spea
         return undo_kernel.on_redo(self)
 
     @staticmethod
-    def _restore_bundle_atomic(src_bak_path: Union[str, Path], dst_path: Path) -> None:
-        return persistence_kernel._restore_bundle_atomic(src_bak_path, dst_path)
+    def _restore_bundle_atomic(
+        src_bak_path: Union[str, Path],
+        dst_path: Path,
+        *,
+        expected_source_sha256: Optional[str] = None,
+        verify_postimage_sha256: Optional[str] = None,
+    ) -> None:
+        return persistence_kernel._restore_bundle_atomic(
+            src_bak_path,
+            dst_path,
+            expected_source_sha256=expected_source_sha256,
+            verify_postimage_sha256=verify_postimage_sha256,
+        )
 
     def _ensure_delta_target_active(self, target_file: Optional[Path]) -> bool:
         return undo_kernel._ensure_delta_target_active(self, target_file)

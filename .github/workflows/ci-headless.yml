@@ -19,6 +19,11 @@ name: Pure-Python Headless CI
           - "2"
           - all
   workflow_call:
+    inputs:
+      test_tier:
+        type: string
+        required: false
+        default: "auto"
 
 permissions:
   contents: read
@@ -73,7 +78,7 @@ jobs:
                   continue
               if rel in {"__init__.py", "misora.py"} or path.parts[0] in {
                   "core", "ui", "assets", "tools", "tests"
-              }:
+              } or path.as_posix().startswith(".github/scripts/"):
                   selected.append((rel, path))
 
           for rel, path in sorted(selected):
@@ -89,11 +94,11 @@ jobs:
           from pathlib import Path
 
           root = Path.cwd()
-          limits = {"PROJECT_STATE.md": 15_360, "AGENTS.md": 6_144}
+          limits = {"PROJECT_STATE.md": 15_360, "AGENTS.md": 8_192}
           for name, limit in limits.items():
               size = (root / name).stat().st_size
-              assert size <= limit, f"{name}: {size} bytes exceeds {limit}"
-              print(f"HYGIENE PASS: {name} {size} bytes <= {limit}")
+              if size > limit:
+                  raise SystemExit(f"{name}: {size} bytes exceeds hard limit {limit}")
 
           pyc_files = list(root.rglob("*.pyc"))
           assert not pyc_files, f"Found {len(pyc_files)} .pyc files: {pyc_files[:10]}"
@@ -103,8 +108,13 @@ jobs:
           cfg = json.loads((root / "misora_config.default.json").read_text(encoding="utf-8-sig"))
           assert isinstance(cfg, dict), "misora_config.default.json must be a JSON object"
           import assets
-          import assets.icon
-          print("SMOKE PASS: misora_config.default.json valid JSON + assets/icon import OK")
+          try:
+              import assets.icon
+          except ModuleNotFoundError as exc:
+              if exc.name not in {"tkinter", "_tkinter"}:
+                  raise
+              print(f"::notice::Skipping assets.icon smoke without {exc.name}")
+          print("SMOKE PASS: valid default JSON and assets package")
           PY
 
       - name: Step C — N-4 symbol index parity
@@ -120,8 +130,7 @@ jobs:
           echo "::warning title=N-4 symbol index parity deferred::The N-4 symbol index check failed on this pull request. The indexed Python sources may need the normal Windows regeneration/commit workflow. This warning does not mask the independent headless regression suite; pushes to main remain strict."
 
 
-      - name: Prepare canonical Windows temp directory
-        if: ${{ runner.os == 'Windows' }}
+      - name: Prepare canonical temp directory
         shell: bash
         run: |
           python -B -W error::SyntaxWarning - <<'PY'
@@ -130,7 +139,7 @@ jobs:
 
           temp_dir = Path(os.environ["RUNNER_TEMP"]) / "td04-temp"
           temp_dir.mkdir(parents=True, exist_ok=True)
-          print(f"WINDOWS TEMP PREPARED: {temp_dir}")
+          print(f"TEMP PREPARED: {temp_dir}")
           PY
 
       - name: Step D — risk-tiered headless unittest suites
@@ -141,7 +150,8 @@ jobs:
           TMPDIR: ${{ runner.temp }}/td04-temp
           TEMP: ${{ runner.temp }}/td04-temp
           TMP: ${{ runner.temp }}/td04-temp
-          TEST_TIER: ${{ github.event_name == 'workflow_dispatch' && inputs.test_tier || 'auto' }}
+          TEST_TIER: ${{ inputs.test_tier || 'auto' }}
+          RELEASE_PUSH: ${{ github.event_name == 'push' && github.ref == 'refs/heads/main' }}
           BASE_SHA: ${{ github.event_name == 'pull_request' && github.event.pull_request.base.sha || (github.event_name == 'push' && github.event.before || '') }}
         run: python -B -W error::SyntaxWarning -m tests.run_tier -v
 

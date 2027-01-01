@@ -10,6 +10,7 @@ import hashlib
 import os
 import shutil
 import sys
+import tempfile
 import threading
 import time
 import warnings
@@ -110,30 +111,91 @@ def read_bundle_bytes_with_fingerprint(path: Union[str, Path]) -> Tuple[bytes, "
     raise BundleIOError(f"Bundle '{p.name}' was modified concurrently while loading.")
 
 
-def _backup_bundle(out_path: Path, backup_dir: Path) -> None:
-    """Reserve the backup exclusively, even when two writers use the same timestamp."""
-    backup_dir.mkdir(parents=True, exist_ok=True)
-    stamp = datetime.now().strftime("%Y%m%d_%H%M%S_%f")
-    counter = 0
-    while True:
-        suffix = f"_{counter}" if counter else ""
-        candidate = backup_dir / f"{out_path.stem}.bak_{stamp}{suffix}{out_path.suffix}"
-        counter += 1
-        if candidate.exists():
-            continue
-        try:
-            backup = candidate.open("xb")
-        except FileExistsError:
-            continue
-        break
+class _Destination(NamedTuple):
+    path: Path
+    identity: Optional[Tuple[int, int, int, int]]
+    sha256: Optional[str]
+
+
+def _destination(path: Path, expected_sha: Optional[str] = None) -> _Destination:
+    expected = expected_sha.lower() if expected_sha is not None else None
+    resolved = path.resolve()
+    try:
+        st = path.stat()
+    except FileNotFoundError:
+        if expected is None and not path.is_symlink():
+            return _Destination(resolved, None, None)
+        raise ExternalBundleModifiedError(
+            f"Source bundle '{path.name}' no longer exists on disk.", path, expected
+        ) from None
+
+    def identity(stat: os.stat_result) -> Tuple[int, int, int, int]:
+        return stat.st_dev, stat.st_ino, stat.st_size, stat.st_mtime_ns
 
     try:
-        with backup, out_path.open("rb") as source:
+        fp = compute_file_fingerprint(path)
+        current = path.stat()
+    except FileNotFoundError as exc:
+        raise ExternalBundleModifiedError(
+            f"Source bundle '{path.name}' no longer exists on disk.", path, expected
+        ) from exc
+    if (identity(st) != identity(current) or resolved != path.resolve()
+            or (fp.size, fp.mtime_ns) != (st.st_size, st.st_mtime_ns)
+            or (expected is not None and fp.sha256 != expected)):
+        raise ExternalBundleModifiedError(
+            f"Source bundle '{path.name}' was modified externally on disk before save.",
+            path, expected, fp.sha256,
+        )
+    return _Destination(resolved, identity(st), fp.sha256)
+
+
+def _verify_destination(path: Path, accepted: _Destination) -> None:
+    live = _destination(path, accepted.sha256)
+    if live != accepted:
+        raise ExternalBundleModifiedError(
+            f"Source file '{path.name}' was modified concurrently on disk during save.",
+            path, accepted.sha256, live.sha256,
+        )
+
+
+def _staging_path(directory: Path) -> Path:
+    fd, name = tempfile.mkstemp(dir=directory, suffix=".tmp")
+    os.close(fd)
+    return Path(name)
+
+
+def _backup_bundle(out_path: Path, backup_dir: Path, accepted: _Destination) -> None:
+    """Publish only a complete, verified copy, never replacing an earlier backup."""
+    backup_dir.mkdir(parents=True, exist_ok=True)
+    stage = _staging_path(backup_dir)
+    try:
+        with stage.open("wb") as backup, out_path.open("rb") as source:
             shutil.copyfileobj(source, backup)
-        shutil.copystat(out_path, candidate)
-    except Exception:
-        candidate.unlink(missing_ok=True)
-        raise
+            backup.flush()
+            os.fsync(backup.fileno())
+        _verify_destination(out_path, accepted)
+        if compute_file_fingerprint(stage).sha256 != accepted.sha256:
+            raise BundleIOError("Backup content does not match the original bundle.")
+        shutil.copystat(out_path, stage)
+        stamp = datetime.now().strftime("%Y%m%d_%H%M%S_%f")
+        counter = 0
+        while True:
+            suffix = f"_{counter}" if counter else ""
+            candidate = backup_dir / f"{out_path.stem}.bak_{stamp}{suffix}{out_path.suffix}"
+            try:
+                # Windows rename refuses an existing destination, even on volumes
+                # without hard links. POSIX rename would overwrite it.
+                if os.name == "nt":
+                    os.rename(stage, candidate)
+                    stage = None
+                else:
+                    os.link(stage, candidate)
+                return
+            except FileExistsError:
+                counter += 1
+    finally:
+        if stage is not None:
+            stage.unlink(missing_ok=True)
 
 
 def _rollback_error(env: Any, save_error: Exception, rollback_error: Exception) -> BundleIOError:
@@ -147,20 +209,13 @@ def _rollback_error(env: Any, save_error: Exception, rollback_error: Exception) 
 def replace_file_with_retry(
     tmp_path: Path,
     out_path: Path,
-    source_fingerprint: Optional[Tuple[int, int]],
+    source_fingerprint: _Destination,
 ) -> None:
-    """Atomically os.replace tmp_path over out_path with an intra-save (mtime_ns, size)
-    guard and bounded retry for Windows sharing violations."""
+    """Retry sharing violations, revalidating the original preimage on every attempt."""
     for attempt in range(5):
         try:
-            if source_fingerprint is not None:
-                if not out_path.is_file():
-                    raise BundleIOError(f"Target bundle '{out_path.name}' was deleted externally before save")
-                current_stat = out_path.stat()
-                if (current_stat.st_mtime_ns, current_stat.st_size) != source_fingerprint:
-                    raise BundleIOError(
-                        f"Source file '{out_path.name}' was modified concurrently on disk during save."
-                    )
+            # This narrows the check-to-replace race. It is not a filesystem lock.
+            _verify_destination(out_path, source_fingerprint)
             os.replace(tmp_path, out_path)
             return
         except BundleIOError:
@@ -379,6 +434,16 @@ def _obj_key(o: Any) -> Any:
     return (af_name, pid) if af_name else pid
 
 
+def _object_index(objects: Any) -> Dict[Any, Any]:
+    result = {}
+    for obj in objects:
+        key = _obj_key(obj)
+        if getattr(obj, "path_id", None) is None or key in result:
+            raise BundleIOError(f"Missing or duplicate bundle object identity: {key}.")
+        result[key] = obj
+    return result
+
+
 def _get_raw_bytes(o: Any) -> bytes:
     """Extract raw bytes from a UnityPy ObjectReader or mock container; fail closed on errors or non-bytes."""
     get_raw = getattr(o, "get_raw_data", None)
@@ -429,8 +494,8 @@ def save_bundle_story(
     Repack the modified StoryDocument back into the Unity3D bundle file in-place.
     Follows verified atomic save pipeline:
     optional expected_source_sha256 preflight -> same-dir .tmp -> reopen tmp ->
-    verify exact target TextAsset by path_id/name -> verify object count and non-target bytes ->
-    intra-save (mtime_ns, size) fingerprint check -> bounded retry os.replace.
+    verify exact target TextAsset by assets file and path_id -> verify object count and non-target bytes ->
+    recheck the accepted identity and SHA before each bounded os.replace attempt.
     Never overwrites original before verification succeeds.
     """
     global _is_saving
@@ -444,59 +509,27 @@ def save_bundle_story(
 
     try:
         out_path = Path(out_path)
-        source_fingerprint: Optional[Tuple[int, int]] = None
-        if expected_source_sha256 is not None:
-            expected_norm = expected_source_sha256.lower()
-            if not out_path.is_file():
-                raise ExternalBundleModifiedError(
-                    f"Source bundle '{out_path.name}' no longer exists on disk.",
-                    path=out_path,
-                    expected_sha256=expected_norm,
-                    actual_sha256=None,
-                )
-            try:
-                live_fp = compute_file_fingerprint(out_path)
-            except FileNotFoundError as exc:
-                raise ExternalBundleModifiedError(
-                    f"Source bundle '{out_path.name}' no longer exists on disk.",
-                    path=out_path,
-                    expected_sha256=expected_norm,
-                    actual_sha256=None,
-                ) from exc
-            if live_fp.sha256 != expected_norm:
-                raise ExternalBundleModifiedError(
-                    f"Source bundle '{out_path.name}' was modified externally on disk before save.",
-                    path=out_path,
-                    expected_sha256=expected_norm,
-                    actual_sha256=live_fp.sha256,
-                )
-            source_fingerprint = (live_fp.mtime_ns, live_fp.size)
-
+        source_fingerprint = _destination(out_path, expected_source_sha256)
         out_path.parent.mkdir(parents=True, exist_ok=True)
-        tmp_path = out_path.with_name(f"{out_path.name}.{os.getpid()}_{id(doc)}.tmp")
-
-        if source_fingerprint is None:
-            source_stat = out_path.stat() if out_path.is_file() else None
-            source_fingerprint = (source_stat.st_mtime_ns, source_stat.st_size) if source_stat else None
-        target_path_id = getattr(text_asset_obj, "path_id", None)
-        target_name = getattr(text_asset_obj.read(), "m_Name", "")
-        source_obj_count = len(list(env.objects))
-
-        # Record pre-save SHA-256 hashes of all non-target objects for integrity verification
-        non_target_hashes = {}
-        for o in env.objects:
-            pid = getattr(o, "path_id", None)
-            if pid is not None and pid != target_path_id:
-                key = _obj_key(o)
-                non_target_hashes[key] = hashlib.sha256(_get_raw_bytes(o)).hexdigest()
+        target_key = _obj_key(text_asset_obj)
+        objects = _object_index(env.objects)
+        if objects.get(target_key) is not text_asset_obj:
+            raise BundleIOError("Target TextAsset does not belong to the loaded bundle.")
+        source_obj_count = len(objects)
+        non_target_hashes = {
+            key: hashlib.sha256(_get_raw_bytes(obj)).hexdigest()
+            for key, obj in objects.items() if key != target_key
+        }
 
         new_data = doc.to_binary()
         d = text_asset_obj.read()
+        target_name = getattr(d, "m_Name", "")
         attr, orig_val = _script_attr_of(d)
 
         modes = ["str", "bytes"] if isinstance(orig_val, str) else ["bytes", "str"]
         success = False
         last_err = ""
+        tmp_path = _staging_path(out_path.parent)
         wrote_in_memory = False
 
         try:
@@ -514,35 +547,26 @@ def save_bundle_story(
                     check_tmp_bytes = tmp_path.read_bytes()
                     env_check = get_unitypy().load(check_tmp_bytes)
                     try:
-                        target_in_check = None
-
-                        for o in env_check.objects:
-                            if o.type.name == "TextAsset":
-                                if target_path_id is not None and getattr(o, "path_id", None) == target_path_id:
-                                    target_in_check = o
-                                    break
-                                elif getattr(o.read(), "m_Name", "") == target_name:
-                                    target_in_check = o
-                                    break
-
-                        if not target_in_check:
+                        checked = _object_index(env_check.objects)
+                        target_in_check = checked.get(target_key)
+                        if target_in_check is None or target_in_check.type.name != "TextAsset":
                             raise BundleIOError("Verification failed: Target TextAsset not found in repacked bundle.")
 
+                        if getattr(target_in_check.read(), "m_Name", "") != target_name:
+                            raise BundleIOError("Verification failed: Target TextAsset name changed.")
                         check_bytes = extract_raw_story_bytes(target_in_check)
                         if check_bytes != new_data:
                             raise BundleIOError("Verification failed: Repacked bytes do not match expected binary output.")
 
-                        if len(list(env_check.objects)) != source_obj_count:
+                        if len(checked) != source_obj_count:
                             raise BundleIOError(
-                                f"Verification failed: Object count mismatch ({len(list(env_check.objects))} != {source_obj_count})."
+                                f"Verification failed: Object count mismatch ({len(checked)} != {source_obj_count})."
                             )
 
                         # Verify all non-target objects are preserved identically without modifications or drops
                         seen_non_target_keys = set()
-                        for o in env_check.objects:
-                            pid = getattr(o, "path_id", None)
-                            if pid is not None and pid != target_path_id:
-                                key = _obj_key(o)
+                        for key, o in checked.items():
+                            if key != target_key:
                                 if key not in non_target_hashes:
                                     raise BundleIOError(f"Verification failed: Unexpected non-target object {key} in repacked bundle.")
                                 h = hashlib.sha256(_get_raw_bytes(o)).hexdigest()
@@ -565,8 +589,8 @@ def save_bundle_story(
                 raise BundleIOError(f"Bundle write verification failed for '{out_path.name}': {last_err}")
 
             # Verification succeeded! Perform backup if requested
-            if backup_dir is not None and out_path.is_file():
-                _backup_bundle(out_path, Path(backup_dir))
+            if backup_dir is not None and source_fingerprint.identity is not None:
+                _backup_bundle(out_path, Path(backup_dir), source_fingerprint)
 
             # Atomic replace with fingerprint check and bounded retry for Windows sharing violations
             replace_file_with_retry(tmp_path, out_path, source_fingerprint)

@@ -446,7 +446,7 @@ def _check_raw_folded_alternations(pattern: str, flags: int, root_ic: bool) -> N
             # suffix failure, even for disjoint branches such as (a|b)*abb.
             if (top["has_pipe"] and not pattern.startswith(("^", r"\A"))
                     and re.match(r"(?:[*+]|\{\d*,\})\??\w(?![?*{])", pattern[i + 1:])):
-                raise re.error("Unsafe regex pattern: unbounded alternation with a required suffix.")
+                raise re.error("Unsafe regex pattern: unanchored repeated alternation can retry at each offset on suffix failure.")
             top["quantified"] = _quantifier_is_repeated(pattern, i + 1)
             i += 1
             continue
@@ -513,7 +513,7 @@ def validate_safe_regex_pattern(pattern: str, flags: int = 0) -> None:
             raise re.error(
                 f"Unsafe regex pattern: nesting depth exceeds {MAX_REGEX_GROUP_DEPTH} levels."
             )
-        unbounded_run: List[_CharSig] = []
+        previous_unbounded: Optional[_CharSig] = None
         for op, av in seq:
             op_name = str(op).upper()
             if op_name in ("MAX_REPEAT", "MIN_REPEAT"):
@@ -530,17 +530,14 @@ def validate_safe_regex_pattern(pattern: str, flags: int = 0) -> None:
                     )
                 if max_c == maxrepeat:
                     cur_sig = _seq_first_sig(inner, ignorecase)
-                    if unbounded_run and all(_sig_overlaps(prev, cur_sig) for prev in unbounded_run):
-                        unbounded_run.append(cur_sig)
-                        if len(unbounded_run) >= 3:
-                            raise re.error(
-                                "Unsafe regex pattern (potential catastrophic backtracking): "
-                                "chained unbounded overlapping quantifiers."
-                            )
-                    else:
-                        unbounded_run = [cur_sig]
+                    if previous_unbounded is not None and _sig_overlaps(previous_unbounded, cur_sig):
+                        raise re.error(
+                            "Unsafe regex pattern: adjacent unbounded quantifiers "
+                            "can consume overlapping characters."
+                        )
+                    previous_unbounded = cur_sig
                 else:
-                    unbounded_run = []
+                    previous_unbounded = None
                 child_in_repeat = in_repeat or (max_c == maxrepeat or max_c > 1)
                 _check_seq(inner, in_repeat=child_in_repeat, depth=depth + 1, ignorecase=ignorecase)
             elif op_name == "POSSESSIVE_REPEAT":
@@ -549,25 +546,25 @@ def validate_safe_regex_pattern(pattern: str, flags: int = 0) -> None:
                     raise re.error(
                         f"Unsafe regex pattern: repetition bound too large (max {MAX_FINITE_REPEAT})."
                     )
-                unbounded_run = []
+                previous_unbounded = None
                 _check_seq(inner, in_repeat=in_repeat, depth=depth + 1, ignorecase=ignorecase)
             elif op_name == "ATOMIC_GROUP":
-                unbounded_run = []
+                previous_unbounded = None
                 _check_seq(av, in_repeat=False, depth=depth + 1, ignorecase=ignorecase)
             elif op_name == "SUBPATTERN":
-                unbounded_run = []
+                previous_unbounded = None
                 _grp, add_f, del_f, inner = av
                 sub_ic = (ignorecase or bool(add_f & re.IGNORECASE)) and not bool(del_f & re.IGNORECASE)
                 _check_seq(inner, in_repeat=in_repeat, depth=depth + 1, ignorecase=sub_ic)
             elif op_name == "BRANCH":
-                unbounded_run = []
+                previous_unbounded = None
                 branches = av[1]
                 if in_repeat and len(branches) >= 2:
                     _check_branch_list_overlap(branches, ignorecase)
                 for b in branches:
                     _check_seq(b, in_repeat=in_repeat, depth=depth + 1, ignorecase=ignorecase)
             elif op_name == "GROUPREF":
-                unbounded_run = []
+                previous_unbounded = None
                 if in_repeat:
                     raise re.error(
                         "Unsafe regex pattern (potential catastrophic backtracking): "
@@ -577,10 +574,12 @@ def validate_safe_regex_pattern(pattern: str, flags: int = 0) -> None:
                 _check_seq(av[1], in_repeat=False, depth=depth + 1, ignorecase=ignorecase)
             else:
                 if not _is_zero_width_op(op_name):
-                    unbounded_run = []
+                    previous_unbounded = None
 
-    _check_seq(parsed, in_repeat=False, depth=0, ignorecase=root_ic)
+    # Diagnose the original branches before the parser's common-prefix
+    # factoring can turn a duplicate literal into two empty alternatives.
     _check_raw_folded_alternations(pattern, flags, root_ic)
+    _check_seq(parsed, in_repeat=False, depth=0, ignorecase=root_ic)
 
 
 @dataclass
@@ -763,7 +762,13 @@ class ProjectSearchEngine:
                 while e_idx < len(text):
                     ch = text[e_idx]
                     if ch not in "\uff9e\uff9f" and not unicodedata.category(ch).startswith("M"):
-                        break
+                        # Hangul L+V(+T) and LV+T compose across letter boundaries.
+                        # Include compatibility jamo, but never cross markup.
+                        if not ("\u1161" <= unicodedata.normalize("NFKC", ch) <= "\u11c2"):
+                            break
+                        prefix = unicodedata.normalize("NFKC", text[s_idx:e_idx])
+                        if unicodedata.normalize("NFKC", prefix + ch) == prefix + unicodedata.normalize("NFKC", ch):
+                            break
                     e_idx += 1
                 expanded = text[s_idx:e_idx]
 

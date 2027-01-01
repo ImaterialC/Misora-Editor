@@ -149,6 +149,107 @@ class TestStabW111BundleExternalFingerprint(unittest.TestCase):
     def tearDown(self) -> None:
         self.tmp.cleanup()
 
+    def test_both_writers_recheck_content_on_sharing_retry(self):
+        import os
+        from core import monobehaviour_io as mb
+
+        doc = _make_doc()
+        for mono in (False, True):
+            with self.subTest(mono=mono):
+                path = self.tmp_dir / "retry.unity3d"
+                path.write_bytes(b"source")
+                stamp = path.stat().st_mtime_ns
+                sha = bundle_io.compute_file_fingerprint(path).sha256
+                env, target, _ = _make_fake_unity_bundle_factory(doc.to_binary())
+                check, _, _ = _make_fake_unity_bundle_factory(doc.to_binary())
+                writer, payload = bundle_io.save_bundle_story, doc
+                if mono:
+                    payload = {"m_Name": "asset", "recordList": []}
+                    writer = mb.save_monobehaviour_typetree
+                    for bundle in (env, check):
+                        obj = bundle.objects[0]
+                        obj.type.name = "MonoBehaviour"
+                        obj.get_raw_data = lambda: b"orig"
+                        obj.set_raw_data = lambda raw: None
+                        obj.read_typetree = lambda: payload
+                        obj.save_typetree = lambda tree: None
+                for bundle in (env, check):
+                    for obj, name in zip(bundle.objects, ("A", "B")):
+                        obj.path_id = 101
+                        obj.assets_file = SimpleNamespace(name=name)
+
+                def external_write(delay):
+                    path.write_bytes(b"edited")
+                    os.utime(path, ns=(stamp, stamp))
+
+                with (
+                    patch.object(bundle_io, "get_unitypy", return_value=SimpleNamespace(load=lambda data: check)),
+                    patch.object(mb, "has_embedded_game_typetree", return_value=True),
+                    patch.object(mb, "read_monoscript_metadata", return_value=("", "", "")),
+                    patch.object(bundle_io.os, "replace", side_effect=PermissionError) as replace,
+                    patch.object(bundle_io.time, "sleep", side_effect=external_write),
+                    self.assertRaises(bundle_io.ExternalBundleModifiedError),
+                ):
+                    writer(env, target, payload, path, expected_source_sha256=sha)
+                replace.assert_called_once()
+                self.assertEqual(path.read_bytes(), b"edited")
+                self.assertFalse(list(self.tmp_dir.glob("*.tmp")))
+
+    def test_staged_target_cannot_fall_back_to_matching_name(self):
+        doc = _make_doc()
+        env, target, _ = _make_fake_unity_bundle_factory(doc.to_binary())
+        path = self.tmp_dir / "wrong_id.unity3d"
+
+        def reopen(raw):
+            check, obj, _ = _make_fake_unity_bundle_factory(doc.to_binary())
+            obj.path_id = 303
+            return check
+
+        with patch.object(bundle_io, "get_unitypy", return_value=SimpleNamespace(load=reopen)):
+            with self.assertRaises(bundle_io.BundleIOError):
+                bundle_io.save_bundle_story(env, target, doc, path)
+        self.assertFalse(path.exists())
+
+    def test_partial_or_failed_copy_never_publishes_backup(self):
+        path = self.tmp_dir / "a.unity3d"
+        path.write_bytes(b"source")
+        accepted = bundle_io._destination(path)
+        backups = self.tmp_dir / "backups"
+        backups.mkdir()
+        prior = backups / "previous"
+        prior.write_bytes(b"prior")
+        for failure, error in ((OSError("full"), OSError),
+                               (lambda src, dst: dst.write(b"s"), bundle_io.BundleIOError)):
+            with patch.object(bundle_io.shutil, "copyfileobj", side_effect=failure), self.assertRaises(error):
+                bundle_io._backup_bundle(path, backups, accepted)
+            self.assertEqual(list(backups.iterdir()), [prior])
+            self.assertEqual(prior.read_bytes(), b"prior")
+
+    def test_backup_collision_preserves_both_complete_copies(self):
+        path = self.tmp_dir / "a.unity3d"
+        path.write_bytes(b"source")
+        backups = self.tmp_dir / "backups"
+        backups.mkdir()
+        prior = backups / "a.bak_fixed.unity3d"
+        prior.write_bytes(b"prior")
+        with patch.object(bundle_io, "datetime") as clock, patch.object(os, "link", wraps=os.link) as link:
+            clock.now.return_value.strftime.return_value = "fixed"
+            if os.name == "nt":
+                link.side_effect = OSError("hard links unavailable")
+            bundle_io._backup_bundle(path, backups, bundle_io._destination(path))
+        self.assertEqual({p.name: p.read_bytes() for p in backups.iterdir()},
+                         {prior.name: b"prior", "a.bak_fixed_1.unity3d": b"source"})
+
+    def test_late_creation_vetoes_replace(self):
+        path = self.tmp_dir / "new.unity3d"
+        stage = self.tmp_dir / "stage"
+        stage.write_bytes(b"mine")
+        accepted = bundle_io._destination(path)
+        path.write_bytes(b"theirs")
+        with self.assertRaises(bundle_io.ExternalBundleModifiedError):
+            bundle_io.replace_file_with_retry(stage, path, accepted)
+        self.assertEqual(path.read_bytes(), b"theirs")
+
     def _make_app(self) -> misora.MisoraApp:
         app = misora.MisoraApp.__new__(misora.MisoraApp)
         app.tk = SimpleNamespace(call=lambda *_a, **_kw: ())
@@ -852,6 +953,61 @@ class TestStabW111BundleExternalFingerprint(unittest.TestCase):
         with patch("misora.messagebox.askyesnocancel", side_effect=[True, None]):
             self.assertFalse(app.close_file(b_b))
         self.assertIn(b_b, app.open_documents)
+
+    def test_09_w4_bulk_bundle_replay_refusal_and_diverged_reload_parity(self) -> None:
+        """S04-B01/B13: BulkFileDelta refuses externally edited/missing-backup bundles; diverged bundle reload refreshes metadata, lifetime, and history."""
+        b1 = (self.tmp_dir / "b1.unity3d").resolve()
+        b2 = (self.tmp_dir / "b2.unity3d").resolve()
+        b1.write_bytes(b"B1_AFTER")
+        b2.write_bytes(b"B2_EXTERNAL_EDIT")
+        orig1 = self.tmp_dir / "b1.orig"
+        mod1 = self.tmp_dir / "b1.mod"
+        orig2 = self.tmp_dir / "b2.orig"
+        mod2 = self.tmp_dir / "b2.mod"
+        orig1.write_bytes(b"B1_BEFORE")
+        mod1.write_bytes(b"B1_AFTER")
+        orig2.write_bytes(b"B2_BEFORE")
+        mod2.write_bytes(b"B2_AFTER")
+
+        app = self._make_app()
+        delta = BulkFileDelta(
+            "Two-bundle replace",
+            [(str(b1), str(orig1), str(mod1), True), (str(b2), str(orig2), str(mod2), True)],
+        )
+        # Second bundle externally edited -> refused before modifying first bundle
+        self.assertFalse(app._apply_delta(delta, reverse=True, refresh_ui=False))
+        self.assertEqual(b1.read_bytes(), b"B1_AFTER")
+        self.assertEqual(b2.read_bytes(), b"B2_EXTERNAL_EDIT")
+
+        # Missing backup -> refused cleanly
+        orig1.unlink()
+        b2.write_bytes(b"B2_AFTER")
+        self.assertFalse(app._apply_delta(delta, reverse=True, refresh_ui=False))
+        self.assertEqual(b1.read_bytes(), b"B1_AFTER")
+
+        # S04-B13: _reload_diverged_entry_from_disk refreshes original_metadata, rotates glossary_lifetime_id, and prunes undo
+        doc_old = _make_doc("Old")
+        doc_new = _make_doc("Reloaded")
+        doc_new._source_fingerprint = compute_file_fingerprint(b2)
+        old_env = MagicMock()
+        app.open_documents[b2] = {
+            "doc": doc_old, "env": old_env, "obj": MagicMock(),
+            "is_bundle": True, "dirty": True, "stale_disk_diverged": True,
+            "glossary_lifetime_id": "old-life", "original_metadata": {"title": "Stale"},
+            "locked_box_uids": set(), "modified_box_uids": set(), "original_jp_by_uid": {},
+            "source_fingerprint": compute_file_fingerprint(b1),
+        }
+        app.undo_journal.record(BulkFileDelta("old-op", [(str(b2), "a", "b")]), label="old")
+        app._original_metadata_by_path = {}
+        app._invalidate_glossary_lifetime = MagicMock()
+        app._new_doc_lifetime_id = MagicMock(return_value="new-life")
+        with patch("misora.load_bundle_story", return_value=(doc_new, MagicMock(), MagicMock(), "story")), \
+             patch("misora.dispose_unity_env"):
+            self.assertTrue(app._reload_diverged_entry_from_disk(b2, app.open_documents[b2]))
+        self.assertEqual(app.open_documents[b2]["glossary_lifetime_id"], "new-life")
+        app._invalidate_glossary_lifetime.assert_called_once_with("old-life")
+        self.assertIn("original_metadata", app.open_documents[b2])
+        self.assertEqual(app.undo_journal.get_undo_depth(b2), 0)
 
 
 if __name__ == "__main__":

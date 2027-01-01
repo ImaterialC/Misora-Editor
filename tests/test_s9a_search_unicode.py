@@ -133,6 +133,23 @@ class TestS9aSearchUnicode(unittest.TestCase):
                 f"_norm_search_with_spans and norm_search mismatch on {s!r}: '{norm_from_spans}' != '{norm_direct}'",
             )
 
+    def test_composed_spans_and_adjacent_repeats(self):
+        for raw, expected in [("\u1100\u1161\u11a8", "각"), ("e\u0301", "é")]:
+            source = "[b]" + raw + "[/b]"
+            normalized, spans = ProjectSearchEngine.normalize_with_spans(source)
+            self.assertEqual(normalized, norm_search(source))
+            start, end = spans[normalized.index(expected)]
+            self.assertEqual(source[:start] + "X" + source[end:], "[b]X[/b]")
+        for pattern in ("a*a*Z", ".*.*Z"):
+            with self.assertRaisesRegex(re.error, "adjacent unbounded"):
+                validate_safe_regex_pattern(pattern)
+        with self.assertRaisesRegex(re.error, "retry at each offset"):
+            validate_safe_regex_pattern("(a|b)+c")
+        with self.assertRaisesRegex(re.error, "overlapping alternation"):
+            validate_safe_regex_pattern("(a|a){2}")
+        for pattern in ("a*b*Z", "a{2}a{2}Z", "^(a|b)+c"):
+            validate_safe_regex_pattern(pattern)
+
     def test_07_aud21_rejects_backtracking_and_keeps_translator_patterns(self):
         unsafe = [
             (r"(a+)+$", 0), (r"([a-z]+)*$", 0), (r"(a|a)+$", 0),

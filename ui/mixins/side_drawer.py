@@ -7,7 +7,14 @@ from typing import Any, Dict, List
 from ui.ai_prompt_panel import AIPromptPanel
 from ui.mtl_drawer_helpers import disarm
 from ui.legacy_seam import resolve_legacy_callable, resolve_legacy_symbol
-from ui.pa01_layout import collapse_left_panel_if_narrow, sync_right_rail_visibility
+from ui.pa01_layout import (
+    PA01_DRAWER_WIDTH,
+    apply_pa01_responsive_panels,
+    cancel_drawer_restore,
+    collapse_left_panel_if_narrow,
+    drawer_pin_icon,
+    sync_right_rail_visibility,
+)
 from ui.theme_utils import contrast_safe_accent_fg
 from ui.widgets import create_tooltip
 
@@ -177,7 +184,7 @@ class SideDrawerMixin:
         self.btn_close_drawer.pack(side="right", padx=(2, 0))
         _legacy_create_tooltip(self.btn_close_drawer, "Close Side Panel", delay_ms=350)
         self.btn_drawer_pin = ttk.Button(
-            drawer_top, text="📌", style="Small.TButton",
+            drawer_top, text=drawer_pin_icon(self), style="Small.TButton",
             command=self._toggle_side_drawer_pin, width=0,
         )
         self.btn_drawer_pin.pack(side="right", padx=(2, 2))
@@ -221,7 +228,7 @@ class SideDrawerMixin:
         self.var_glossary_filter = tk.StringVar(master=self)
         self.ent_glossary_filter = self._tag_role(
             tk.Entry(
-                filter_row,
+                filter_row, exportselection=False,
                 textvariable=self.var_glossary_filter,
                 font=("Segoe UI", 9),
                 bg=t["bg_editor"],
@@ -271,7 +278,7 @@ class SideDrawerMixin:
         self.txt_glossary.tag_configure("gl_selected", background=t["highlight_bg"])
 
         self.txt_glossary.bind("<Button-1>", self._on_glossary_click)
-        for _seq in ("<B1-Motion>", "<Shift-B1-Motion>", "<Triple-Button-1>"):
+        for _seq in ("<B1-Motion>", "<Shift-Button-1>", "<Shift-B1-Motion>", "<Triple-Button-1>"):
             self.txt_glossary.bind(_seq, lambda _e: "break")
         self.txt_glossary.bind("<Double-Button-1>", self._on_glossary_double_click)
 
@@ -295,16 +302,18 @@ class SideDrawerMixin:
             return
         if not hasattr(self, "side_drawer") or not self.side_drawer.winfo_exists():
             return
+        cancel_drawer_restore(self)
         collapse_left_panel_if_narrow(self)
         panes = [str(p) for p in self.h_paned.panes()]
         if not self._side_drawer_visible:
             if str(self.side_drawer) not in panes:
-                self.h_paned.add(self.side_drawer, minsize=260, width=330, stretch="never")
+                self.h_paned.add(self.side_drawer, minsize=260, width=PA01_DRAWER_WIDTH, stretch="never")
             self._side_drawer_visible = True
         sync_right_rail_visibility(self)
         self._switch_side_drawer_tab(tab)
 
     def _close_side_drawer(self) -> None:
+        cancel_drawer_restore(self)
         disarm(self)
         if not hasattr(self, "h_paned") or not self.h_paned.winfo_exists():
             self._side_drawer_visible = False
@@ -456,7 +465,8 @@ class SideDrawerMixin:
     # -------------------------------------------------------------------------
     def _toggle_side_drawer_pin(self) -> None:
         self._side_drawer_pinned = not getattr(self, "_side_drawer_pinned", False)
-        pin_icon = "📌" if self._side_drawer_pinned else "📍"
         if hasattr(self, "btn_drawer_pin"):
-            self.btn_drawer_pin.config(text=pin_icon)
+            self.btn_drawer_pin.config(text=drawer_pin_icon(self))
+        if self._side_drawer_pinned:
+            apply_pa01_responsive_panels(self)
         self.show_toast(f"Side drawer {'pinned' if self._side_drawer_pinned else 'unpinned'}")

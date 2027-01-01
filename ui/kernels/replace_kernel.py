@@ -524,6 +524,16 @@ class _ReplaceResult(NamedTuple):
     refresh_errors: List[Tuple[str, str]]
     cross_segment_skipped_count: int
     pre_replace_snapshots: Dict[host.Path, Dict[str, Any]]
+    file_digests: Dict[str, Dict[str, Any]] = {}
+
+
+def _canon_digest_key(path: Any) -> str:
+    """Canonical case-normalized path key matching core.undo_journal._norm_path."""
+    try:
+        resolved = str(host.Path(path).resolve())
+    except Exception:
+        resolved = str(path)
+    return os.path.normcase(os.path.normpath(resolved))
 
 
 def _enumerate_candidates(self, scope):
@@ -773,6 +783,7 @@ def _write_replace_all(self, plan: _ReplacePlan, matcher, replace_text, use_rege
     refresh_errors: List[Tuple[str, str]] = []
     cross_segment_skipped_count = 0
     pre_replace_snapshots: Dict[host.Path, Dict[str, Any]] = {}
+    file_digests: Dict[str, Dict[str, Any]] = {}
     dirty_open_set = set(plan.dirty_open)
 
     for fpath in plan.matching_files:
@@ -846,6 +857,9 @@ def _write_replace_all(self, plan: _ReplacePlan, matcher, replace_text, use_rege
                         bak_dir = self._get_backup_dir()
                         orig_bak_path = host.make_collision_resistant_backup_path(fpath, bak_dir, tag="orig")
                         host.shutil.copy2(fpath, orig_bak_path)
+                        orig_bak_sha = host.compute_file_fingerprint(orig_bak_path).sha256
+                        if orig_bak_sha != expected:
+                            raise ValueError("Original bundle backup digest mismatch before write.")
 
                         self._save_bundle_for_doc(
                             bundle_env,
@@ -856,10 +870,14 @@ def _write_replace_all(self, plan: _ReplacePlan, matcher, replace_text, use_rege
                             expected_source_sha256=expected,
                         )
                         _invalidate_search_cache_path(self, fpath)
+                        after_sha = host.compute_file_fingerprint(fpath).sha256
 
                         try:
                             mod_bak_path = host.make_collision_resistant_backup_path(fpath, bak_dir, tag="mod")
                             host.shutil.copy2(fpath, mod_bak_path)
+                            mod_bak_sha = host.compute_file_fingerprint(mod_bak_path).sha256
+                            if mod_bak_sha != after_sha:
+                                raise RuntimeError("Modified bundle backup digest mismatch after write.")
                         except Exception as backup_exc:
                             try:
                                 self._restore_bundle_atomic(orig_bak_path, fpath)
@@ -885,12 +903,25 @@ def _write_replace_all(self, plan: _ReplacePlan, matcher, replace_text, use_rege
                             pre_replace_snapshots[open_k]["expected_doc"] = doc
 
                         per_file_deltas.append((str(fpath), str(orig_bak_path), str(mod_bak_path), True))
+                        file_digests[_canon_digest_key(fpath)] = {
+                            "is_bundle": True,
+                            "before_sha256": expected,
+                            "after_sha256": after_sha,
+                            "orig_backup_sha256": orig_bak_sha,
+                            "mod_backup_sha256": mod_bak_sha,
+                        }
                         replaced_files_count += 1
                 finally:
                     if bundle_env is not None:
                         host.dispose_unity_env(bundle_env)
             else:
-                decoded = host.read_text_file_strictly(fpath)
+                raw_orig_bytes = fpath.read_bytes()
+                live_orig_sha = host.hashlib.sha256(raw_orig_bytes).hexdigest()
+                if live_orig_sha != expected:
+                    if snap is not None and fpath in self.open_documents:
+                        self.open_documents[fpath]["stale_disk_diverged"] = True
+                    raise ValueError("Text changed on disk before replace")
+                decoded = host.detect_encoding_and_decode(raw_orig_bytes)
                 old_txt = decoded.text
                 if old_txt.startswith("#!priconne-story"):
                     doc = host.StoryDocument.from_v2_text(old_txt)
@@ -917,22 +948,39 @@ def _write_replace_all(self, plan: _ReplacePlan, matcher, replace_text, use_rege
                     bak_dir = self._get_backup_dir()
                     bak_path = host.make_collision_resistant_backup_path(fpath, bak_dir, tag="bak")
                     host.shutil.copy2(fpath, bak_path)
-                    if host.compute_file_fingerprint(fpath).sha256 != expected:
-                        if snap is not None:
-                            self.open_documents[fpath]["stale_disk_diverged"] = True
-                        raise ValueError("Text changed on disk before write")
-                    if decoded.has_bom or (decoded.newline and decoded.newline != "\n"):
+                    new_bytes = host.encode_with_metadata(
+                        new_txt,
+                        encoding=decoded.encoding,
+                        has_bom=decoded.has_bom,
+                        newline=decoded.newline,
+                    )
+                    after_sha = host.hashlib.sha256(new_bytes).hexdigest()
+                    try:
                         host.write_atomic_utf8(
                             fpath,
                             new_txt,
                             encoding=decoded.encoding,
                             has_bom=decoded.has_bom,
                             newline=decoded.newline,
+                            expected_source_sha256=expected,
+                            verify_postimage=True,
                         )
-                    else:
-                        host.write_atomic_utf8(fpath, new_txt, encoding=decoded.encoding)
+                    except host.ExternalFileModifiedError:
+                        if snap is not None and fpath in self.open_documents:
+                            self.open_documents[fpath]["stale_disk_diverged"] = True
+                        raise ValueError("Text changed on disk before write")
                     _invalidate_search_cache_path(self, fpath)
                     per_file_deltas.append((str(fpath), old_txt, new_txt))
+                    file_digests[_canon_digest_key(fpath)] = {
+                        "is_bundle": False,
+                        "before_sha256": expected,
+                        "after_sha256": after_sha,
+                        "encoding": decoded.encoding,
+                        "has_bom": decoded.has_bom,
+                        "newline": decoded.newline,
+                        "before_bytes": raw_orig_bytes,
+                        "after_bytes": new_bytes,
+                    }
                     replaced_files_count += 1
         except Exception as ex:
             replace_errors.append((str(fpath), str(ex)))
@@ -940,7 +988,7 @@ def _write_replace_all(self, plan: _ReplacePlan, matcher, replace_text, use_rege
                 self.logger.error("Search", f"Failed replacing in {fpath}: {ex}")
     return _ReplaceResult(
         replaced_files_count, per_file_deltas, replace_errors, refresh_errors,
-        cross_segment_skipped_count, pre_replace_snapshots,
+        cross_segment_skipped_count, pre_replace_snapshots, file_digests,
     )
 
 
@@ -1062,6 +1110,7 @@ def _refresh_replaced_files(self, plan: _ReplacePlan, result: _ReplaceResult, fi
             host.BulkFileDelta(
                 description=f"Replace '{find_text}' -> '{replace_text}' in {len(result.per_file_deltas)} files",
                 per_file=result.per_file_deltas,
+                file_digests=dict(result.file_digests),
             )
         )
 

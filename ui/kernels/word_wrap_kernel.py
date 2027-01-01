@@ -4,6 +4,7 @@ from __future__ import annotations
 
 from typing import Any, Callable, Dict, List, Optional, Set, Tuple
 
+from core.word_wrap import repair_adv_separator
 from ui.legacy_seam import legacy_host as host
 
 
@@ -400,6 +401,7 @@ def revert_auto_word_wrap(
     """Deterministically unwrap soft breaks and optionally merge verified PA-04 continuation boxes."""
     stats = {
         "unwrapped": 0,
+        "fixed_glued_boundaries": 0,
         "merged_boxes": 0,
         "skipped_locked": 0,
         "total_targets": 0,
@@ -527,7 +529,7 @@ def revert_auto_word_wrap(
             self._original_jp_by_uid = dict(old_jp_by_uid)
         self._resync_box_indices_from_uids()
 
-    unwrapped_count = 0
+    unwrapped_count = fixed_edges = 0
     merged_boxes = 0
     skipped_locked = 0
     pending_deltas: List[host.BoxEditDelta] = []
@@ -569,7 +571,10 @@ def revert_auto_word_wrap(
             old_tx = box.clean_text
 
             if len(box.segs) > 1:
-                old_segs = [host.game_to_xuat(s.text) for s in box.segs]
+                old_segs = [
+                    host.game_to_xuat(seg.record.args[1 if seg.record.cmd_name == "print" else 0])
+                    for seg in box.segs
+                ]
                 new_segs = [
                     host.unwrap_text(
                         seg_tx,
@@ -580,6 +585,12 @@ def revert_auto_word_wrap(
                     else ""
                     for seg_tx in old_segs
                 ]
+                for k in range(len(new_segs) - 1):
+                    pair = new_segs[k], new_segs[k + 1]
+                    repaired = repair_adv_separator(*pair)
+                    if repaired != pair:
+                        new_segs[k], new_segs[k + 1] = repaired
+                        fixed_edges += 1
                 if new_segs != old_segs:
                     joined_tx = "".join(new_segs)
                     doc.inject_box(b_idx, old_sp, joined_tx, seg_texts=new_segs)
@@ -754,7 +765,7 @@ def revert_auto_word_wrap(
         self._update_char_overflow_indicator()
 
     summary = (
-        f"Unwrapped {unwrapped_count} | Merged {merged_boxes} PA-04 box(es) | "
+        f"Changed {unwrapped_count} box(es) | Fixed {fixed_edges} separator(s) | Merged {merged_boxes} PA-04 box(es) | "
         f"Skipped {skipped_locked} locked"
     )
     self.show_toast(summary)
@@ -762,6 +773,7 @@ def revert_auto_word_wrap(
         self.lbl_status.config(text=summary)
     return {
         "unwrapped": unwrapped_count,
+        "fixed_glued_boundaries": fixed_edges,
         "merged_boxes": merged_boxes,
         "skipped_locked": skipped_locked,
         "total_targets": len(targets),

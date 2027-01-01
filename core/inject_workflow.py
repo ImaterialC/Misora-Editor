@@ -2,7 +2,7 @@
 # -*- coding: utf-8 -*-
 """Pure-Python Inject workflow planner & canonical RedirectedResources resolver.
 
-Zero tkinter, zero UnityPy, and zero misora imports.
+Uses the shared story path and family helpers. No Tk or UnityPy calls.
 """
 from __future__ import annotations
 
@@ -360,7 +360,9 @@ def build_inject_plan(
         if t_dest is not None and canonical_path_key(t_dest) in collision_keys:
             is_collision = True
 
-        if is_collision:
+        if d.stale_disk_diverged:
+            status_label = "Changed on disk (blocked)"
+        elif is_collision:
             status_label = "COLLISION (blocked)"
         elif t_dest is None:
             status_label = "No destination folder"
@@ -393,6 +395,8 @@ def build_inject_plan(
     blocking_reason: Optional[str] = None
     if not selected:
         blocking_reason = "No files selected to inject."
+    elif any(d.stale_disk_diverged for d in selected):
+        blocking_reason = "Source changed on disk. Resolve the stale document before injecting."
     elif needs_dest and dest_error is not None:
         blocking_reason = dest_error
     elif collisions:

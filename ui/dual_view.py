@@ -140,7 +140,7 @@ class DualViewController:
         )
         self._src_box0_lbl_title.pack(side="left")
         self.source_box0_title = tk.Entry(
-            self._src_box0_row_title,
+            self._src_box0_row_title, exportselection=False,
             bd=0,
             relief="flat",
             highlightthickness=1,
@@ -163,7 +163,7 @@ class DualViewController:
         )
         self._src_box0_lbl_sub.pack(side="left")
         self.source_box0_subtitle = tk.Entry(
-            self._src_box0_row_sub,
+            self._src_box0_row_sub, exportselection=False,
             bd=0,
             relief="flat",
             highlightthickness=1,
@@ -499,6 +499,7 @@ class DualViewController:
                 self.split.paneconfigure(self.source_frame, minsize=240, stretch="always")
             except Exception:
                 enabled = False
+                self.requested = False
         else:
             try:
                 pane_names = {str(pane) for pane in self.split.panes()}
@@ -616,35 +617,28 @@ class DualViewController:
             if snapshot is None:
                 return None
             doc = app.current_doc
-            boxes = tuple(getattr(doc, "boxes", ()) or ())
-            cache_key = (
-                id(snapshot),
-                id(doc),
-                len(boxes),
-                tuple(
-                    (
-                        getattr(b, "uid", None),
-                        getattr(b, "speaker", ""),
-                        getattr(b, "kind", ""),
-                        getattr(b, "voice_cue", ""),
-                        tuple(
-                            (
-                                getattr(s, "text", ""),
-                                tuple(str(v) for v in (getattr(getattr(s, "record", None), "args", ()) or ())),
-                                bool(getattr(getattr(s, "record", None), "_pa04_continuation", False)),
-                            )
-                            for s in (getattr(b, "segs", ()) or ())
-                        ),
-                    )
-                    for b in boxes
-                ),
-            )
-            if cache_key != getattr(self, "_snapshot_cache_key", None):
+            boxes = doc.boxes
+            if not 0 <= box_index < len(boxes):
+                return None
+            revision = getattr(getattr(app, "undo_journal", None), "_revision", None)
+            cache_key = (id(snapshot), id(doc), id(boxes), len(boxes), revision)
+
+            def fingerprint(b):
+                return (
+                    getattr(b, "uid", None), b.speaker, b.kind, b.voice_cue,
+                    tuple((seg.text, tuple(str(v) for v in seg.record.args),
+                           bool(getattr(seg.record, "_pa04_continuation", False)))
+                          for seg in b.segs),
+                )
+
+            if (cache_key != self._snapshot_cache_key or
+                    self._snapshot_signatures[box_index] != fingerprint(boxes[box_index])):
                 resolved = resolve_raw_text_snapshot(snapshot, doc)
                 resolved_map: dict[int, Any] = {}
                 for item in resolved:
                     if item.restorable and item.current_index is not None:
                         resolved_map[item.current_index] = snapshot.boxes[item.original_index]
+                self._snapshot_signatures = [fingerprint(box) for box in boxes]
                 self._snapshot_cache_key = cache_key
                 self._snapshot_cache_map = resolved_map
             return self._snapshot_cache_map.get(int(box_index))
@@ -1163,6 +1157,10 @@ class DualViewController:
         source = getattr(card, "txt_source", None)
         if app is None or source is None:
             return
+        all_script = bool(getattr(getattr(app, "var_continuous_view", None), "get", lambda: False)())
+        if not (self.active and all_script):
+            self._apply_pool_card_dual_layout(card, False)
+            return
         lookup = getattr(app, "_tier2_original", None)
         verified = lookup(box_index) if callable(lookup) else None
         original = verified if verified is not None else self._snapshot_for_index(box_index)
@@ -1187,9 +1185,6 @@ class DualViewController:
             has_doc=bool(doc),
             is_box0=False,
             snapshot_available=True,
-        )
-        all_script = bool(
-            getattr(getattr(app, "var_continuous_view", None), "get", lambda: False)()
         )
         try:
             theme = app.theme
@@ -1497,6 +1492,7 @@ class DualViewController:
                 app._dual_view_controller = None
         self._snapshot_cache_key = None
         self._snapshot_cache_map = {}
+        self._snapshot_signatures = []
         self._dual_source_inflight = None
         self._as_slot_gens.clear()
         self._as_slot_inflight.clear()

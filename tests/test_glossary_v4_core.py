@@ -11,7 +11,7 @@ import unittest
 from core.glossary_v4 import Assignment, UnitNameComposer, load, state_digest, units
 from core.glossary_v4.validation import _SUPPORTED_PLACEHOLDER, _SUPPORTED_RULE_PATTERN
 from core.glossary_v4.masking import PROTECTED_SPAN_RE
-from core.glossary_v4.worker import ADAPTER, ADAPTER_V1
+from core.glossary_v4.worker import ADAPTER, ADAPTER_V1, ADAPTER_V2
 from core.story_worker import protect_equals
 
 
@@ -130,6 +130,44 @@ class NativeGlossaryTests(unittest.TestCase):
         self.assertEqual(replay.payload(), job.payload())
         self.assertEqual(replay.finish(1, "\u30df\u30e9", "[[G_F_1001]]")["value"], "Mira")
 
+    def test_setup_uses_snapshot_count_and_reports_loader_failures(self):
+        from unittest.mock import patch
+        from core.setup_wizard import validate_glossary_v4_folder
+
+        self.assertEqual(validate_glossary_v4_folder(self.root).entry_count, self.g.entry_count)
+        with patch("core.setup_wizard.load_glossary_v4_directory",
+                   side_effect=[object(), RuntimeError("resolution loop")]):
+            self.assertFalse(validate_glossary_v4_folder(self.root).ok)
+            self.assertIn("resolution loop", validate_glossary_v4_folder(self.root).error)
+
+    def test_url_adapter_replay(self):
+        source = "ミラ https://example.org/ミラ。ミラ"
+        self.assertEqual(PROTECTED_SPAN_RE.findall(source), ["https://example.org/ミラ"])
+        for adapter in (ADAPTER_V1, ADAPTER_V2, ADAPTER):
+            job = Assignment(self.g, adapter=adapter)
+            job.add("line", source)
+            masked = json.loads(job.payload())["lines"]["line"]["text"]
+            self.assertEqual(masked.count("G_F_"), 2 if adapter == ADAPTER else 3)
+            state = job.dump_state()
+            replay = Assignment.from_state(self.g, state, expected_digest=state_digest(state))
+            self.assertEqual(job.payload(), replay.payload())
+
+    def test_snapshot_limit_includes_envelope(self):
+        from unittest.mock import patch
+        from core.glossary_v4 import catalog
+
+        digest, data = catalog.export_snapshot_bundle(self.root)
+        path = self.root / "snapshot.bin"
+        path.write_bytes(data)
+        with patch.object(catalog, "MAX_BUNDLE_BYTES", len(data)):
+            self.assertEqual(catalog.export_snapshot_bundle(self.root)[1], data)
+            self.assertEqual(catalog.load_snapshot_bundle(path).digest, digest)
+        with patch.object(catalog, "MAX_BUNDLE_BYTES", len(data) - 1):
+            with self.assertRaisesRegex(ValueError, "Oversized"):
+                catalog.export_snapshot_bundle(self.root)
+            with self.assertRaisesRegex(ValueError, "Oversized"):
+                catalog.load_snapshot_bundle(path)
+
     def test_color_markup_is_protected_by_versioned_assignment_adapter(self):
         protected_pattern = PROTECTED_SPAN_RE
         raw_source = "[color=ミラ]x[/color][color=FF0000]y[/color] ミラ"
@@ -141,7 +179,7 @@ class NativeGlossaryTests(unittest.TestCase):
         self.assertIn("[color=ミラ]", raw_spans)
         self.assertIn("[color\ue000ミラ]", escaped_spans)
         jobs = []
-        for index, adapter in enumerate((ADAPTER_V1, ADAPTER)):
+        for index, adapter in enumerate((ADAPTER_V1, ADAPTER_V2, ADAPTER)):
             job = Assignment(self.g, adapter=adapter)
             line_id = f"line-{index}"
             job.add(line_id, source)
@@ -154,7 +192,7 @@ class NativeGlossaryTests(unittest.TestCase):
                 self.assertIn("[color\ue000ミラ]", masked)
             jobs.append((job, source))
 
-        v2, source = jobs[-1]
+        v2, source = jobs[1]
         request = json.loads(v2.payload())["lines"]
         line_id, = request
         token = request[line_id]["text"]

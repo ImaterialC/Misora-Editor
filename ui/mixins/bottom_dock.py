@@ -634,7 +634,8 @@ class BottomDockMixin:
         target = tab_name if tab_name in allowed else "raw"
         previous = getattr(self, "_bottom_tab", "raw")
         if flush and previous == "quick_edit" and target != "quick_edit":
-            self._flush_quick_edit_session()
+            if self._flush_quick_edit_session() is False:
+                return
         if previous == "raw" and target != "raw" and getattr(self, "_raw_edit_mode", False):
             self._exit_raw_edit_mode(refresh=True)
 

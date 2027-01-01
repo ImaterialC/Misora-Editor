@@ -1,6 +1,7 @@
 """One invocation per translation. The selected program runs with the user's rights."""
 from __future__ import annotations
 
+from functools import partial
 import json
 import math
 import os
@@ -132,6 +133,7 @@ def _exchange(path, args, payload, timeout, check):
     check()
     stdin, stdout, stderr, control = _spawn(path, args)
     threads = []
+    failed = False
     try:
         for stream, limit in ((stdout, MAX_OUTPUT), (stderr, 16384), (stdin, 0)):
             thread = threading.Thread(target=pump, args=(stream, limit), daemon=True)
@@ -149,13 +151,21 @@ def _exchange(path, args, payload, timeout, check):
                     raise ValueError(f"Custom CLI failed (exit {code}).")
                 return output.decode("utf-8", "strict")
             time.sleep(0.02)
+    except BaseException:
+        failed = True
+        raise
     finally:
-        control.kill()
-        for thread in threads:
-            thread.join(timeout=1)
-        for stream in (stdin, stdout, stderr):
-            if not stream.closed:
-                stream.close()
+        cleanup_error = None
+        actions = [control.kill]
+        actions.extend(partial(thread.join, timeout=1) for thread in threads)
+        actions.extend(stream.close for stream in (stdin, stdout, stderr) if not stream.closed)
+        for action in actions:
+            try:
+                action()
+            except Exception as exc:
+                cleanup_error = cleanup_error or exc
+        if cleanup_error is not None and not failed:
+            raise cleanup_error
 
 
 def _response(pairs):

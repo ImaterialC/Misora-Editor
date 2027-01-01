@@ -887,7 +887,7 @@ def _show_reset_preview(plan, *, compact=False):
     if plan.runs:
         print("Active runs:", ", ".join(plan.runs))
     if plan.scope in ("installed", "all"):
-        print(f"Auto/Misora: {len(plan.bundles):,} bundles to remove, {len(plan.warnings):,} protected, "
+        print(f"Auto/Misora: {len(plan.bundles):,} bundles to remove, {plan.disputed:,} protected, "
               f"{len(plan.receipts):,} receipts to undo, {len(plan.remaining):,} without receipts")
     if compact:
         # Group work under the outermost reviewed directory. A run never includes its siblings.
@@ -925,7 +925,7 @@ def reset_action(paths, cfg, scope, run=None, *, interactive=False, yes=False, d
     )
     compact = interactive and len(plan.paths) > 30
     _show_reset_preview(plan, compact=compact)
-    if plan.warnings and scope == "all":
+    if plan.disputed and scope == "all":
         print("Reset All blocked. Resolve the disputed files first. Nothing deleted.")
         return 1
     if dry_run or not (plan.paths or plan.receipts or plan.remote_runs):

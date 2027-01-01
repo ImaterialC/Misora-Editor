@@ -12,6 +12,8 @@ from typing import Any, Sequence, Tuple
 
 from assets.icon import THEME, apply_window_icon
 from ui.dialogs.common import safe_grab_release
+from ui.geometry import sanitize_window_geometry
+from ui.modal_grab import acquire_modal
 from ui.legacy_seam import resolve_legacy_callable, resolve_legacy_symbol
 from ui.theme_utils import (
     _ensure_wcag_fg,
@@ -323,10 +325,8 @@ class ContinuationWarningDialog(tk.Toplevel):
 
         self._fit_and_center(parent)
         if auto_grab:
-            try:
-                self.grab_set()
-            except Exception:
-                pass
+            if not acquire_modal(self):
+                return
             try:
                 self.btn_cancel.focus_set()
             except Exception:
@@ -353,9 +353,12 @@ class ContinuationWarningDialog(tk.Toplevel):
             else:
                 x = (sw - w) // 2
                 y = (sh - h) // 2
-            x = max(16, min(x, sw - w - 16))
-            y = max(16, min(y, sh - h - 32))
-            self.geometry(f"{w}x{h}+{x}+{y}")
+            geometry = sanitize_window_geometry(
+                f"{w}x{h}+{x}+{y}", sw, sh,
+                work_area_fn=getattr(parent, "_get_monitor_work_area", None),
+            )
+            if geometry:
+                self.geometry(geometry)
         except Exception:
             pass
 
@@ -421,7 +424,8 @@ def ask_continuation_box_confirmation(
         auto_grab=True,
     )
     try:
-        parent.wait_window(dlg)
+        if dlg.winfo_exists():
+            parent.wait_window(dlg)
     except Exception:
         dlg._on_cancel()
     confirmed = bool(dlg.confirmed)

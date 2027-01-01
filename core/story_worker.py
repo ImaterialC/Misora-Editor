@@ -11,13 +11,15 @@ from itertools import chain
 from pathlib import Path
 
 LIMIT = 8 * 1024 * 1024
-JP = re.compile(r"[ぁ-ゖァ-ヺ一-鿿㐀-䶿ｦ-ﾝ]")
+JP = re.compile(r"[ぁ-ゖァ-ヺ一-鿿㐀-䶿ｦ-ﾝ々〇ヽヾー]")
 JUNK = re.compile(
     r"(?i)\[\[G_|(?:TL|translator(?:'s)?)\s*note\s*[:：]"
     r"|\b(?:TODO|TBD|FIXME|untranslated|lorem ipsum)\b"
     r"|^\s*(?:N/A|xxx|test translation|dummy|placeholder)\s*$"
 )
-TOKEN = re.compile(r"(\[\[G_[^\]\r\n]+\]\]|\[[^\]\n]*\]|</?(?:size|color|b|i|rub)[^<>]*>|\{[^}\n]*\}|%[sd])", re.IGNORECASE)
+# Mirror the v3 bare URL alternative in glossary_v4/masking.py without host imports.
+_URL = r"""|https?://[^\s\\<>\[\]{}"「」『』。、！？（）]+(?<![.,!?:;'…)])"""
+TOKEN = re.compile(r"(\[\[G_[^\]\r\n]+\]\]|\[[^\]\n]*\]|</?(?:size|color|b|i|rub)[^<>]*>|\{[^}\n]*\}|%[sd]" + _URL + ")", re.IGNORECASE)
 _LATIN_MIDDOT_RE = re.compile(r"(?<=[A-Za-z])・(?=[A-Za-z])")
 _SINGLE_ASCII_BRACKET_RE = re.compile(r"(?<!\[)\[([^\[\]\r\n]+)\](?!\])")
 _MARKUP_BRACKET_RE = re.compile(
@@ -191,19 +193,19 @@ def save(path, obj):
 
 def auto_fix(text, *, fixes=None):
     parts = TOKEN.split(text)
-    if "・" in text:
+    for kind, rules in (
+        ("latin_middot", ((_LATIN_MIDDOT_RE, "·"),)),
+        ("ellipsis", ((r"…+", "..."),)),
+        ("punctuation", ((r"(?<=[A-Za-z]) +(?=[,!?])", ""), (r"(?<=[A-Za-z])。(?=$|\n)", "."))),
+    ):
         for i in range(0, len(parts), 2):
-            parts[i] = _LATIN_MIDDOT_RE.sub("·", parts[i])
-        if fixes is not None:
-            converted = "".join(parts)
-            if converted != text:
-                fixes.append({"kind": "latin_middot", "before": text, "after": converted})
-    for i in range(0, len(parts), 2):
-        plain = re.sub(r"(?<=[A-Za-z]) +(?=[,!?])", "", parts[i])
-        # House style: ASCII ellipsis (matches host punctuation auto-resolve).
-        plain = re.sub(r"\u2026+", "...", plain)
-        parts[i] = re.sub(r"(?<=[A-Za-z])。(?=$|\n)", ".", plain)
-    return "".join(parts)
+            for pattern, replacement in rules:
+                parts[i] = re.sub(pattern, replacement, parts[i])
+        after = "".join(parts)
+        if fixes is not None and after != text:
+            fixes.append({"kind": kind, "before": text, "after": after})
+        text = after
+    return text
 
 
 def _auto_fix_brackets(src, value):
@@ -251,10 +253,13 @@ def check_line(src, dst):
             check_ruby(dst)
         except ValueError:
             return "tags/variables"
+        if dst_ruby.count("[rub:]") > src_ruby.count("[rub:]"):
+            return "tags/variables"
         src_ruby_set = set(src_ruby)
         for m in _RUBY_OPEN_READING.finditer(dst):
             reading = m.group(1)
-            if not reading.strip() or (JP.search(reading) and m.group(0) not in src_ruby_set):
+            if ((not reading.strip() and m[0] != "[rub:]")
+                    or (JP.search(reading) and m.group(0) not in src_ruby_set)):
                 return "tags/variables"
     if (src.count("\n") != dst.count("\n") or "\\n" in dst
             or [bool(x.strip()) for x in src.split("\n")] != [bool(x.strip()) for x in dst.split("\n")]
@@ -267,7 +272,7 @@ def check_line(src, dst):
         return "unchanged"
     if JP.search(plain):
         return "Japanese remains"
-    if re.search(r"[ぁ-んァ-ヶ一-龥]", src) and not re.search(r"[A-Za-z0-9]", plain):
+    if re.search(r"[ぁ-んァ-ヶ一-龥]", TOKEN.sub("", src)) and not re.search(r"[A-Za-z0-9]", plain):
         src_plain = TOKEN.sub("", src)
         is_gasp_only = bool(_GASP_ONLY_SRC.fullmatch(src))
         is_token_particle = bool(src_tokens and _PARTICLE_ONLY_SRC.fullmatch(src_plain))
@@ -292,10 +297,11 @@ def check_ruby(text):
         raise ValueError("ruby spans a break or is incomplete")
 
 
-# XUnity forbids '=' even in markup. Quote it only inside recognized tags for
+# Quote equals only inside recognized tags and protected URLs for
 # Assignment, then compare the literal tag sequence again after restoration.
 _EQUALS = "\ue000"
 ATTR_TAG = re.compile(r"\[(?:size|color|url|rub:)[^\]\r\n]*\]|<(?:size|color|rub)\b[^<>\r\n]*>", re.IGNORECASE)
+_PROTECTED_EQUALS = re.compile(ATTR_TAG.pattern + _URL, re.IGNORECASE)
 LEAK = re.compile(r"\[\[g_|(?<![a-z0-9_])g_[a-z]+_\d{4,}", re.IGNORECASE)
 SPOKEN = {"dialogue", "narration", "lipsync", "movie"}
 WIRE_ECHO = re.compile(
@@ -311,7 +317,7 @@ COLLAPSE_REASON = "duplicate translation across distinct sources"
 def protect_equals(value):
     if _EQUALS in value:
         raise ValueError("reserved markup escape")
-    return ATTR_TAG.sub(lambda m: m[0].replace("=", _EQUALS), value)
+    return _PROTECTED_EQUALS.sub(lambda m: m[0].replace("=", _EQUALS), value)
 
 
 def expose_equals(value):
@@ -328,7 +334,8 @@ def _validate_value(line, value):
     if ("\ufeff" in value or "\u200b" in value
             or any(char in value and char not in src for char in ("\u200c", "\u200d"))):
         raise ValueError("unexpected invisible format character")
-    if any(match[0] not in src for match in WIRE_ECHO.finditer(value)):
+    if (len(re.findall(r"(?<!\S)@v4(?!\S)", value)) > len(re.findall(r"(?<!\S)@v4(?!\S)", src))
+            or any(match[0] not in src for match in WIRE_ECHO.finditer(value))):
         raise ValueError("wire echo leak")
     if "=" in protect_equals(value) or re.search(r"[\r\n]|\\n", value):
         raise ValueError("unexpected '=' or break")
@@ -458,10 +465,8 @@ def _collapse(lines, translations):
         groups.setdefault(normalized, {})[key] = source
     out = set()
     for normalized, group in groups.items():
-        # Short natural English phrases ("Are you okay?", "Wait a second!") legitimately
-        # translate multiple distinct JP phrasings; require >= 5 distinct sources when < 18 chars.
-        threshold = 5 if len(normalized) < 18 else 3
-        if len(set(group.values())) >= threshold:
+        # Short everyday responses alone are insufficient evidence of collapse.
+        if len(normalized) >= 18 and len(set(group.values())) >= 3:
             out.update(group)
     return out
 
@@ -765,25 +770,21 @@ def _seen_file(results: Path, segment: str | None = None) -> Path:
 def _load_seen(results: Path, key: str, *, reset: bool = False, segment: str | None = None) -> dict:
     path = _seen_file(results, segment)
     empty = {"job": key, "speakers": [], "spk_step": {}, "tok": [], "terms": [], "episode": None, "step": 0}
-    if reset:
-        try:
-            path.unlink(missing_ok=True)
-        except OSError:
-            pass
+    if not path.exists():
         return empty
-    try:
-        if path.exists():
-            data = read(path)
-            if (isinstance(data, dict) and data.get("job") == key
-                    and all(isinstance(data.get(k), list) for k in ("speakers", "tok", "terms"))):
-                data.setdefault("episode", None)
-                data.setdefault("step", int(data.get("batch_count", 0)))
-                if not isinstance(data.get("spk_step"), dict):
-                    data["spk_step"] = {s: data["step"] for s in data["speakers"]}
-                return data
-    except (ValueError, OSError):
-        pass
-    return empty
+    data = read(path)
+    if data.get("job") != key:
+        return empty
+    for name in ("speakers", "tok", "terms"):
+        if not isinstance(data.get(name), list) or not all(isinstance(v, str) for v in data[name]):
+            raise ValueError(f"invalid seen {name}")
+    data.setdefault("episode", None)
+    data.setdefault("step", data.get("batch_count", 0))
+    steps = data.setdefault("spk_step", dict.fromkeys(data["speakers"], data["step"]))
+    if (not isinstance(steps, dict) or any(type(v) is not int or v < 0
+            for v in (data["step"], data.get("batch_count", 0), *steps.values()))):
+        raise ValueError("invalid seen step counters")
+    return empty if reset else data
 
 
 def _save_seen(results: Path, seen: dict, *, segment: str | None = None) -> None:
@@ -894,7 +895,14 @@ def _window(lines, pending):
             if last_box is not None:
                 extra = 0
                 for tail_key in pending[idx:]:
-                    if lines[tail_key].get("box") != last_box or extra >= _WINDOW_BOX_OVERFLOW_MAX:
+                    if lines[tail_key].get("box") != last_box:
+                        break
+                    if extra >= _WINDOW_BOX_OVERFLOW_MAX:
+                        # Defer the entire box or explicitly refuse an indivisible oversized box.
+                        while keys and lines[keys[-1]].get("box") == last_box:
+                            keys.pop()
+                        if not keys:
+                            raise ValueError(f"box {last_box} exceeds the atomic window")
                         break
                     keys.append(tail_key)
                     extra += 1
@@ -981,11 +989,14 @@ def _soft_checks(packet, valid, prior, retried):
     return out
 
 
-def _translate(packet, keys, payload, prior):
+def _translate(packet, keys, payload, prior, *, staged=None):
     replies, holds = payload.get("t"), payload.get("hold", {})
     if (set(payload) - {"batch", "t", "hold"} or not isinstance(replies, dict)
             or not isinstance(holds, dict)):
         raise ValueError("expected batch, t and optional hold objects")
+    if staged:
+        omitted = set(keys) - replies.keys() - holds.keys()
+        replies = {k: staged[k] for k in omitted if k in staged} | replies
     overlap = replies.keys() & holds.keys()
     mismatch = set(keys) ^ (replies.keys() | holds.keys())
     if overlap or mismatch:
@@ -1170,7 +1181,7 @@ def run_worker(root, payload=None, *, first=True, full_context=False, segment=No
             # Prioritize inline self-heal retry slots first while context is hot.
             retry_hints = [k for k in pending if k in state.get("retried", [])]
             is_retry = bool(retry_hints)
-            slots = retry_hints[:_WINDOW_MAX_LINES] if is_retry else _window(lines, pending)
+            slots = retry_hints if is_retry else _window(lines, pending)
             token = digest(encode([key, sid, slots]))[:8]
             current = sid, packet, path, state, slots, token, is_retry
 
@@ -1187,7 +1198,8 @@ def run_worker(root, payload=None, *, first=True, full_context=False, segment=No
             if not current or receipt["batch"] != current[5]:
                 raise ValueError("stale or conflicting batch")
             sid, packet, path, state, slots, token, _is_retry = current
-            valid, holds, isolated = _translate(packet, slots, payload, state["t"])
+            valid, holds, isolated = _translate(packet, slots, payload, state["t"],
+                                                staged=state.get("box_staged") if _is_retry else None)
             # 1-pass box-atomic inline self-heal: if 1.._MAX_INLINE_SELF_HEAL slots fail for the
             # first time, hold sibling slots of any failed dialogue box back from state["t"] for
             # one coherent whole-box retry before falling back to per-slot partial save + isolation.
@@ -1205,6 +1217,14 @@ def run_worker(root, payload=None, *, first=True, full_context=False, segment=No
             permanent_isolated = {k: v for k, v in isolated.items() if k not in retryable}
             retryable.update(soft)
             box_staged = state.setdefault("box_staged", {})
+            for k in sorted(permanent_isolated.keys() & box_staged.keys() & prior_retried):
+                try:
+                    candidate = _preview(packet, packet["lines"][k], box_staged[k])
+                except ValueError:
+                    continue
+                if k not in _collapse(packet["lines"], state["t"] | valid | {k: candidate}):
+                    valid[k] = candidate
+                    del permanent_isolated[k]
             box_siblings = {}
             if retryable:
                 pkt_lines = packet["lines"]

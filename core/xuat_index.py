@@ -165,9 +165,12 @@ def resolve_xuat_text_roots(roots: Iterable[Union[str, Path]]) -> List[Path]:
 
     def _add(p: Path) -> None:
         try:
-            key = os.path.normcase(os.path.normpath(str(p.resolve())))
-        except Exception:
-            key = os.path.normcase(os.path.normpath(str(p)))
+            key = _identity(_canonical(p, ACTIVE))
+        except (_UnsafePath, OSError, RuntimeError, ValueError):
+            # Keep rejected candidates for scan diagnostics. They must never
+            # reserve the identity of a legitimate root.
+            resolved.append(p)
+            return
         if key not in seen:
             seen.add(key)
             resolved.append(p)

@@ -55,10 +55,11 @@ def _create_fallback_icon(size: int = 32) -> tk.PhotoImage:
             if x in (1, size - 2) or y in (1, size - 2):
                 row.append(border_hi)
                 continue
-            in_left_stem = 7 <= x <= 10 and 8 <= y <= 23
-            in_right_stem = 21 <= x <= 24 and 8 <= y <= 23
-            in_left_diag = (11 <= x <= 15) and (abs((y - 9) - (x - 10) * 2) <= 1) and (8 <= y <= 19)
-            in_right_diag = (16 <= x <= 20) and (abs((y - 9) - (21 - x) * 2) <= 1) and (8 <= y <= 19)
+            gx, gy = int((x + 0.5) * 32 / size), int((y + 0.5) * 32 / size)
+            in_left_stem = 7 <= gx <= 10 and 8 <= gy <= 23
+            in_right_stem = 21 <= gx <= 24 and 8 <= gy <= 23
+            in_left_diag = (11 <= gx <= 15) and (abs((gy - 9) - (gx - 10) * 2) <= 1) and (8 <= gy <= 19)
+            in_right_diag = (16 <= gx <= 20) and (abs((gy - 9) - (21 - gx) * 2) <= 1) and (8 <= gy <= 19)
             if in_left_stem or in_right_stem or in_left_diag or in_right_diag:
                 row.append(fg_white)
             else:

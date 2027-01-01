@@ -12,6 +12,9 @@ import logging
 import os
 import re
 import shutil
+import stat
+import tempfile
+from contextlib import ExitStack
 import time
 from dataclasses import dataclass, field
 from datetime import datetime
@@ -81,6 +84,7 @@ class FileSnapshot:
     ino: int
     dev: int
     sha256: str = ""
+    raw: bytes = b""
 
 
 @dataclass
@@ -101,6 +105,8 @@ class BatchSyncResult:
     total_lines_scanned: int = 0
     files_scanned: int = 0
     elapsed_seconds: float = 0.0
+    rolled_back_paths: Set[Path] = field(default_factory=set)
+    reconciliation_required: Dict[Path, str] = field(default_factory=dict)
 
 
 def _default_backup_path(
@@ -218,7 +224,8 @@ def escape_xuat_value(val: str) -> str:
     """
     Escape real newlines in translated values so each translation remains
     strictly on a single physical dictionary line, preserving odd/even backslash
-    parity compatible with unescape_xuat_value().
+    parity compatible with unescape_xuat_value(). This wire format is lossy:
+    literal backslash-n and odd slash runs before LF gain a backslash.
     """
     if not val:
         return val
@@ -236,6 +243,48 @@ def escape_xuat_value(val: str) -> str:
     return _ESCAPE_NL_PARITY_RE.sub(_repl, val)
 
 
+def _image(path: Path) -> tuple:
+    """Bind exact bytes to the regular file read, including replacement identity."""
+    assert_no_reparse_in_path(path, must_exist=True)
+    with open(path, "rb") as stream:
+        st = os.fstat(stream.fileno())
+        if not stat.S_ISREG(st.st_mode) or st.st_nlink != 1:
+            raise OSError("Expected an ordinary single-link XUAT file")
+        data = stream.read()
+        if len(data) != st.st_size or not os.path.samestat(st, path.lstat()):
+            raise OSError("XUAT file identity changed")
+    return st.st_dev, st.st_ino, st.st_mtime_ns, st.st_size, data
+
+
+def _discard_stage(tmp: Path, identity: os.stat_result) -> None:
+    try:
+        if os.path.samestat(identity, tmp.lstat()):
+            tmp.unlink()
+    except FileNotFoundError:
+        pass  # Published by replace.
+    except OSError as exc:
+        _logger.warning("Could not clean up XUAT staging file %s: %s", tmp, exc)
+
+
+def _stage(path: Path, data: bytes, cleanup: ExitStack) -> Tuple[Path, tuple]:
+    assert_no_reparse_in_path(path, must_exist=True)
+    with tempfile.NamedTemporaryFile(dir=path.parent, delete=False) as stream:
+        tmp = Path(stream.name)
+        cleanup.callback(_discard_stage, tmp, os.fstat(stream.fileno()))
+        stream.write(data)
+    image = _image(tmp)
+    if image[-1] != data:
+        raise OSError("Staged XUAT bytes changed")
+    return tmp, image
+
+
+def _publish(path: Path, staged: Tuple[Path, tuple], expected: tuple) -> None:
+    tmp, image = staged
+    if _image(tmp) != image or _image(path) != expected:
+        raise OSError("XUAT image changed before replacement")
+    os.replace(tmp, path)
+
+
 class XUnitySyncManager:
     """
     Locates and updates corresponding translation lines inside XUAT text files
@@ -246,7 +295,14 @@ class XUnitySyncManager:
         self.project_root = Path(project_root) if project_root else None
         # Cache of immutable Japanese source keys per box uid / identity
         self.jp_source_cache: Dict[int, str] = {}
+        self._unreconciled: Dict[Path, str] = {}
         self.last_scan_errors: List[Tuple[str, str]] = []
+
+    def acknowledge_recovery(self, path: Path, reviewed_bytes: bytes) -> None:
+        """Release a failed batch only after explicit review of the current bytes."""
+        if path not in self._unreconciled or _image(path)[-1] != reviewed_bytes:
+            raise ValueError("XUAT recovery has not been reconciled")
+        del self._unreconciled[path]
 
     def register_jp_key(self, box_uid: Optional[int], jp_text: str) -> None:
         """Register an immutable Japanese source key for a box to prevent English overwrite."""
@@ -526,6 +582,13 @@ class XUnitySyncManager:
             result.elapsed_seconds = time.perf_counter() - t0
             return result
 
+        if self._unreconciled:
+            result.reconciliation_required.update(self._unreconciled)
+            result.io_failed_tokens.update(t.target_token for t in targets)
+            result.io_failed_files.extend(p.name for p in self._unreconciled)
+            result.elapsed_seconds = time.perf_counter() - t0
+            return result
+
         # Function-scope lazy imports avoid top-level circular dependency with core.xuat_index
         from .xuat_index import normalize_xuat_key
         if resolve_roots_fn is None:
@@ -631,6 +694,7 @@ class XUnitySyncManager:
             if file_had_match:
                 matched_snapshots[tf_norm] = FileSnapshot(
                     decoded_text=text,
+                    raw=raw_bytes,
                     encoding=decoded.encoding,
                     has_bom=decoded.has_bom,
                     newline=decoded.newline,
@@ -742,12 +806,10 @@ class XUnitySyncManager:
         matches_by_file: Dict[str, List[Tuple[GroupKey, BatchMatchRecord]]] = {}
         tokens_by_file: Dict[str, Set[str]] = {}
         files_by_token: Dict[str, Set[str]] = {}
-        active_tokens: Set[str] = set()
 
         for gk in active_keys:
             group_targets = target_map[gk]
             toks = {t.target_token for t in group_targets}
-            active_tokens.update(toks)
             for m in matches_by_key[gk]:
                 tf_norm = _normcase_path(m.file_path)
                 matches_by_file.setdefault(tf_norm, []).append((gk, m))
@@ -755,78 +817,81 @@ class XUnitySyncManager:
                 for tok in toks:
                     files_by_token.setdefault(tok, set()).add(tf_norm)
 
-        # Stage 4: Pre-write reparse, metadata, and SHA-256 freshness check
-        for tf_norm in list(matches_by_file.keys()):
-            snap = matched_snapshots[tf_norm]
-            tf_path = canonical_paths[tf_norm]
+        # One outcome boundary for the entire active batch. Only existing
+        # matched files are eligible. A disappearance never becomes a create.
+        paths = sorted(tokens_by_file)
+        active_tokens = set(files_by_token)
+        before = {}
+        for key in paths:
+            path = canonical_paths[key]
+            snap = matched_snapshots[key]
+            before[key] = (snap.dev, snap.ino, snap.mtime_ns, snap.size, snap.raw)
             try:
-                assert_no_reparse_in_path(tf_path, must_exist=True)
-                with open(tf_path, "rb") as fh:
-                    st_now = os.fstat(fh.fileno())
-                    live_bytes = fh.read()
-                live_sha = hashlib.sha256(live_bytes).hexdigest()
-                changed = (
-                    st_now.st_mtime_ns != snap.mtime_ns
-                    or st_now.st_size != snap.size
-                    or getattr(st_now, "st_ino", 0) != snap.ino
-                    or getattr(st_now, "st_dev", 0) != snap.dev
-                    or (bool(snap.sha256) and live_sha != snap.sha256)
-                )
+                unchanged = _image(path) == before[key]
             except Exception:
-                changed = True
+                unchanged = False
+            if not unchanged:
+                result.freshness_aborted_files.append(path.name)
+        if result.freshness_aborted_files:
+            result.freshness_failed_tokens.update(active_tokens)
+            result.elapsed_seconds = time.perf_counter() - t0
+            return result
 
-            if changed:
-                result.freshness_aborted_files.append(tf_path.name)
-                for tok in tokens_by_file.get(tf_norm, ()):
-                    result.freshness_failed_tokens.add(tok)
-                matches_by_file.pop(tf_norm, None)
-
-        # Stage 5: Grouped per-file atomic write (1 backup + 1 write_atomic_encoded per file)
-        bak_fn = backup_path_fn if backup_path_fn is not None else _default_backup_path
-        written_files: Set[str] = set()
-
-        for tf_norm, file_matches in matches_by_file.items():
-            tf_path = canonical_paths[tf_norm]
-            snap = matched_snapshots[tf_norm]
-            line_pairs = split_lines_preserve_eol(snap.decoded_text)
-
-            for gk, m in file_matches:
-                # All targets in target_map[gk] agree on escaped new_english (Pass 3a C3 checked)
-                escaped_val = escape_xuat_value(target_map[gk][0].new_english)
-                _old_line, orig_eol = line_pairs[m.line_index]
-                line_pairs[m.line_index] = (f"{m.raw_key}={escaped_val}", orig_eol)
-
-            updated_text = "".join(f"{line}{eol}" for line, eol in line_pairs)
-            write_nl = _select_write_newline(line_pairs, snap.newline)
+        bak_fn = backup_path_fn or _default_backup_path
+        staged = {}
+        committed = []
+        with ExitStack() as cleanup:
             try:
+                for key in paths:
+                    path = canonical_paths[key]
+                    snap = matched_snapshots[key]
+                    pairs = split_lines_preserve_eol(snap.decoded_text)
+                    for group, match in matches_by_file[key]:
+                        value = escape_xuat_value(target_map[group][0].new_english)
+                        pairs[match.line_index] = (f"{match.raw_key}={value}", pairs[match.line_index][1])
+                    data = encode_with_metadata(
+                        "".join(line + eol for line, eol in pairs),
+                        encoding=snap.encoding, has_bom=snap.has_bom,
+                        newline=_select_write_newline(pairs, snap.newline),
+                    )
+                    staged[key] = _stage(path, data, cleanup)
                 if backup:
-                    target_backup_dir = Path(backup_dir) if backup_dir is not None else tf_path.parent
-                    bak_path = bak_fn(tf_path, target_backup_dir, "bak")
-                    shutil.copy2(tf_path, bak_path)
-                write_atomic_encoded(
-                    tf_path,
-                    updated_text,
-                    encoding=snap.encoding,
-                    has_bom=snap.has_bom,
-                    newline=write_nl,
-                )
-                result.synced_files.add(tf_path.name)
-                result.synced_file_paths.add(tf_path)
-                written_files.add(tf_norm)
-            except Exception:
-                result.io_failed_files.append(tf_path.name)
-                for tok in tokens_by_file.get(tf_norm, ()):
-                    result.io_failed_tokens.add(tok)
-
-        # Cross-file success classification: succeeded ONLY if ALL matched files were written cleanly
-        for tok in active_tokens:
-            if tok in result.freshness_failed_tokens or tok in result.io_failed_tokens:
-                continue
-            req_files = files_by_token.get(tok, set())
-            if req_files and req_files.issubset(written_files):
-                result.succeeded_tokens.add(tok)
+                    for key in paths:
+                        path = canonical_paths[key]
+                        directory = Path(backup_dir) if backup_dir is not None else path.parent
+                        with open(bak_fn(path, directory, "bak"), "xb") as stream:
+                            stream.write(matched_snapshots[key].raw)
+                for key in paths:
+                    path = canonical_paths[key]
+                    _publish(path, staged[key], before[key])
+                    committed.append(key)
+                for key in committed:
+                    path = canonical_paths[key]
+                    if _image(path) != staged[key][1]:
+                        raise OSError("XUAT postimage changed")
+            except Exception as failure:
+                result.io_failed_files.append(path.name)
+                result.io_failed_tokens.update(active_tokens)
+                _logger.warning("XUAT batch aborted at %s: %s", path, failure)
+                for key in reversed(committed):
+                    path = canonical_paths[key]
+                    try:
+                        recovery = _stage(path, matched_snapshots[key].raw, cleanup)
+                        _publish(path, recovery, staged[key][1])
+                        if _image(path) != recovery[1]:
+                            raise OSError("XUAT recovery verification failed")
+                        result.rolled_back_paths.add(path)
+                    except Exception as exc:
+                        self._unreconciled[path] = str(exc)
+                        result.reconciliation_required[path] = str(exc)
+                        result.io_failed_files.append(path.name)
+                        # The host invalidates these paths even on partial failure.
+                        result.synced_file_paths.add(path)
+                        _logger.error("Reconcile %s before retry: %s", path, exc)
             else:
-                result.io_failed_tokens.add(tok)
+                result.succeeded_tokens.update(active_tokens)
+                result.synced_file_paths.update(canonical_paths[key] for key in committed)
+                result.synced_files.update(path.name for path in result.synced_file_paths)
 
         result.elapsed_seconds = time.perf_counter() - t0
         return result

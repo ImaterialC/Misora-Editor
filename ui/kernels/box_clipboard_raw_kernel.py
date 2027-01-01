@@ -28,7 +28,8 @@ def on_enter_raw_edit_mode(self) -> None:
         self.show_toast(msg)
         self.set_status(msg, is_error=True)
         return
-    self._flush_active_widget()
+    if not self._flush_active_widget():
+        return
     self._raw_edit_mode = True
     if vars(self).get("adv_inspector"):
         self.adv_inspector.cancel_edit()
@@ -129,34 +130,46 @@ def _parse_and_validate_raw_v2(v2_text: str) -> host.StoryDocument:
     return candidate
 
 
-def on_apply_raw_commands(self) -> None:
-    """Confirm, validate, and atomically commit whole-file Raw Commands v2 edits (FEAT-11)."""
+def on_apply_raw_commands(
+    self,
+    *,
+    confirm: bool = True,
+    preserve_draft_on_error: bool = False,
+) -> bool:
+    """Confirm, validate, and atomically commit whole-file Raw Commands v2 edits (FEAT-11 / S04-B06/B07)."""
     if not self.current_doc:
-        return
-    self._flush_quick_edit_session()
-    confirmed = host.messagebox.askyesno(
-        "Apply Raw Commands",
-        "Applying Raw Commands will replace all workspace records for the current document.\n\n"
-        "Do you want to validate and apply these changes?",
-        parent=self,
-    )
-    if not confirmed:
-        return
+        return False
+    if self._flush_quick_edit_session() is False:
+        return False
+    if confirm:
+        confirmed = host.messagebox.askyesno(
+            "Apply Raw Commands",
+            "Applying Raw Commands will replace all workspace records for the current document.\n\n"
+            "Do you want to validate and apply these changes?",
+            parent=self,
+        )
+        if not confirmed:
+            return False
 
     raw_text = self.txt_raw.get("1.0", "end-1c")
     try:
         candidate = self._parse_and_validate_raw_v2(raw_text)
     except Exception as exc:
-        self._exit_raw_edit_mode(refresh=True)
+        if not preserve_draft_on_error:
+            self._exit_raw_edit_mode(refresh=True)
         host.messagebox.showerror(
             "Raw Commands Validation Error",
             f"Failed to parse or validate Raw Commands v2 script:\n\n{exc}\n\n"
-            "No changes were applied; Raw Commands has been reverted.",
+            + (
+                "No changes were applied; Raw Commands draft has been preserved."
+                if preserve_draft_on_error
+                else "No changes were applied; Raw Commands has been reverted."
+            ),
             parent=self,
         )
         if hasattr(self, "lbl_status") and self.lbl_status.winfo_exists():
             self.lbl_status.config(text=f"Raw Commands error: {exc}")
-        return
+        return False
 
     # Snapshot pre-edit state before mutating
     old_records = host.copy.deepcopy(self.current_doc.records)
@@ -165,6 +178,11 @@ def on_apply_raw_commands(self) -> None:
     old_is_box0 = bool(getattr(self, "is_box0_active", False))
     old_locked_uids = set(getattr(self, "_locked_box_uids", set()))
     old_jp_by_uid = dict(getattr(self, "_original_jp_by_uid", {}))
+    old_mod_uids = set(getattr(self, "_modified_box_uids", set()))
+    old_selected_boxes = set(getattr(self, "_selected_boxes", set()) or ())
+    old_adv_proj = vars(self).get("_adv_projection")
+    had_adv_raw_replaced = hasattr(self.current_doc, "_adv_raw_replaced")
+    old_adv_raw_replaced = getattr(self.current_doc, "_adv_raw_replaced", False)
 
     old_boxes_snap = list(self.current_doc.boxes)
     old_box_uids = {host._get_box_uid(b) for b in old_boxes_snap if host._get_box_uid(b) is not None}
@@ -175,57 +193,125 @@ def on_apply_raw_commands(self) -> None:
     }
     old_clean_by_ordinal = {i: b.clean_text for i, b in enumerate(old_boxes_snap)}
 
-    # Mutate AST & rebuild Box projection
-    self._adv_projection = None
-    self.current_doc._adv_raw_replaced = True
-    self.current_doc.records = host.copy.deepcopy(candidate.records)
-    self.current_doc.removed_records = set()
-    self.current_doc._rebuild_boxes()
+    open_k = None
+    old_entry_snap = None
+    if self.current_file_path and hasattr(self, "open_documents"):
+        open_k = (
+            self._find_open_doc_key(self.current_file_path)
+            if hasattr(self, "_find_open_doc_key")
+            else host.Path(self.current_file_path).resolve()
+        )
+        if open_k and open_k in self.open_documents and isinstance(self.open_documents[open_k], dict):
+            ent = self.open_documents[open_k]
+            old_entry_snap = {
+                "locked_box_uids": set(ent.get("locked_box_uids", set())),
+                "original_jp_by_uid": dict(ent.get("original_jp_by_uid", {})),
+                "modified_box_uids": set(ent.get("modified_box_uids", set())),
+                "selected_boxes": set(ent.get("selected_boxes", set())),
+            }
 
-    # Unregister outgoing UIDs and remap stable locks, modified UIDs & immutable JP keys
-    new_box_uids = {host._get_box_uid(b) for b in (self.current_doc.boxes or ()) if host._get_box_uid(b) is not None}
-    outgoing_uids = (old_box_uids | set(old_jp_by_uid.keys())) - new_box_uids
+    outgoing_uids: Set[int] = set()
+    try:
+        with host._document_edit_checkpoint(self), self.undo_journal.batch(
+            "Edit Raw Commands", file_path=self.current_file_path
+        ):
+            self._adv_projection = None
+            self.current_doc._adv_raw_replaced = True
+            self.current_doc.records = host.copy.deepcopy(candidate.records)
+            self.current_doc.removed_records = set()
+            self.current_doc._rebuild_boxes()
+
+            new_box_uids = {
+                host._get_box_uid(b)
+                for b in (self.current_doc.boxes or ())
+                if host._get_box_uid(b) is not None
+            }
+            outgoing_uids = (old_box_uids | set(old_jp_by_uid.keys())) - new_box_uids
+            self._remap_locks_and_jp_keys(
+                stable_locks,
+                old_jp_by_ordinal,
+                old_clean_by_ordinal,
+                old_boxes=old_boxes_snap,
+                old_locked_uids=old_locked_uids,
+            )
+
+            # Clamp cursor bounds safely
+            if self.current_doc.boxes:
+                self.current_box_idx = max(0, min(old_box_idx, len(self.current_doc.boxes) - 1))
+            else:
+                self.current_box_idx = 0
+            self.is_box0_active = bool(old_is_box0 and self.current_doc.has_metadata())
+
+            new_records = host.copy.deepcopy(self.current_doc.records)
+            new_locked_uids = set(getattr(self, "_locked_box_uids", set()))
+            new_jp_by_uid = dict(getattr(self, "_original_jp_by_uid", {}))
+            new_mod_uids = set(getattr(self, "_modified_box_uids", set()))
+
+            self.undo_journal.record(
+                host.DocumentRecordsDelta(
+                    file_path=str(self.current_file_path or ""),
+                    old_records=old_records,
+                    new_records=new_records,
+                    old_removed_records=old_removed,
+                    new_removed_records=set(),
+                    old_box_idx=old_box_idx,
+                    new_box_idx=self.current_box_idx,
+                    old_is_box0=old_is_box0,
+                    new_is_box0=self.is_box0_active,
+                    old_locked_uids=old_locked_uids,
+                    new_locked_uids=new_locked_uids,
+                    old_jp_by_uid=old_jp_by_uid,
+                    new_jp_by_uid=new_jp_by_uid,
+                    old_modified_uids=old_mod_uids,
+                    new_modified_uids=new_mod_uids,
+                ),
+                label="Edit Raw Commands",
+            )
+    except Exception as exc:
+        self._adv_projection = old_adv_proj
+        if had_adv_raw_replaced:
+            self.current_doc._adv_raw_replaced = old_adv_raw_replaced
+        elif hasattr(self.current_doc, "_adv_raw_replaced"):
+            try:
+                delattr(self.current_doc, "_adv_raw_replaced")
+            except Exception:
+                self.current_doc._adv_raw_replaced = False
+        self._selected_boxes = old_selected_boxes
+        if open_k is not None and old_entry_snap is not None and open_k in getattr(self, "open_documents", {}):
+            self.open_documents[open_k].update(old_entry_snap)
+        sync_mgr = getattr(self, "sync_manager", None)
+        if sync_mgr is not None:
+            added_uids = set(getattr(self, "_original_jp_by_uid", {}).keys()) - set(old_jp_by_uid.keys())
+            if added_uids and hasattr(sync_mgr, "unregister_jp_keys"):
+                try:
+                    sync_mgr.unregister_jp_keys(added_uids)
+                except Exception:
+                    pass
+            for uid, jp_txt in old_jp_by_uid.items():
+                if jp_txt:
+                    try:
+                        sync_mgr.register_jp_key(uid, jp_txt)
+                    except Exception:
+                        pass
+        if getattr(self, "logger", None):
+            self.logger.exception("Applying Raw Commands failed; rolled back document:", exc)
+        if hasattr(self, "set_status"):
+            self.set_status(f"Apply Raw Commands failed (rolled back): {exc}", is_error=True)
+        host.messagebox.showerror(
+            "Raw Commands Apply Error",
+            f"Could not commit Raw Commands changes:\n\n{exc}\n\nDocument state was rolled back.",
+            parent=self,
+        )
+        return False
+
     if outgoing_uids and hasattr(self, "sync_manager") and self.sync_manager is not None:
         if hasattr(self.sync_manager, "unregister_jp_keys"):
             self.sync_manager.unregister_jp_keys(outgoing_uids)
-    self._remap_locks_and_jp_keys(
-        stable_locks,
-        old_jp_by_ordinal,
-        old_clean_by_ordinal,
-        old_boxes=old_boxes_snap,
-        old_locked_uids=old_locked_uids,
-    )
-
-    # Clamp cursor bounds safely
-    if self.current_doc.boxes:
-        self.current_box_idx = max(0, min(old_box_idx, len(self.current_doc.boxes) - 1))
-    else:
-        self.current_box_idx = 0
-    self.is_box0_active = bool(old_is_box0 and self.current_doc.has_metadata())
-
-    new_records = host.copy.deepcopy(self.current_doc.records)
-    new_locked_uids = set(getattr(self, "_locked_box_uids", set()))
-    new_jp_by_uid = dict(getattr(self, "_original_jp_by_uid", {}))
-
-    # Record single atomic DocumentRecordsDelta
-    self.undo_journal.record(
-        host.DocumentRecordsDelta(
-            file_path=str(self.current_file_path or ""),
-            old_records=old_records,
-            new_records=new_records,
-            old_removed_records=old_removed,
-            new_removed_records=set(),
-            old_box_idx=old_box_idx,
-            new_box_idx=self.current_box_idx,
-            old_is_box0=old_is_box0,
-            new_is_box0=self.is_box0_active,
-            old_locked_uids=old_locked_uids,
-            new_locked_uids=new_locked_uids,
-            old_jp_by_uid=old_jp_by_uid,
-            new_jp_by_uid=new_jp_by_uid,
-        ),
-        label="Edit Raw Commands",
-    )
+    if open_k is not None and open_k in getattr(self, "open_documents", {}):
+        ent = self.open_documents[open_k]
+        ent["locked_box_uids"] = set(getattr(self, "_locked_box_uids", set()))
+        ent["original_jp_by_uid"] = dict(getattr(self, "_original_jp_by_uid", {}))
+        ent["modified_box_uids"] = set(getattr(self, "_modified_box_uids", set()))
 
     self._mark_document_dirty(self.current_file_path)
     self._invalidate_doc_glossary_by_path(self.current_file_path, reassign_active=True)
@@ -236,6 +322,7 @@ def on_apply_raw_commands(self) -> None:
     if hasattr(self, "lbl_status") and self.lbl_status.winfo_exists():
         self.lbl_status.config(text="Applied Raw Commands v2 changes.")
     self.logger.info("Edit", "Applied Raw Commands v2 edits.")
+    return True
 
 
 def on_copy_script(self) -> None:
@@ -729,7 +816,7 @@ def on_box_cut(self) -> None:
 
     self._sync_modified_uids_from_indices()
     targets = unlocked_targets
-    previous = self._selected_boxes
+    previous = set(self._selected_boxes)
     self._selected_boxes = set(targets)
     if self.on_box_copy() is False:
         self._selected_boxes = previous
@@ -740,35 +827,61 @@ def on_box_cut(self) -> None:
         (orig_jp_map.get(uid) if isinstance(orig_jp_map, dict) else None)
         for uid in deleted_uids
     ]
-    deleted_snapshots = self.current_doc.delete_boxes(targets)
-    for duid in deleted_uids:
-        if duid is not None:
-            if isinstance(orig_jp_map, dict):
-                orig_jp_map.pop(duid, None)
-            if hasattr(self, "_modified_box_uids"):
-                self._modified_box_uids.discard(duid)
-            if hasattr(self, "_locked_box_uids"):
-                self._locked_box_uids.discard(duid)
+
+    open_k = None
+    old_entry_snap = None
+    if self.current_file_path and hasattr(self, "open_documents"):
+        open_k = (
+            self._find_open_doc_key(self.current_file_path)
+            if hasattr(self, "_find_open_doc_key")
+            else host.Path(self.current_file_path).resolve()
+        )
+        if open_k and open_k in self.open_documents and isinstance(self.open_documents[open_k], dict):
+            ent = self.open_documents[open_k]
+            old_entry_snap = {
+                "original_jp_by_uid": dict(ent.get("original_jp_by_uid", {})),
+                "modified_box_uids": set(ent.get("modified_box_uids", set())),
+                "locked_box_uids": set(ent.get("locked_box_uids", set())),
+                "selected_boxes": set(ent.get("selected_boxes", set())),
+            }
+
+    try:
+        with host._document_edit_checkpoint(self), self.undo_journal.batch(
+            "Cut Box(es)", file_path=self.current_file_path
+        ):
+            deleted_snapshots = self.current_doc.delete_boxes(targets)
+            live_jp_map = getattr(self, "_original_jp_by_uid", None)
+            for duid in deleted_uids:
+                if duid is not None:
+                    if isinstance(live_jp_map, dict):
+                        live_jp_map.pop(duid, None)
+                    if hasattr(self, "_modified_box_uids"):
+                        self._modified_box_uids.discard(duid)
+                    if hasattr(self, "_locked_box_uids"):
+                        self._locked_box_uids.discard(duid)
+            self.undo_journal.record(
+                host.BoxStructuralDelta(
+                    op_type="delete",
+                    box_index=targets[0],
+                    snapshots=deleted_snapshots,
+                    indices=list(targets),
+                    file_path=str(self.current_file_path or ""),
+                    jp_keys=deleted_jp_keys,
+                ),
+                label="Cut Box(es)",
+            )
+    except Exception as exc:
+        self._selected_boxes = previous
+        if open_k is not None and old_entry_snap is not None and open_k in getattr(self, "open_documents", {}):
+            self.open_documents[open_k].update(old_entry_snap)
+        if getattr(self, "logger", None):
+            self.logger.exception("Box Cut failed; rolled back document:", exc)
+        if hasattr(self, "set_status"):
+            self.set_status(f"Cut box(es) failed (rolled back): {exc}", is_error=True)
+        return
+
     if hasattr(self, "sync_manager") and self.sync_manager is not None and hasattr(self.sync_manager, "unregister_jp_keys"):
         self.sync_manager.unregister_jp_keys(deleted_uids)
-    if self.current_file_path and hasattr(self, "open_documents"):
-        open_k = self._find_open_doc_key(self.current_file_path) if hasattr(self, "_find_open_doc_key") else host.Path(self.current_file_path).resolve()
-        if open_k and open_k in self.open_documents:
-            if isinstance(orig_jp_map, dict):
-                self.open_documents[open_k]["original_jp_by_uid"] = dict(orig_jp_map)
-            if hasattr(self, "_modified_box_uids"):
-                self.open_documents[open_k]["modified_box_uids"] = set(self._modified_box_uids)
-    self.undo_journal.record(
-        host.BoxStructuralDelta(
-            op_type="delete",
-            box_index=targets[0],
-            snapshots=deleted_snapshots,
-            indices=list(targets),
-            file_path=str(self.current_file_path or ""),
-            jp_keys=deleted_jp_keys,
-        ),
-        label="Cut Box(es)"
-    )
     self._selected_boxes.clear()
     if hasattr(self, "_reset_as_selection_anchor"):
         self._reset_as_selection_anchor()
@@ -778,10 +891,16 @@ def on_box_cut(self) -> None:
             var_sel.set(False)
         except Exception:
             pass
-    if self.current_file_path and hasattr(self, "open_documents"):
-        open_k = self._find_open_doc_key(self.current_file_path) if hasattr(self, "_find_open_doc_key") else host.Path(self.current_file_path).resolve()
-        if open_k and open_k in self.open_documents:
-            self.open_documents[open_k]["selected_boxes"] = set()
+    if open_k is not None and open_k in getattr(self, "open_documents", {}):
+        ent = self.open_documents[open_k]
+        live_jp_map = getattr(self, "_original_jp_by_uid", None)
+        if isinstance(live_jp_map, dict):
+            ent["original_jp_by_uid"] = dict(live_jp_map)
+        if hasattr(self, "_modified_box_uids"):
+            ent["modified_box_uids"] = set(self._modified_box_uids)
+        if hasattr(self, "_locked_box_uids"):
+            ent["locked_box_uids"] = set(self._locked_box_uids)
+        ent["selected_boxes"] = set()
     self._resync_box_indices_from_uids()
     if self.current_box_idx >= len(self.current_doc.boxes):
         self.current_box_idx = max(0, len(self.current_doc.boxes) - 1)

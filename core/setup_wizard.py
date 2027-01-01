@@ -219,7 +219,10 @@ def validate_glossary_v4_folder(raw: Optional[Union[str, Path]]) -> PathValidati
 
     try:
         snapshot = load_glossary_v4_directory(text)
-    except (ValueError, OSError) as exc:
+        entry_count = snapshot.entry_count
+        if type(entry_count) is not int or entry_count < 0:
+            raise ValueError("Invalid Glossary v4 entry count")
+    except (ValueError, OSError, AttributeError, RuntimeError, TypeError, KeyError) as exc:
         return PathValidationResult(
             ok=False,
             path=None,
@@ -227,7 +230,6 @@ def validate_glossary_v4_folder(raw: Optional[Union[str, Path]]) -> PathValidati
             error=str(exc),
         )
 
-    entry_count = len(snapshot._index)
     return PathValidationResult(
         ok=True,
         path=Path(text),
@@ -255,7 +257,7 @@ def _discover_glossary_v4_dir(repo_root: Path) -> Optional[Path]:
             scanned += 1
             try:
                 key = str(child.resolve()).casefold() if child.exists() else str(child).casefold()
-            except OSError:
+            except (OSError, RuntimeError):
                 continue
             if key in seen:
                 continue

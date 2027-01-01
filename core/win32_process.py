@@ -120,6 +120,7 @@ if sys.platform == "win32":
     _JobObjectExtendedLimitInformation = 9
     _WAIT_OBJECT_0 = 0x00000000
     _WAIT_TIMEOUT = 0x00000102
+    _WAIT_FAILED = 0xFFFFFFFF
     _STILL_ACTIVE = 259
 
     class _JOBOBJECT_BASIC_ACCOUNTING_INFORMATION(ctypes.Structure):
@@ -311,6 +312,20 @@ class ProcessControl:
     kill: Callable[[], None]
     poll_exit: Callable[[], tuple[bool, int | None]]
     killed: threading.Event
+
+
+def _poll_process_exit(k32: Any, process: Any) -> tuple[bool, int | None]:
+    result = k32.WaitForSingleObject(process, 0)
+    if result == _WAIT_TIMEOUT:
+        return False, None
+    if result in (_WAIT_FAILED, -1):
+        raise ctypes.WinError(ctypes.get_last_error())
+    if result != _WAIT_OBJECT_0:
+        raise OSError(f"Unexpected process wait result {result}")
+    code = wintypes.DWORD(0)
+    if not k32.GetExitCodeProcess(process, ctypes.byref(code)):
+        return True, None
+    return True, None if code.value == _STILL_ACTIVE else int(code.value)
 
 
 def spawn_contained_process(
@@ -540,14 +555,7 @@ def spawn_contained_process(
                 p = proc_ref[0]
                 if not p:
                     return True, None
-                res = k32.WaitForSingleObject(p, 0)
-                if res == _WAIT_OBJECT_0:
-                    code = wintypes.DWORD(0)
-                    if k32.GetExitCodeProcess(p, ctypes.byref(code)):
-                        val = int(code.value)
-                        return True, None if val == _STILL_ACTIVE else val
-                    return True, None
-                return res != _WAIT_TIMEOUT, None
+                return _poll_process_exit(k32, p)
 
         def _kill() -> None:
             killed_event.set()

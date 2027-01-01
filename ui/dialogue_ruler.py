@@ -5,7 +5,7 @@ from core.ruler_tiers import PROFILE_CALIBRATED_S23_NORMAL, digit_sample
 
 
 def bind_zone_help(canvas, origin, font, clean):
-    """Use the drawing origin and active font even after scrolling or changing DPI."""
+    """Show a static viewport scale at the drawing origin, independent of Text xview."""
     from ui.widgets import create_tooltip
 
     canvas._tier_zones = [(origin + font.measure(digit_sample(s.digits)), s)

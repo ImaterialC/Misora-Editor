@@ -5,12 +5,12 @@ import os
 import re
 from pathlib import Path
 
-from . import DIST, ROOT, git, read_repo_version
+from . import DIST, ROOT, VERSION_RE, git, read_repo_version
 
 
 def previous_tag() -> str:
     for tag in git("tag", "--merged", "HEAD^", "--sort=-version:refname", "-l", "v*").splitlines():
-        if re.fullmatch(r"v\d+\.\d+\.\d+", tag):
+        if re.fullmatch(rf"v{VERSION_RE}", tag):
             return tag
     return ""
 
