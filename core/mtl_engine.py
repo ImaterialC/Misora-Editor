@@ -25,6 +25,8 @@ from typing import Any, Callable, Dict, List, Optional, Tuple
 from core.mtl_plugins import (
     OFFLINE_ENGINES,
     OfflinePluginRuntime,
+    checked_seconds,
+    credential_name,
     get_offline_plugin,
     scrub_secrets,
 )
@@ -64,7 +66,7 @@ def normalize_display_names(names: Any) -> Dict[str, str]:
     }
 
 
-_MARKER_COLLISION_RE = re.compile(r"__\s*[Mm]_\s*\d+\s*__")
+_MARKER_COLLISION_RE = TagMasker.MARKER_RE
 _STDLIB_URLOPEN = urllib.request.urlopen
 _SENSITIVE_REDIRECT_HEADERS = frozenset({"authorization", "proxy-authorization", "cookie"})
 
@@ -172,8 +174,14 @@ def _get_shared_ssl_context() -> ssl.SSLContext:
     return _shared_ssl_ctx
 
 # Default system prompt for LLM translation
+def _require_resolved(key: str) -> None:
+    if key.strip().casefold().startswith("dpapi:"):
+        raise ValueError("Stored credential could not be decrypted. Re-enter the API key.")
+
+
 def _validate_llm_endpoint_url(base_url: str, api_key: str) -> str:
     """Validate an LLM endpoint and refuse credential-bearing plaintext HTTP off-loopback."""
+    _require_resolved(api_key)
     invalid_message = "Invalid LLM endpoint URL; expected an http:// or https:// URL with a hostname."
     try:
         parsed = urllib.parse.urlparse(base_url)
@@ -186,6 +194,11 @@ def _validate_llm_endpoint_url(base_url: str, api_key: str) -> str:
 
     if scheme not in {"http", "https"} or not hostname:
         raise ValueError(invalid_message)
+
+    if parsed.username is not None or any(
+        credential_name(field.partition("=")[0]) for field in re.split("[&;]", parsed.query)
+    ):
+        raise ValueError("Credentials embedded in the endpoint URL are not supported.")
 
     try:
         is_loopback = ipaddress.ip_address(hostname).is_loopback
@@ -353,7 +366,10 @@ class MTLConfig:
             cfg.custom_cli_trusted_identity = ""
         for k in ("timeout_sec", "rate_limit_delay"):
             if isinstance(data.get(k), (int, float)) and not isinstance(data.get(k), bool):
-                setattr(cfg, k, float(data[k]))
+                try:
+                    setattr(cfg, k, checked_seconds(data[k], allow_zero=k == "rate_limit_delay"))
+                except ValueError:
+                    continue  # Retain the finite default for malformed persisted settings.
         return cfg
 
 
@@ -414,6 +430,9 @@ class MTLEngine:
         if not isinstance(engine_name, str) or not engine_name.strip():
             raise ValueError(f"Unsupported or unknown MTL engine: {engine_name!r}")
 
+        checked_seconds(cfg.timeout_sec)
+        checked_seconds(cfg.rate_limit_delay, allow_zero=True)
+
         # 2. Tag protection (single pass)
         tag_map: Dict[str, str] = {}
         to_translate = text
@@ -449,8 +468,8 @@ class MTLEngine:
             )
 
         # 4. Demask tags
-        if cfg.protect_tags and tag_map:
-            translated = TagMasker.unmask(translated, tag_map, strict=True)
+        if cfg.protect_tags:
+            translated = TagMasker.unmask(translated, tag_map, strict=True, source=text)
 
         return translated
 
@@ -496,6 +515,7 @@ class MTLEngine:
 
     def _translate_deepl(self, text: str, cfg: MTLConfig) -> str:
         """Call DeepL API (Free or Pro)."""
+        _require_resolved(cfg.deepl_api_key)
         if not cfg.deepl_api_key.strip():
             raise ValueError("DeepL API Key is not configured. Please set it in Translator settings.")
 
@@ -588,6 +608,8 @@ class MTLEngine:
 
     def _test_deepl_usage(self, cfg: MTLConfig) -> Tuple[bool, str]:
         """Test DeepL connectivity using free /v2/usage endpoint without consuming character quota (DEEPL-TEST-COST)."""
+        checked_seconds(cfg.timeout_sec)
+        _require_resolved(cfg.deepl_api_key)
         key = cfg.deepl_api_key.strip()
         if not key:
             return False, "DeepL API Key is not configured."

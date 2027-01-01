@@ -40,8 +40,10 @@ def protect_secret(plaintext: str) -> str:
         return ""
     if plaintext.startswith("dpapi:"):
         return plaintext
-    if sys.platform != "win32" or ctypes is None:
+    if sys.platform != "win32":
         return plaintext
+    if ctypes is None:
+        raise DPAPISecurityError("Windows DPAPI unavailable")
 
     try:
         raw_bytes = plaintext.encode("utf-8")
@@ -87,7 +89,10 @@ def unprotect_secret(ciphertext: str) -> str:
         return ""
     if not ciphertext.startswith("dpapi:"):
         return ciphertext
-    if sys.platform != "win32" or ctypes is None:
+    if sys.platform != "win32":
+        return ciphertext
+    if ctypes is None:
+        warnings.warn("Windows DPAPI unavailable. Preserving encrypted value.", RuntimeWarning, stacklevel=2)
         return ciphertext
 
     try:
@@ -135,6 +140,6 @@ def redact_secret(secret: str) -> str:
     if not secret or not isinstance(secret, str):
         return ""
     s = secret.strip()
-    if len(s) <= 8:
+    if s.casefold().startswith("dpapi:") or len(s) <= 8:
         return "****"
     return f"{s[:3]}...{s[-4:]}"

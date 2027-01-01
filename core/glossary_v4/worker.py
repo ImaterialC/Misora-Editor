@@ -15,14 +15,22 @@ from .masking import (
     PROTECTED_SPAN_RE,
     STRUCTURAL_PROTECTED_RE,
     _PROTECTED_SPAN_RE_V1,
+    _PROTECTED_SPAN_RE_V2,
+    _STRUCTURAL_PROTECTED_RE_V2,
     _STRUCTURAL_PROTECTED_RE_V1,
 )
 
 # Bump on changes to resolution, selection, masking or restoration semantics.
 ADAPTER_V1 = "misora-v4-01/b3b12ded/1"
-ADAPTER = "misora-v4-01/b3b12ded/2"
-_ADAPTER_SPAN_RE = {ADAPTER_V1: _PROTECTED_SPAN_RE_V1, ADAPTER: PROTECTED_SPAN_RE}
-_ADAPTER_STRUCTURAL_RE = {ADAPTER_V1: _STRUCTURAL_PROTECTED_RE_V1, ADAPTER: STRUCTURAL_PROTECTED_RE}
+ADAPTER_V2 = "misora-v4-01/b3b12ded/2"
+ADAPTER = "misora-v4-01/b3b12ded/3"
+_ADAPTER_SPAN_RE = {
+    ADAPTER_V1: _PROTECTED_SPAN_RE_V1, ADAPTER_V2: _PROTECTED_SPAN_RE_V2, ADAPTER: PROTECTED_SPAN_RE,
+}
+_ADAPTER_STRUCTURAL_RE = {
+    ADAPTER_V1: _STRUCTURAL_PROTECTED_RE_V1, ADAPTER_V2: _STRUCTURAL_PROTECTED_RE_V2,
+    ADAPTER: STRUCTURAL_PROTECTED_RE,
+}
 MAX_STATE = 32 * 1024 * 1024
 _RUBY_SPAN_RE = re.compile(r"\[rub:[^\]]*\]|\[/rub\]|</?rub(?:\s[^>]*)?>", re.IGNORECASE)
 _RUBY_EMPTY_BODY_RE = re.compile(r"\[rub:[^\]]*\]\s*\[/rub\]", re.IGNORECASE)
@@ -70,7 +78,9 @@ def _cached_engine_bundle(root: Snapshot, adapter: str):
         if bundle is not None:
             _ENGINE_CACHE.move_to_end(key)
             return bundle
-    engine = GlossaryPlaceholderEngine(root, protected_span_re=_ADAPTER_SPAN_RE[adapter])
+    engine = GlossaryPlaceholderEngine(
+        root, protected_span_re=_ADAPTER_SPAN_RE[adapter], structural_re=_ADAPTER_STRUCTURAL_RE[adapter],
+    )
     people = {r["id"]: r for r in engine.active_entries
               if r["category"] == "character" and "entity_id" not in r}
     voices = {eid: r["voice"] for eid, r in people.items() if "voice" in r}

@@ -7,6 +7,7 @@ Single source of truth for all NGUI rich-text patterns and placeholders (AGENTS.
 """
 from __future__ import annotations
 
+from collections import Counter
 import re
 from typing import Dict, List, Mapping, Tuple
 
@@ -127,32 +128,32 @@ class TagMasker:
     # Comprehensive token regex covering all tags, placeholders, and line breaks
     TOKEN_REGEX = re.compile(
         r"(\{playername\}|\{\d+\}|"
-        r"\[rub:[^\]]+\](?:.*?)\[/rub\]|"
+        r"\[rub:[^\]]*\](?:.*?)\[/rub\]|\[rub:[^\]]*\]|\[/rub\]|"
         r"\[size=[^\]]*\]|\[/size\]|<size=[^>]*>|</size>|"
         r"\[[0-9a-fA-F]{6}(?:[0-9a-fA-F]{2})?(?:[-,][0-9a-fA-F]{6}(?:[0-9a-fA-F]{2})?)?\]|"
         rf"{_COLOR_MARKUP}|"
         r"\[c\][0-9a-fA-F]{6,8}|\[/c\]|\[c\]|"
         r"\[/?(?:b|i|u|s|sub|sup)\]|\[-\]|\[/\]|"
         r"\[url=[^\]]*\]|\[/url\]|"
-        r"\\n|\r?\n)",
+        r"\\n|\r\n|\r|\n)",
         re.IGNORECASE | re.DOTALL,
     )
 
-    _EXISTING_MARKER_ID_RE = re.compile(r"(?=__\s*[Mm]_\s*(\d+)\s*__)")
+    MARKER_RE = re.compile(r"__\s*[Mm]\s*_\s*(\d+)\s*__")
+    _EXISTING_MARKER_ID_RE = re.compile(r"(?=(" + MARKER_RE.pattern + r"))")
 
     @classmethod
     def mask(cls, text: str) -> Tuple[str, Dict[str, str]]:
         """Replace all tags and placeholders with non-colliding __M_n__ tokens."""
-        used_ids = {int(m.group(1)) for m in cls._EXISTING_MARKER_ID_RE.finditer(text)}
+        used_ids = {m[2].lstrip("0") or "0" for m in cls._EXISTING_MARKER_ID_RE.finditer(text)}
         tag_map: Dict[str, str] = {}
         counter = [0]
 
         def repl(match: re.Match) -> str:
             token = match.group(0)
-            while counter[0] in used_ids:
+            while str(counter[0]) in used_ids:
                 counter[0] += 1
             tag_id = str(counter[0])
-            used_ids.add(counter[0])
             counter[0] += 1
             tag_map[tag_id] = token
             return f"__M_{tag_id}__"
@@ -196,33 +197,43 @@ class TagMasker:
                 raise RuntimeError("unbalanced protected tag markers")
 
     @classmethod
-    def unmask(cls, text: str, tag_map: Mapping[str, str], *, strict: bool = False) -> str:
-        """
-        Restore original tags from placeholder tokens in a single pass, resilient to
-        MT engine spacing variations (e.g., '__ M _ 0 __' or '__m_0__').
-        """
-        if not tag_map:
-            return text
-        keys_alt = "|".join(re.escape(k) for k in sorted(tag_map.keys(), key=len, reverse=True))
-        pattern = re.compile(r"__\s*[Mm]_\s*(" + keys_alt + r")\s*__")
+    def unmask(cls, text: str, tag_map: Mapping[str, str], *, strict: bool = False,
+               source: str = "") -> str:
+        """Restore once, allowing only literal markers already present in the source."""
+        replaced = 0
+
+        def restore(match: re.Match) -> str:
+            nonlocal replaced
+            if match[1] not in tag_map:
+                return match[0]
+            replaced += 1
+            return tag_map[match[1]]
+
         if not strict:
-            return pattern.sub(lambda m: tag_map[m.group(1)], text)
+            return cls.MARKER_RE.sub(restore, text)
 
         order: List[str] = []
         seen: set[str] = set()
-
-        # Look ahead so a shared "__" cannot hide a second marker.
+        literals = Counter(m[1] for m in cls._EXISTING_MARKER_ID_RE.finditer(source))
         for match in cls._EXISTING_MARKER_ID_RE.finditer(text):
-            key = match[1]
+            key = match[2]
             if key not in tag_map:
+                if not literals[match[1]]:
+                    raise RuntimeError("foreign protected tag marker")
+                literals[match[1]] -= 1
                 continue
             if key in seen:
                 raise RuntimeError("duplicated protected tag marker")
             seen.add(key)
             order.append(key)
 
-        restored, count = pattern.subn(lambda m: tag_map[m[1]], text)
-        if len(seen) != len(tag_map) or count != len(tag_map):
+        if len(seen) != len(tag_map):
             raise RuntimeError("missing protected tag marker")
         cls._validate_pairs(order, tag_map)
+        restored = cls.MARKER_RE.sub(restore, text)
+        if replaced != len(tag_map):
+            raise RuntimeError("overlapping protected tag markers")
+        if (Counter(m[1] for m in cls._EXISTING_MARKER_ID_RE.finditer(restored))
+                != Counter(m[1] for m in cls._EXISTING_MARKER_ID_RE.finditer(source))):
+            raise RuntimeError("unexpected or missing literal marker after restoration")
         return restored

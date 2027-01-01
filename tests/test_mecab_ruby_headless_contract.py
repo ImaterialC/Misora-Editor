@@ -435,6 +435,13 @@ class TestMecabFormatter(unittest.TestCase):
         eol_result = format_mecab_text("A\r\nB\rC\nD", lambda s: [(s, "")])
         self.assertEqual([t.surface for t in eol_result.tokens if t.is_newline], ["\r\n", "\r", "\n"])
 
+    def test_euc_jp_ruby_and_unencodable_passthrough(self):
+        sent = []
+        original = "漢🙂字[rub:]文[/rub]\r[/rub]"
+        result = format_mecab_text(original, lambda s: sent.append(s) or [(s, "")], charset="euc_jp")
+        self.assertEqual(result.clean_text, original)
+        self.assertEqual(sent, ["漢", "字"])
+
     def test_unicode_whitespace_controls_and_cp932_passthrough(self):
         original = "漢\u2003字\x01\ufeff🙂"
         called = []
@@ -896,6 +903,15 @@ class TestMecabSupervisor(unittest.TestCase):
 
 
 class TestMecabRuntimeAndLayout(unittest.TestCase):
+    def test_shutdown_while_native_lock_is_held(self):
+        runtime = MecabRuntime(MecabConfig(backend="python"))
+        with runtime.python_backend._lock:
+            closer = threading.Thread(target=runtime.shutdown, daemon=True)
+            closer.start()
+            closer.join(timeout=2)
+            self.assertFalse(closer.is_alive())
+
+
     def test_stop_fences_active_and_multislot_queue_but_on_replacement_is_latest_wins(self):
         runtime = MecabRuntime(MecabConfig(backend="none"))
         entered, release = threading.Event(), threading.Event()

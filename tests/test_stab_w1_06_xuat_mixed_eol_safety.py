@@ -422,6 +422,65 @@ class TestStabW106XuatMixedEolSafety(unittest.TestCase):
         self.assertEqual(f2.read_bytes(), f2_orig)
         self.assertEqual(len(report_ok.errors), 1)
 
+    def test_rejected_ancestor_cannot_hide_real_root(self):
+        from core.xuat_index import resolve_xuat_text_roots
+
+        project, root = self._make_en_text_dir("actual")
+        alias = self.tmp_dir / "alias"
+        try:
+            alias.symlink_to(project, target_is_directory=True)
+        except OSError as exc:
+            self.skipTest(str(exc))
+        self.assertIn(root, resolve_xuat_text_roots([alias, project]))
+
+    def test_bom_precedes_nul_and_error_names_only_attempted_encodings(self):
+        from core.text_encoding import detect_encoding_and_decode
+
+        self.assertEqual(detect_encoding_and_decode(b"\xff\xfeA\x00").text, "A")
+        with self.assertRaisesRegex(UnicodeDecodeError, "NUL"):
+            detect_encoding_and_decode(b"A\x00")
+        with self.assertRaises(UnicodeDecodeError) as error:
+            detect_encoding_and_decode(b"\x81")
+        self.assertNotIn("utf-16", str(error.exception).lower())
+
+    def test_shared_batch_recovery_and_reconciliation(self):
+        import os
+
+        _, root = self._make_en_text_dir("shared")
+        x, y = root / "a.txt", root / "b.txt"
+        original = BOM_UTF8 + b"JP1=one\r\nJP2=two\n"
+        x.write_bytes(original)
+        y.write_bytes(b"JP1=one")
+        mgr = XUnitySyncManager()
+        targets = [BatchSyncTarget(t, i, jp, norm_search(jp), t, i)
+                   for i, (t, jp) in enumerate([("A", "JP1"), ("B", "JP2")])]
+        replace = os.replace
+
+        for failed, drift in ((x, False), (y, False), (y, True)):
+            def fail(src, dst):
+                if dst == failed:
+                    if drift:
+                        x.write_bytes(b"external")
+                    raise OSError("injected")
+                replace(src, dst)
+
+            with patch("core.xunity_sync.os.replace", side_effect=fail):
+                result = mgr.batch_sync(targets, [root], backup=False)
+            self.assertEqual(result.io_failed_tokens, {"A", "B"})
+            self.assertFalse(result.succeeded_tokens or result.synced_files)
+            self.assertEqual(result.synced_file_paths, {x} if drift else set())
+            self.assertEqual(result.rolled_back_paths, {x} if failed == y and not drift else set())
+            self.assertEqual(x.read_bytes(), b"external" if drift else original)
+            self.assertEqual(y.read_bytes(), b"JP1=one")
+
+        self.assertIn(x, mgr.batch_sync(targets, [root], backup=False).reconciliation_required)
+        x.write_bytes(original)
+        mgr.acknowledge_recovery(x, original)
+        replay = mgr.batch_sync(targets, [root], backup=False)
+        self.assertEqual(replay.succeeded_tokens, {"A", "B"})
+        self.assertEqual(replay.synced_file_paths, {x, y})
+        self.assertEqual(x.read_bytes(), BOM_UTF8 + b"JP1=A\r\nJP2=B\n")
+
     def test_08_aud16_xuat_sync_sha256_freshness_and_delete_empty_toctou(self) -> None:
         """AUD-16: batch_sync/find_and_update detect same-size/same-mtime SHA-256 drift; delete_empty_xuat_files re-verifies emptiness & existence."""
         import os

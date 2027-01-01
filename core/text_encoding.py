@@ -140,7 +140,7 @@ def detect_encoding_and_decode(raw_bytes: bytes) -> DecodedText:
                     utf8_err.object,
                     utf8_err.start,
                     utf8_err.end,
-                    f"Strict decoding failed for utf-8, utf-16, and cp932: {utf8_err.reason}"
+                    f"Strict decoding failed for utf-8 and cp932: {utf8_err.reason}"
                 ) from utf8_err
 
     # 4. Detect native newline

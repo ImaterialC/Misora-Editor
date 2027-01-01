@@ -22,14 +22,7 @@ from core.ngui_tags import TagMasker
 
 MAX_CHUNK_BYTES = 16384
 
-# Derive protected NGUI/placeholder regex directly from live TagMasker.TOKEN_REGEX,
-# widening only [rub:...] to allow empty [rub:]...[/rub] spans as well.
-_BASE_PATTERN = TagMasker.TOKEN_REGEX.pattern
-_WIDENED_PATTERN = _BASE_PATTERN.replace(r"\[rub:[^\]]+\]", r"\[rub:[^\]]*\]", 1)
-if _WIDENED_PATTERN == _BASE_PATTERN:
-    raise RuntimeError("TagMasker.TOKEN_REGEX no longer contains expected [rub:[^\\]]+] segment.")
-
-_PROTECTED_TOKEN_RE = re.compile(_WIDENED_PATTERN, re.IGNORECASE | re.DOTALL)
+_PROTECTED_TOKEN_RE = TagMasker.TOKEN_REGEX
 _EOL_RE = re.compile(r"\r\n|\r|\n")
 
 # BMP CJK Unified Ideographs + Ext A + Compatibility + SMP Ext B–F & Compat Supplement
@@ -155,11 +148,15 @@ def split_protected_spans(text: str) -> List[Tuple[str, str]]:
 
 
 def split_cp932_encodable(text: str) -> List[Tuple[bool, str]]:
-    """Sub-split text into runs of strict CP932-encodable vs non-encodable characters."""
+    return split_encodable(text, "cp932")
+
+
+def split_encodable(text: str, charset: str) -> List[Tuple[bool, str]]:
+    """Pass through runs not representable by the selected dictionary charset."""
     if not text:
         return []
     try:
-        text.encode("cp932", errors="strict")
+        text.encode(charset, errors="strict")
         return [(True, text)]
     except UnicodeEncodeError:
         pass
@@ -169,7 +166,7 @@ def split_cp932_encodable(text: str) -> List[Tuple[bool, str]]:
     cur_ok: Optional[bool] = None
     for ch in text:
         try:
-            ch.encode("cp932", errors="strict")
+            ch.encode(charset, errors="strict")
             ok = True
         except UnicodeEncodeError:
             ok = False
@@ -533,7 +530,6 @@ def format_mecab_text(
 
     spans = split_protected_spans(original)
     tokens: List[MecabToken] = []
-    is_cp932 = (charset or "").lower() in ("cp932", "shift_jis", "shift-jis", "sjis", "ms932")
 
     for kind, span in spans:
         if kind == "newline":
@@ -546,7 +542,7 @@ def format_mecab_text(
             # Only mark boundaries between backend words within this plain span.
             # Prefix/stem/suffix display pieces belong to the same morpheme.
             span_start = len(tokens)
-            sub_runs = split_cp932_encodable(span) if is_cp932 else [(True, span)]
+            sub_runs = split_encodable(span, charset)
             for encodable, sub in sub_runs:
                 if not encodable:
                     tokens.append(MecabToken(surface=sub))

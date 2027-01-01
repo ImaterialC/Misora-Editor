@@ -294,6 +294,70 @@ class TestBugfixW3BAuditHardening(unittest.TestCase):
             )
             self.assertEqual(fallback_app.current_file_path, saved[-1])
 
+    def test_no_dispatch_or_secret_echo_on_credential_failure(self):
+        from core.mtl_plugins import scrub_secrets
+
+        engine = MTLEngine()
+        with patch("core.mtl_engine.urllib.request.urlopen") as transport:
+            urls = ["https://user:sentinel@example.org"]
+            urls.extend("http://example.org/?%s=sentinel" % key for key in (
+                "ApiKey", "auth_key", "ToKeN", "access%5Ftoken", "secret",
+                "client-secret", "%61Uth", "password",
+            ))
+            for url in urls:
+                self.assertNotIn("sentinel", scrub_secrets(url))
+                with self.assertRaises(ValueError) as caught:
+                    engine._translate_llm("hello", _llm_config(url, ""))
+                self.assertNotIn("sentinel", str(caught.exception))
+            cfg = _llm_config("https://example.org", "dpapi:sentinel")
+            cfg.deepl_api_key = cfg.llm_api_key
+            for call in (engine._translate_llm, engine._translate_deepl):
+                with self.assertRaisesRegex(ValueError, "decrypted"):
+                    call("hello", cfg)
+            with self.assertRaisesRegex(ValueError, "decrypted"):
+                engine._test_deepl_usage(cfg)
+            transport.assert_not_called()
+
+    def test_writer_error_during_close(self):
+        with tempfile.TemporaryDirectory() as directory:
+            log = MisoraLogger(Path(directory) / "error.log")
+            log.configure(log_to_file=True)
+            release = threading.Event()
+
+            def fail_write(_entry):
+                release.wait(timeout=1)
+                raise OSError("writer error")
+
+            log._write_entry_to_file = fail_write
+            with contextlib.redirect_stdout(io.StringIO()):
+                log.info("File I/O", "in flight")
+            flush = log.flush
+
+            def release_at_flush(timeout):
+                release.set()
+                return flush(timeout)
+
+            with patch.object(log, "flush", side_effect=release_at_flush):
+                self.assertFalse(log.close())
+            self.assertEqual(log.dropped_on_close_count, 1)
+            self.assertTrue(log.flush(timeout=0))
+
+    def test_logger_stop_and_late_producer_are_accounted_once(self):
+        from core.logger import LogEntry
+
+        with tempfile.TemporaryDirectory() as directory:
+            log = MisoraLogger(Path(directory) / "stop.log")
+            log.configure(log_to_file=True)
+            log._file_queue.put(LogEntry("now", "INFO", "File I/O", "queued"))
+            log._stop_event.set()
+            log._file_writer_loop()
+            self.assertTrue(log.flush(timeout=0))
+            self.assertFalse(log.close())
+            with contextlib.redirect_stdout(io.StringIO()):
+                log.info("File I/O", "late")
+            self.assertFalse(log.close())
+            self.assertEqual(log.dropped_on_close_count, 2)
+
     def test_07_aud02_tagmasker_preserves_literal_markers_across_engines(self) -> None:
         """AUD-02: Literal __M_0__ in text is preserved untouched on all non-ATLAS engines while ATLAS stays fail-closed."""
         from core.ngui_tags import TagMasker
@@ -304,6 +368,13 @@ class TestBugfixW3BAuditHardening(unittest.TestCase):
         self.assertNotIn("0", tag_map)
         self.assertNotIn("1", tag_map)
         self.assertEqual(TagMasker.unmask(masked, tag_map), src)
+        self.assertEqual(TagMasker.unmask(masked, tag_map, strict=True, source=src), src)
+        tags = "[rub:]字[/rub]\r[/rub]\r\n"
+        protected, mapping = TagMasker.mask(tags)
+        self.assertEqual(TagMasker.unmask(protected, mapping, strict=True), tags)
+        for bad in ("", protected * 2, protected + "__ m _ 99 __"):
+            with self.assertRaises(RuntimeError):
+                TagMasker.unmask(bad, mapping, strict=True)
 
         engine = MTLEngine()
         for eng_name, method_name in (
@@ -316,6 +387,9 @@ class TestBugfixW3BAuditHardening(unittest.TestCase):
                 with patch.object(engine, method_name, side_effect=lambda txt, _c: txt):
                     out = engine.translate("literal __M_0__ plus [b]formatted[/b]", config=cfg)
                 self.assertEqual(out, "literal __M_0__ plus [b]formatted[/b]")
+                with patch.object(engine, method_name, return_value="__ M _ 999 __"):
+                    with self.assertRaises(RuntimeError):
+                        engine.translate("plain", config=cfg)
 
     def test_08_aud17_safe_redirect_handler_blocks_downgrade_and_strips_cross_origin_auth(self) -> None:
         """AUD-17: _SafeRedirectHandler blocks https->http downgrade and strips Authorization on cross-origin redirect."""

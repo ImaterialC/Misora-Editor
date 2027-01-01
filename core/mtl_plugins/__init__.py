@@ -11,7 +11,9 @@ Supports only static built-in offline engines behind core/mtl_engine.py (DEC-25)
 """
 from __future__ import annotations
 
+import math
 import os
+from urllib.parse import unquote_plus
 import re
 import threading
 from typing import Any, Callable, Dict, Iterable, Optional, Tuple
@@ -25,12 +27,25 @@ OFFLINE_ENGINES: Tuple[str, ...] = (
 
 _BEARER_RE = re.compile(r"(Bearer\s+)([^\s,;\"']+)", re.IGNORECASE)
 _DEEPL_KEY_RE = re.compile(r"(DeepL-Auth-Key\s+)([^\s,;\"']+)", re.IGNORECASE)
-_DPAPI_RE = re.compile(r"dpapi:[A-Za-z0-9+/=]+")
-_QUERY_SECRET_RE = re.compile(
-    r"([?&](?:api_key|auth_key|key|token|access_token)=)([^&\s]+)",
-    re.IGNORECASE,
-)
+_DPAPI_RE = re.compile(r"dpapi:[^\s,;\"'&]+", re.IGNORECASE)
+_QUERY_SECRET_RE = re.compile(r"([?&;])([^?&;=\s]+)=([^&;\s]*)")
+_USERINFO_RE = re.compile(r"(https?://)[^/\s?#]*@", re.IGNORECASE)
 _SK_TOKEN_RE = re.compile(r"\bsk-[A-Za-z0-9_-]{8,}\b")
+
+
+def credential_name(name: str) -> bool:
+    return re.sub(r"[-_\s]", "", unquote_plus(name).casefold()) in {
+        "apikey", "authkey", "key", "token", "accesstoken", "secret", "clientsecret",
+        "auth", "authorization", "password", "passwd", "pwd",
+    }
+
+
+def checked_seconds(value: float, *, allow_zero: bool = False) -> float:
+    # Bound even finite JSON numbers before converting huge integers to float.
+    if (type(value) not in (float, int) or not 0 <= value <= 86400
+            or not math.isfinite(value) or (not value and not allow_zero)):
+        raise ValueError("Invalid service timeout or delay")
+    return float(value)
 
 
 def scrub_secrets(text: str, known_secrets: Iterable[str] = ()) -> str:
@@ -46,7 +61,10 @@ def scrub_secrets(text: str, known_secrets: Iterable[str] = ()) -> str:
     out = _DPAPI_RE.sub("[REDACTED_DPAPI]", out)
     out = _BEARER_RE.sub(r"\1[REDACTED]", out)
     out = _DEEPL_KEY_RE.sub(r"\1[REDACTED]", out)
-    out = _QUERY_SECRET_RE.sub(r"\1[REDACTED]", out)
+    out = _USERINFO_RE.sub(r"\1[REDACTED]@", out)
+    out = _QUERY_SECRET_RE.sub(
+        lambda m: f"{m[1]}{m[2]}=[REDACTED]" if credential_name(m[2]) else m[0], out,
+    )
     out = _SK_TOKEN_RE.sub("[REDACTED]", out)
     return out
 

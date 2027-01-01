@@ -69,6 +69,7 @@ class MecabRuntime:
         self._completed_queue: "queue.Queue[Tuple[Callable[[MecabResult], None], MecabResult]]" = queue.Queue()
         self._in_flight_count: int = 0
         self._active_job_cancel: Optional[threading.Event] = None
+        self._active_callback: Optional[Callable[[MecabResult], None]] = None
         self._shutting_down: bool = False
         self._worker_thread: Optional[threading.Thread] = None
 
@@ -478,11 +479,14 @@ class MecabRuntime:
                     else:
                         text, callback, req_epoch = item
                         req_stop_epoch = self._stop_epoch
+                    del item
                     if req_stop_epoch != self._stop_epoch:
                         self._dispatch_epoch += 1
                         continue
                     job_cancel = threading.Event()
                     self._active_job_cancel = job_cancel
+                    self._active_callback = callback
+                    callback = None
                     self._in_flight_count += 1
                     in_flight_inc = True
 
@@ -523,6 +527,7 @@ class MecabRuntime:
                 with self._state_lock:
                     if self._active_job_cancel is job_cancel:
                         self._active_job_cancel = None
+                        callback, self._active_callback = self._active_callback, None
                     self._in_flight_count = max(0, self._in_flight_count - 1)
                     in_flight_inc = False
                     # Atomically guard enqueue against shutdown(), stop_worker(), and stale config epochs!
@@ -537,6 +542,7 @@ class MecabRuntime:
                     with self._state_lock:
                         if job_cancel is not None and self._active_job_cancel is job_cancel:
                             self._active_job_cancel = None
+                            self._active_callback = None
                         if in_flight_inc:
                             self._in_flight_count = max(0, self._in_flight_count - 1)
                 # Ensure closure/widget references are never retained across idle waits.
@@ -563,6 +569,7 @@ class MecabRuntime:
             self._stop_epoch += 1
             self._dispatch_epoch += 1
             self._pending_slots.clear()
+            self._active_callback = None
             if self._active_job_cancel is not None:
                 self._active_job_cancel.set()
         self.supervisor.stop_worker(reason=reason)
@@ -600,8 +607,11 @@ class MecabRuntime:
             return False, str(exc)
 
     def shutdown(self) -> None:
-        """Deterministic leak-free teardown preserving weakref.ref(app)() is None."""
+        """Fence delivery immediately. Native cleanup may outlive the join budget."""
+        deadline = time.monotonic() + 1.5
         with self._state_lock:
+            if self._shutting_down:
+                return
             self._shutting_down = True
             self._stop_epoch += 1
             self._dispatch_epoch += 1
@@ -609,6 +619,7 @@ class MecabRuntime:
             self._exe_trusted_identity = ""
             self._spawn_holds.clear()
             self._pending_slots.clear()
+            self._active_callback = None
             if self._active_job_cancel is not None:
                 self._active_job_cancel.set()
             self._lru_cache.clear()
@@ -618,17 +629,21 @@ class MecabRuntime:
         # Drain completion queue to immediately release any callback/widget refs
         self.drain_completed()
 
-        try:
-            self.supervisor.shutdown()
-        except Exception:
-            pass
-        try:
-            self.python_backend.shutdown()
-        except Exception:
-            pass
+        def release(backend):
+            try:
+                backend.shutdown()
+            except Exception:
+                pass
 
-        if worker is not None and worker.is_alive():
-            worker.join(timeout=1.5)
+        # A native binding can hold its lock indefinitely. Start both cleanups
+        # independently and share one deadline with the translation worker.
+        cleaners = [threading.Thread(target=release, args=(backend,), daemon=True)
+                    for backend in (self.supervisor, self.python_backend)]
+        for thread in cleaners:
+            thread.start()
+        for thread in [worker, *cleaners]:
+            if thread is not None and thread is not threading.current_thread() and thread.is_alive():
+                thread.join(timeout=max(0.0, deadline - time.monotonic()))
 
         # Second drain after join guarantees zero straggler callbacks remain
         self.drain_completed()

@@ -58,6 +58,10 @@ class Snapshot:
     rules: Record
     honorifics: Record
 
+    @property
+    def entry_count(self) -> int:
+        return len(self._index)
+
     def domain(self, name: Domain) -> tuple[Record, ...]:
         return self._domains[name]
 
@@ -181,6 +185,9 @@ def _load(root: Path) -> Snapshot:
     return _finalize_snapshot(digest_hex, manifest, result)
 
 
+MAX_BUNDLE_BYTES = 32 * 1024 * 1024
+
+
 def export_snapshot_bundle(root: str | Path) -> tuple[str, bytes]:
     """Serialize a validated v4 glossary directory into a single content-addressed snapshot."""
     digest_hex, raw_files = _read_raw_domain_files(Path(root))
@@ -194,7 +201,10 @@ def export_snapshot_bundle(root: str | Path) -> tuple[str, bytes]:
         "digest": digest_hex,
         "files": {name: raw.decode("utf-8") for name, raw in raw_files.items()},
     }
-    return digest_hex, json.dumps(bundle, ensure_ascii=False, separators=(",", ":")).encode("utf-8")
+    data = json.dumps(bundle, ensure_ascii=False, separators=(",", ":")).encode("utf-8")
+    if len(data) > MAX_BUNDLE_BYTES:
+        raise ValueError("Oversized glossary snapshot bundle")
+    return digest_hex, data
 
 
 def load_snapshot_bundle(path: str | Path, *, expected_digest: str | None = None) -> Snapshot:
@@ -202,7 +212,7 @@ def load_snapshot_bundle(path: str | Path, *, expected_digest: str | None = None
     target = _reject_reparse_ancestors(Path(path))
     if not stat.S_ISREG(_checked_lstat(target).st_mode):
         raise ValueError(f"Invalid glossary snapshot: {target}")
-    limit = 32 * 1024 * 1024
+    limit = MAX_BUNDLE_BYTES
     with target.open("rb") as stream:
         raw = stream.read(limit + 1)
     if len(raw) > limit:

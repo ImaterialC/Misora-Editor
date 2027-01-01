@@ -91,6 +91,9 @@ class TestStabW107XuatNormEscapeIndex(unittest.TestCase):
 
         # Odd backslash before literal 'n' (r"foo\nbar") MUST NOT inject a fake newline
         lit_bs_n = r"foo\nbar"
+        # Known non-bijective wire forms. Never fold these to a single slash.
+        self.assertEqual(escape_xuat_value(r"C:\new"), r"C:\\new")
+        self.assertEqual(escape_xuat_value("\\" + "\n"), r"\\\n")
         esc_lit = escape_xuat_value(lit_bs_n)
         self.assertEqual(esc_lit, r"foo\\nbar")
         self.assertNotIn("\n", unescape_xuat_value(esc_lit))

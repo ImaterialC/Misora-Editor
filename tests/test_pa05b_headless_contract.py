@@ -615,6 +615,37 @@ class TestAtlasSupervisorAndAdapter(unittest.TestCase):
         self.assertFalse(worker.terminated.is_set())
         sup.shutdown()
 
+    @unittest.skipUnless(sys.platform == "win32", "Windows process polling")
+    def test_process_wait_outcomes(self):
+        from core.win32_process import _poll_process_exit
+
+        kernel = Mock()
+        kernel.WaitForSingleObject.side_effect = [0x102, 0xFFFFFFFF, 0]
+        self.assertEqual(_poll_process_exit(kernel, 1), (False, None))
+        with self.assertRaises(OSError):
+            _poll_process_exit(kernel, 1)
+        kernel.GetExitCodeProcess.assert_not_called()
+        self.assertEqual(_poll_process_exit(kernel, 1), (True, 0))
+
+    def test_cli_primary_failure_survives_cleanup_error(self):
+        from io import BytesIO
+        from core.mtl_plugins import custom_cli_plugin as cli
+
+        control = SimpleNamespace(kill=Mock(side_effect=TimeoutError("cleanup")))
+        pipes = (BytesIO(), BytesIO(), BytesIO(), control)
+        with patch.object(cli, "_spawn", return_value=pipes):
+            with self.assertRaisesRegex(ValueError, "original"):
+                cli._exchange("unused", [], b"x", 1, Mock(side_effect=[None, ValueError("original")]))
+        control.kill.assert_called_once()
+
+    def test_invalid_service_seconds(self):
+        for bad in (float("nan"), float("inf"), 10 ** 500):
+            cfg = MTLConfig.from_dict({"timeout_sec": bad, "rate_limit_delay": bad})
+            self.assertEqual(cfg.timeout_sec, MTLConfig().timeout_sec)
+            self.assertEqual(cfg.rate_limit_delay, MTLConfig().rate_limit_delay)
+            with self.assertRaises(ValueError):
+                atlas_supervisor.AtlasSupervisor(idle_timeout_sec=bad)
+
     def test_atlas_language_markers_newlines_cp932_and_strict_rejection(self):
         cfg = MTLConfig(active_engine="ATLAS V14 (32-bit Bridge)", src_lang="ja", tgt_lang="en", use_xuat_cache=False)
         sup = Mock(); sup.translate_span.side_effect = lambda text, **kw: "EN:" + text

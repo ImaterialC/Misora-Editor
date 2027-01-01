@@ -119,7 +119,8 @@ class PythonMecabBackend:
             return rows, "python:MeCab"
 
     def shutdown(self) -> None:
+        # Fence new calls before waiting for a native tokenizer to release.
+        self._shutting_down = True
         with self._lock:
-            self._shutting_down = True
             self._tagger = None
             self._kind = ""
