@@ -4,7 +4,7 @@
 > **Navigation aid only:** declarations do not prove runtime reachability, call relationships, test coverage, safety, or dead code.
 > Domain grouping is heuristic, not semantic classification.
 
-- Indexed Source Revision: `abcfe9a74533898f3b720a6796e0976d859930e4`
+- Indexed Source Revision: `cdb5e4fc43e148b6ca102624504f75d1cc5fa4a6`
 - Indexed Python files: 161
 - Parser: Python `ast` (stdlib); UTF-8 decoding is strict.
 
