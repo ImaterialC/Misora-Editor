@@ -39,6 +39,9 @@ class BundleIntegrityDialog(BundleAuditDialog):
         parts = [f"{len(rows):,} scanned", f"{bad:,} problems"]
         if health:
             parts.append(f"{health:,} health issue{'s' if health != 1 else ''}")
+        glued = sum(getattr(r, "glued_multiseg_boxes", 0) for r in rows)
+        if glued:
+            parts.append(f"{glued:,} boxes missing spaces")
         parts.append(f"{offline:,} without CDN")
         return "   ·   ".join(parts)
 
@@ -53,6 +56,8 @@ class BundleIntegrityDialog(BundleAuditDialog):
             yield f"Expected filename   {row.item.canonical.name}"
         if row.wrapped_slots:
             yield f"Wrapped slots   {row.wrapped_slots}"
+        if getattr(row, "glued_multiseg_boxes", 0):
+            yield f"Multi-segment boxes missing spaces   {row.glued_multiseg_boxes}"
         if row.overflow_boxes:
             yield f">3L boxes   {row.overflow_boxes}"
         if row.continuation_boxes:

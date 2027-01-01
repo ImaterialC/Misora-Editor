@@ -197,19 +197,16 @@ def _on_app_exit(self) -> None:
             if getattr(self, "logger", None):
                 self.logger.warning(
                     "UI / Theme / Config",
-                    f"Preferences could not be saved on exit ('{legacy.CONFIG_PATH}'); continuing exit.",
+                    f"Preferences could not be saved on exit ('{legacy.CONFIG_PATH}').",
                 )
-            try:
-                if hasattr(self, "winfo_exists") and self.winfo_exists():
-                    if hasattr(self, "set_status"):
-                        self.set_status("Warning: Failed to save preferences on exit.", is_error=True)
-                    elif hasattr(self, "lbl_status") and self.lbl_status is not None and self.lbl_status.winfo_exists():
-                        self.lbl_status.config(text="Warning: Failed to save preferences on exit.")
-            except legacy.tk.TclError:
-                pass
+            if not legacy.messagebox.askyesno(
+                "Preferences not saved", "Could not save preferences. Exit without saving them?",
+                parent=self, default="no",
+            ):
+                return
         self._cleanup_drag_and_drop()
-        completed_destroy = True
         self.destroy()
+        completed_destroy = True
     finally:
         if not completed_destroy:
             self._exit_in_progress = False
@@ -646,21 +643,24 @@ def _load_user_prefs(self) -> Dict[str, Any]:
     config_existed = legacy.CONFIG_PATH.is_file()
     loaded_raw: Dict[str, Any] = {}
     if config_existed:
+        from copy import deepcopy
+        defaults = deepcopy(prefs)
+        staged = {}
         try:
             raw = legacy.json.loads(legacy.CONFIG_PATH.read_text(encoding="utf-8"))
             if isinstance(raw, dict):
                 loaded_raw = raw
-                self._setup_wizard_completed = raw.get("setup_wizard_completed") is True
+                staged["_setup_wizard_completed"] = raw.get("setup_wizard_completed") is True
                 if isinstance(raw.get("dialogue_font_family"), str) and raw["dialogue_font_family"].strip():
                     raw_fam = raw["dialogue_font_family"].strip()
                     if hasattr(self, "font_manager"):
                         migrated_fam, was_migrated = self.font_manager.migrate_legacy_font(raw_fam)
                         prefs["dialogue_font_family"] = migrated_fam
                         if was_migrated:
-                            self._font_migration_notice = (
+                            staged["_font_migration_notice"] = (
                                 f"Migrated legacy font '{raw_fam}' to '{migrated_fam}'."
                             )
-                            self.logger.info("UI / Theme / Config", self._font_migration_notice)
+                            self.logger.info("UI / Theme / Config", staged["_font_migration_notice"])
                     else:
                         prefs["dialogue_font_family"] = raw_fam
                 for k, lo, hi in (
@@ -671,8 +671,8 @@ def _load_user_prefs(self) -> Dict[str, Any]:
                     val = raw.get(k)
                     if isinstance(val, int) and not isinstance(val, bool) and lo <= val <= hi:
                         prefs[k] = val
-                self.adv_command_editing = raw.get("adv_command_editing") is True
-                self.adv_default_edit_scope = "shared" if raw.get("adv_default_edit_scope") == "shared" else "local"
+                staged["adv_command_editing"] = raw.get("adv_command_editing") is True
+                staged["adv_default_edit_scope"] = "shared" if raw.get("adv_default_edit_scope") == "shared" else "local"
                 saved_theme = raw.get("theme")
                 if isinstance(saved_theme, dict):
                     for tk_key in merged_theme:
@@ -698,39 +698,39 @@ def _load_user_prefs(self) -> Dict[str, Any]:
             def _load_path(key: str) -> Optional[legacy.Path]:
                 v = raw.get(key)
                 return legacy.Path(v) if isinstance(v, str) and v else None
-            self.backup_folder = _load_path("backup_folder")
-            self.project_folder = _load_path("project_folder") or _load_path("bepinex_project_folder")
-            self.bepinex_project_folder = self.project_folder
-            self.datamine_exe = _load_path("datamine_exe")
-            self.external_editor_path = _load_path("external_editor_path")
-            self.notepadpp_path = _load_path("notepadpp_path")
-            self.last_opened_dir = _load_path("last_opened_dir")
-            self.last_project_dir = _load_path("last_project_dir")
-            self.inject_destination_dir = _load_path("inject_destination_dir")
+            staged["backup_folder"] = _load_path("backup_folder")
+            staged["project_folder"] = _load_path("project_folder") or _load_path("bepinex_project_folder")
+            staged["bepinex_project_folder"] = staged["project_folder"]
+            staged["datamine_exe"] = _load_path("datamine_exe")
+            staged["external_editor_path"] = _load_path("external_editor_path")
+            staged["notepadpp_path"] = _load_path("notepadpp_path")
+            staged["last_opened_dir"] = _load_path("last_opened_dir")
+            staged["last_project_dir"] = _load_path("last_project_dir")
+            staged["inject_destination_dir"] = _load_path("inject_destination_dir")
             raw_inject_mode = raw.get("inject_mode")
             if isinstance(raw_inject_mode, str) and raw_inject_mode in ("destination", "in_place"):
-                self.inject_mode = raw_inject_mode
-            self.selected_search_folder = _load_path("selected_search_folder")
+                staged["inject_mode"] = raw_inject_mode
+            staged["selected_search_folder"] = _load_path("selected_search_folder")
             if isinstance(raw.get("saved_opened_files"), list):
-                self._saved_opened_files = [legacy.Path(p) for p in raw["saved_opened_files"] if isinstance(p, str) and p and legacy.Path(p).exists()]
+                staged["_saved_opened_files"] = [legacy.Path(p) for p in raw["saved_opened_files"] if isinstance(p, str) and p and legacy.Path(p).exists()]
             else:
-                self._saved_opened_files = []
-            self._saved_active_file = _load_path("saved_active_file")
+                staged["_saved_opened_files"] = []
+            staged["_saved_active_file"] = _load_path("saved_active_file")
             if isinstance(raw.get("recent_files"), list):
-                self.recent_files = [legacy.Path(p) for p in raw["recent_files"] if isinstance(p, str) and p and legacy.Path(p).exists()]
+                staged["recent_files"] = [legacy.Path(p) for p in raw["recent_files"] if isinstance(p, str) and p and legacy.Path(p).exists()]
             else:
-                self.recent_files = []
+                staged["recent_files"] = []
             if isinstance(raw.get("left_dock_tab"), str):
-                self._left_dock_tab = raw["left_dock_tab"]
+                staged["_left_dock_tab"] = raw["left_dock_tab"]
             if isinstance(raw.get("left_dock_width"), int):
-                self._left_dock_width = max(140, min(600, raw["left_dock_width"]))
-            self._subtitle_tip_hidden = raw.get("subtitle_tip_hidden") is True
+                staged["_left_dock_width"] = max(140, min(600, raw["left_dock_width"]))
+            staged["_subtitle_tip_hidden"] = raw.get("subtitle_tip_hidden") is True
             if isinstance(raw.get("datamine_confirm_skip"), bool):
-                self._datamine_confirm_skip = raw["datamine_confirm_skip"]
+                staged["_datamine_confirm_skip"] = raw["datamine_confirm_skip"]
             if isinstance(raw.get("show_line_numbers"), bool):
-                self.show_line_numbers = raw["show_line_numbers"]
+                staged["show_line_numbers"] = raw["show_line_numbers"]
             if isinstance(raw.get("show_column_ruler"), bool):
-                self.show_column_ruler = raw["show_column_ruler"]
+                staged["show_column_ruler"] = raw["show_column_ruler"]
             if isinstance(raw.get("mtl"), dict):
                 mtl_raw = dict(raw["mtl"])
                 raw_local_url = mtl_raw.get("local_mtl_url")
@@ -744,41 +744,37 @@ def _load_user_prefs(self) -> Dict[str, Any]:
                             "MTL",
                             f"Migrated legacy local_mtl_url '{raw_local_url}' to '{migrated_url}' (S1 consent reset).",
                         )
-                self.mtl_config = legacy.MTLConfig.from_dict(mtl_raw)
-                _rt = vars(self).get("_mtl_plugin_runtime") if hasattr(self, "__dict__") else None
-                if _rt is not None:
-                    _rt.sync_from_config(self.mtl_config)
-            self.mecab_config = legacy.MecabConfig.from_dict(raw.get("mecab"))
-            self.glossary_config = legacy.GlossaryConfig.from_dict(raw.get("glossary"))
+                staged["mtl_config"] = legacy.MTLConfig.from_dict(mtl_raw)
+
+            staged["mecab_config"] = legacy.MecabConfig.from_dict(raw.get("mecab"))
+            staged["glossary_config"] = legacy.GlossaryConfig.from_dict(raw.get("glossary"))
             workflow = raw.get("story_workflow")
-            self._story_workflow_config = dict(workflow) if isinstance(workflow, dict) else {}
-            if isinstance(self._story_workflow_config.get("auto_insert_box"), bool):
-                self._ww_auto_insert_boxes = bool(self._story_workflow_config["auto_insert_box"])
-            _mecab_rt = vars(self).get("_mecab_runtime") if hasattr(self, "__dict__") else None
-            if _mecab_rt is not None:
-                _mecab_rt.sync_from_config(self.mecab_config)
-            self._ai_prompt_presets = legacy.load_ai_prompt_presets(
+            staged["_story_workflow_config"] = dict(workflow) if isinstance(workflow, dict) else {}
+            if isinstance(staged["_story_workflow_config"].get("auto_insert_box"), bool):
+                staged["_ww_auto_insert_boxes"] = bool(staged["_story_workflow_config"]["auto_insert_box"])
+
+            staged["_ai_prompt_presets"] = legacy.load_ai_prompt_presets(
                 raw,
                 legacy_mtl=raw.get("mtl") if isinstance(raw.get("mtl"), dict) else None,
                 default_llm_prompt=legacy.DEFAULT_LLM_PROMPT,
             )
-            self._ai_quick_launch_urls = legacy.load_quick_launch_urls(raw)
+            staged["_ai_quick_launch_urls"] = legacy.load_quick_launch_urls(raw)
             if isinstance(raw.get("dnd_batch_threshold"), int):
-                self.dnd_batch_threshold = max(0, raw["dnd_batch_threshold"])
+                staged["dnd_batch_threshold"] = max(0, raw["dnd_batch_threshold"])
             if isinstance(raw.get("dnd_size_threshold_mb"), (int, float)):
-                self.dnd_size_threshold_mb = max(0.0, float(raw["dnd_size_threshold_mb"]))
+                staged["dnd_size_threshold_mb"] = max(0.0, float(raw["dnd_size_threshold_mb"]))
             if isinstance(raw.get("dnd_filter_binary"), bool):
-                self.dnd_filter_binary = raw["dnd_filter_binary"]
+                staged["dnd_filter_binary"] = raw["dnd_filter_binary"]
             if isinstance(raw.get("window_geometry"), str) and raw["window_geometry"].strip():
-                self._saved_geometry = raw["window_geometry"].strip()
+                staged["_saved_geometry"] = raw["window_geometry"].strip()
             if isinstance(raw.get("continuous_view"), bool):
-                self._saved_continuous_view = raw["continuous_view"]
+                staged["_saved_continuous_view"] = raw["continuous_view"]
             if isinstance(raw.get("sync_xuat"), bool):
-                self._saved_sync_xuat = raw["sync_xuat"]
+                staged["_saved_sync_xuat"] = raw["sync_xuat"]
             if isinstance(raw.get("show_edit_ribbon"), bool):
-                self._saved_show_edit_ribbon = raw["show_edit_ribbon"]
+                staged["_saved_show_edit_ribbon"] = raw["show_edit_ribbon"]
             if isinstance(raw.get("show_ngui_ribbon"), bool):
-                self._saved_show_ngui_ribbon = raw["show_ngui_ribbon"]
+                staged["_saved_show_ngui_ribbon"] = raw["show_ngui_ribbon"]
             if isinstance(raw.get("mtl_drawer_enabled_engines"), dict):
                 defaults = {
                     eng: (eng in ("XUAT Cache", "Google"))
@@ -788,27 +784,29 @@ def _load_user_prefs(self) -> Dict[str, Any]:
                     val = raw["mtl_drawer_enabled_engines"].get(eng_name)
                     if isinstance(val, bool):
                         defaults[eng_name] = val
-                self._mtl_drawer_enabled_engines = defaults
+                staged["_mtl_drawer_enabled_engines"] = defaults
             sources = raw.get("xuat_cache_enabled")
             if isinstance(sources, dict):
-                for key in self.xuat_cache_enabled:
+                sources_enabled = staged["xuat_cache_enabled"] = dict(self.xuat_cache_enabled)
+                for key in sources_enabled:
                     if isinstance(sources.get(key), bool):
-                        self.xuat_cache_enabled[key] = sources[key]
+                        sources_enabled[key] = sources[key]
             raw_xc = raw.get("xuat_cleanup")
             if isinstance(raw_xc, dict):
                 if isinstance(raw_xc.get("safety_backup_enabled"), bool):
-                    self.xuat_safety_backup_enabled = raw_xc["safety_backup_enabled"]
+                    staged["xuat_safety_backup_enabled"] = raw_xc["safety_backup_enabled"]
                 arch_dir_str = raw_xc.get("archive_dir")
                 if isinstance(arch_dir_str, str) and arch_dir_str.strip():
-                    self.xuat_archive_dir = legacy.Path(arch_dir_str.strip())
+                    staged["xuat_archive_dir"] = legacy.Path(arch_dir_str.strip())
                 arch_ext_str = raw_xc.get("archive_ext")
                 if isinstance(arch_ext_str, str) and arch_ext_str.strip():
                     ext_clean = arch_ext_str.strip()
-                    self.xuat_archive_ext = ext_clean if ext_clean.startswith(".") else "." + ext_clean
+                    staged["xuat_archive_ext"] = ext_clean if ext_clean.startswith(".") else "." + ext_clean
                 arch_strat = raw_xc.get("archive_strategy")
                 if isinstance(arch_strat, str) and arch_strat in legacy.VALID_ARCHIVE_STRATEGIES:
-                    self.xuat_archive_strategy = arch_strat
+                    staged["xuat_archive_strategy"] = arch_strat
         except Exception as exc:
+            prefs, loaded_raw = defaults, {}
             self.logger.warning("UI / Theme / Config", f"Failed to parse {legacy.CONFIG_PATH}: {exc}")
             try:
                 ts = legacy.datetime.now().strftime("%Y%m%d_%H%M%S")
@@ -817,6 +815,13 @@ def _load_user_prefs(self) -> Dict[str, Any]:
                 self.logger.info("UI / Theme / Config", f"Preserved corrupt config as {bak_path}")
             except Exception as bak_err:
                 self.logger.error("UI / Theme / Config", f"Failed to preserve corrupt config: {bak_err}")
+        else:
+            for name, value in staged.items():
+                setattr(self, name, value)
+            for key, runtime in (("mtl_config", "_mtl_plugin_runtime"), ("mecab_config", "_mecab_runtime")):
+                service = vars(self).get(runtime)
+                if service is not None and key in staged:
+                    service.sync_from_config(staged[key])
     self._loaded_raw_config = dict(loaded_raw)
     self._first_run_wizard_needed = legacy.should_run_first_run_wizard(
         loaded_raw, config_existed=config_existed
@@ -1597,7 +1602,7 @@ def _prune_document_caches(
             return True
         return False
 
-    for attr in ("_mtl_all_results", "_mtl_all_statuses", "_mtl_all_errors", "_mtl_all_provenance", "_xuat_choices"):
+    for attr in ("_mtl_all_results", "_mtl_all_statuses", "_mtl_all_errors", "_mtl_all_provenance", "_xuat_choices", "_mtl_drafts", "_mtl_pending_results"):
         mapping = getattr(self, attr, None)
         if isinstance(mapping, dict):
             for k in [key for key in mapping if _matches_ctx(key)]:

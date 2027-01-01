@@ -85,6 +85,16 @@ class TestV161Batch3Mecab02AndQ18(unittest.TestCase):
         self.assertIn("wakati", modern.to_dict())
         self.assertIn("ruby_scope", modern.to_dict())
 
+    def test_preview_reset_and_nested_ruby_keep_base_text(self):
+        from ui.preview_ruby import parse_preview_ruby
+
+        line, = parse_preview_ruby("[color=#ff0000][b]A[/][c]123456[/c]B[-]C[rub:o][rub:i]D[/rub][/rub]{1}")
+        runs = [run for cell in line for run in cell.runs]
+        self.assertEqual("".join(run.text for run in runs), "ABCD{1}")
+        self.assertEqual([run.style.color for run in runs[:3]], ["#ff0000", "#123456", None])
+        self.assertFalse(runs[1].style.bold)
+        self.assertEqual([cell.reading for cell in line if cell.reading], ["o"])
+
     def test_formatter_and_preview_ruby_pure_parse(self):
         from ui.preview_ruby import parse_preview_ruby
 

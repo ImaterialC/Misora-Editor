@@ -213,11 +213,13 @@ def reserve_many(app, rows, action):
         return tuple(paths), tuple(closed_paths), active_closed, app.current_file_path
     except Exception:
         app._bundle_mutating = ()
-        for p in closed_paths:
-            if p.is_file():
-                app.open_file(p)
-        if active_closed and active_closed.is_file():
-            app.open_file(active_closed)
+        for p in (*closed_paths, active_closed):
+            try:
+                if p and p.is_file():
+                    app.open_file(p)
+            except Exception as exc:
+                import logging
+                logging.getLogger(__name__).warning("Could not reopen %s: %s", p, exc)
         raise
 
 
@@ -225,22 +227,30 @@ def finish_many(app, reservation, action, success_paths=None):
     """Release multi-file mutation lock, invalidate caches, and reopen clean tabs."""
     all_paths, closed_paths, active_closed, expected_current = reservation
     app._bundle_mutating = ()
-    mutated = tuple(dict.fromkeys(success_paths)) if success_paths else all_paths
-    invalidate_after_bundle_mutation(app, mutated, renamed=False)
+    mutated = tuple(dict.fromkeys(success_paths)) if success_paths is not None else all_paths
+    if mutated:
+        invalidate_after_bundle_mutation(app, mutated, renamed=False)
     if not closed_paths:
         return
-    if app.current_file_path != expected_current or _editing(app):
+    def skipped(paths):
+        app.set_status("Reopen manually: " + ", ".join(str(p) for p in paths), is_error=True)
+
+    if (app.current_file_path != expected_current or _editing(app)
+            or (expected_current and (not app._flush_active_widget() or app.is_dirty
+                                      or (vars(app).get("_qe_session") or {}).get("dirty")))):
+        skipped(closed_paths)
         return
-    if expected_current and (not app._flush_active_widget() or app.is_dirty
-                             or (vars(app).get("_qe_session") or {}).get("dirty")):
-        return
-    for p in closed_paths:
-        if p.is_file():
-            app.open_file(p)
-    if active_closed and active_closed.is_file():
-        app.open_file(active_closed)
-    elif expected_current and Path(expected_current).is_file():
-        app.open_file(expected_current)
+    focus = active_closed or expected_current
+    failed = []
+    for p in [p for p in closed_paths if p != focus] + ([focus] if focus else []):
+        try:
+            if Path(p).is_file() and app.open_file(p) is not False:
+                continue
+        except Exception:
+            pass
+        failed.append(p)
+    if failed:
+        skipped(failed)
 
 
 def open_bundle_and_jump(app, path, *, target=None, sha=None):

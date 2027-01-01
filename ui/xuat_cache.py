@@ -225,6 +225,68 @@ def _safe_current_doc(app):
     return getattr(app, "current_doc", None)
 
 
+def draft_key(app, box, engine, mode):
+    state = vars(app)
+    return (str(state.get("current_file_path") or ""), id(_safe_current_doc(app)),
+            _uid(box), engine, state.get("_active_doc_lifetime_id"), mode, box.clean_text)
+
+
+def capture_draft(app, pad):
+    """Compare against the last programmatic display, including a deliberate clear."""
+    key = pad.get("draft_key")
+    scratch = pad.get("scratchpad")
+    if key is None or scratch is None or not scratch.winfo_exists():
+        return False
+    drafts = vars(app).setdefault("_mtl_drafts", {})
+    current = scratch.get("1.0", "end-1c")
+    if current != pad["displayed"]:
+        drafts[key] = current
+        pad["displayed"] = current
+    return key in drafts
+
+
+def all_pad(app):
+    pad = vars(app).setdefault("_mtl_all_pad", {})
+    pad["scratchpad"] = vars(app).get("txt_mtl_all_scratchpad")
+    return pad
+
+
+def all_draft(app, box, engine, fallback):
+    return vars(app).get("_mtl_drafts", {}).get(draft_key(app, box, engine, "all_script"), fallback)
+
+
+def display_result(app, pad, key, value, *, arrival=False):
+    capture_draft(app, pad)
+    drafts = vars(app).get("_mtl_drafts", {})
+    edited = key in drafts
+    if edited and arrival:
+        vars(app).setdefault("_mtl_pending_results", {})[key] = value
+    text = drafts.get(key, value)
+    scratch = pad["scratchpad"]
+    if pad.get("draft_key") != key or pad.get("displayed") != text:
+        scratch.delete("1.0", "end")
+        if text:
+            scratch.insert("1.0", text)
+        scratch.edit_reset()
+    pad.update(draft_key=key, displayed=text)
+    return edited
+
+
+def clear_provider(app, pad):
+    if capture_draft(app, pad):
+        return
+    scratch = pad["scratchpad"]
+    scratch.delete("1.0", "end")
+    if hasattr(scratch, "edit_reset"):
+        scratch.edit_reset()
+    pad["displayed"] = ""
+    # A live editor can start a new draft even while the provider is unavailable.
+    if hasattr(scratch, "edit_modified"):
+        scratch.edit_modified(False)
+    else:
+        pad.pop("draft_key", None)
+
+
 def make_manual_override_provenance(app, box):
     """Build canonical 4-tuple provenance for explicit per-engine direct MTL bypass."""
     doc = _safe_current_doc(app)
@@ -440,9 +502,7 @@ def invalidate_external(app, *, force: bool = False) -> None:
     all_eng = all_eng_var.get() if all_eng_var is not None else None
     all_scratch = app_vars.get("txt_mtl_all_scratchpad")
     if all_scratch is not None and all_scratch.winfo_exists() and all_eng != ENGINE and gated:
-        all_scratch.delete("1.0", "end")
-        if hasattr(all_scratch, "edit_reset"):
-            all_scratch.edit_reset()
+        clear_provider(app, all_pad(app))
 
     cards = app_vars.get("_mtl_drawer_cards")
     if isinstance(cards, dict):
@@ -457,10 +517,10 @@ def invalidate_external(app, *, force: bool = False) -> None:
             had_content = bool(prov not in (None, ("stale",)) or current)
             # A scan may finish while the user is typing. Keep edits visible
             # but invalidate their provenance just like unedited provider text.
-            edited = current and "provider_text" in card and current != card["provider_text"]
+            edited = capture_draft(app, card) or (current and "provider_text" in card and current != card["provider_text"])
+            had_content = bool(had_content or edited or card.get("stale"))
             if not edited and scratch is not None and scratch.winfo_exists():
-                scratch.delete("1.0", "end")
-                scratch.edit_reset()
+                clear_provider(app, card)
             card["provider_text"] = None
             card["provenance"] = ("stale",) if had_content else None
             card["stale"] = had_content
@@ -512,10 +572,8 @@ def invalidate_engines(app, engines) -> None:
     all_scratch = app_vars.get("txt_mtl_all_scratchpad")
     if all_scratch is not None and all_scratch.winfo_exists() and all_eng in target_engines:
         cur_all_text = all_scratch.get("1.0", "end-1c")
-        if prev_all_val is not None and cur_all_text == prev_all_val:
-            all_scratch.delete("1.0", "end")
-            if hasattr(all_scratch, "edit_reset"):
-                all_scratch.edit_reset()
+        if not capture_draft(app, all_pad(app)) and prev_all_val is not None and cur_all_text == prev_all_val:
+            clear_provider(app, all_pad(app))
 
     cards = app_vars.get("_mtl_drawer_cards")
     if isinstance(cards, dict):
@@ -535,10 +593,13 @@ def invalidate_engines(app, engines) -> None:
             else:
                 is_provider_content = True
 
-            if is_provider_content:
+            edited = capture_draft(app, card)
+            if prov == ("stale",) or card.get("stale"):
+                card.update(provider_text=None, provenance=("stale",), stale=True)
+                continue
+            if is_provider_content and not edited:
                 if scratch is not None and scratch.winfo_exists():
-                    scratch.delete("1.0", "end")
-                    scratch.edit_reset()
+                    clear_provider(app, card)
                 card["provider_text"] = None
                 card["provenance"] = ("stale",)
                 card["stale"] = True
@@ -664,11 +725,15 @@ def sync_card(app):
     card["btn_apply"].configure(state="normal" if row else "disabled")
     card["source"] = row
     card["context"] = (app._mtl_all_ctx_key(match.uid, ENGINE), app._xuat_revision, match) if match else None
-    scratch = card["scratchpad"]
-    scratch.delete("1.0", "end")
-    if row:
-        scratch.insert("1.0", row.value)
-    scratch.edit_reset()
+    if active:
+        key = draft_key(app, active[1], ENGINE, "dialogue")
+        if display_result(app, card, key, row.value if row else ""):
+            card["pill"].configure(text=f"{text} · Draft")
+    else:
+        capture_draft(app, card)
+        card.pop("draft_key", None)
+        card["scratchpad"].delete("1.0", "end")
+        card["scratchpad"].edit_reset()
 
 
 def card_valid(app, box, card):

@@ -598,6 +598,18 @@ class TestPA01LayoutHelpers(unittest.TestCase):
         set_tooltip_text(w2, "via_attr")
         self.assertEqual(w2._tooltip.text, "via_attr")
 
+    def test_summary_preserves_spaces_and_mixed_palette_contrast(self):
+        from ui.theme_utils import get_all_script_card_palette, best_contrast_fg
+
+        self.assertEqual(measure_box0_summary_metrics(" " * 80, len, 54), (57, 2, False))
+        self.assertEqual(measure_box0_summary_metrics(" x ", len, 54)[0], 3)
+        for bg in ("#888888", "#7a7a7a"):
+            theme = dict.fromkeys(("fg_text", "bg_panel", "accent_blue", "highlight_bg"), bg)
+            pal = get_all_script_card_palette(theme, is_active=False, is_selected=True)
+            self.assertGreaterEqual(wcag_contrast_ratio(bg, best_contrast_fg(bg)), 4.5)
+            self.assertGreaterEqual(wcag_contrast_ratio(pal["card_bg"], pal["fg"]), 4.5)
+            self.assertNotEqual(pal["rail_bg"], pal["card_bg"])
+
     def test_box_cluster_palette_is_theme_aware_and_wcag_accessible(self):
         light_pal = get_pa01_box_cluster_palette(THEME_PRESETS["Misora Purple & White"], is_light=True)
         dark_pal = get_pa01_box_cluster_palette(THEME_PRESETS["Misora Classic (Dark)"], is_light=False)

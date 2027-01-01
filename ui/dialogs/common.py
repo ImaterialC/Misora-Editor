@@ -17,6 +17,7 @@ except ImportError:
 from assets.icon import THEME, apply_window_icon, get_icon
 from core import WorkspaceDiffEntry, wrap_text
 from ui.theme_utils import best_contrast_fg, _wcag_muted_fg
+from ui.modal_grab import acquire_modal
 
 SCRIPT_DIR = Path(__file__).resolve().parents[2]
 
@@ -167,11 +168,8 @@ def ask_workspace_bundle_drop_action(
         dlg.geometry(f"+{max(0, px)}+{max(0, py)}")
     except Exception:
         pass
-    try:
-        dlg.grab_set()
-    except Exception:
-        pass
-    parent.wait_window(dlg)
+    if acquire_modal(dlg):
+        parent.wait_window(dlg)
     return choice[0]
 
 
@@ -288,11 +286,8 @@ class ProjectDiffDialog(tk.Toplevel):
         self.protocol("WM_DELETE_WINDOW", lambda: _finish("cancel"))
         self.bind("<Escape>", lambda _e: _finish("cancel"))
         self.transient(parent)
-        try:
-            self.grab_set()
-        except Exception:
-            pass
-        parent.wait_window(self)
+        if acquire_modal(self):
+            parent.wait_window(self)
 
 
 
@@ -402,10 +397,7 @@ class SupportMeDialog(tk.Toplevel):
             self.geometry(f"+{max(0, px)}+{max(0, py)}")
         except Exception:
             pass
-        try:
-            self.grab_set()
-        except Exception:
-            pass
+        acquire_modal(self)
 
     @staticmethod
     def _hex_to_rgb(hex_color: str) -> Tuple[int, int, int]:
@@ -573,10 +565,6 @@ class ScriptPastePreviewDialog(tk.Toplevel):
         self.geometry("860x640")
         self.minsize(720, 480)
         self.transient(parent)
-        try:
-            self.grab_set()
-        except tk.TclError:
-            pass
 
         t = self.app.theme
         self.configure(bg=t["bg_panel"])
@@ -626,6 +614,7 @@ class ScriptPastePreviewDialog(tk.Toplevel):
 
         self.protocol("WM_DELETE_WINDOW", self.on_cancel)
         self.bind("<Escape>", lambda _e=None: self.on_cancel())
+        acquire_modal(self)
 
     def _build_ui(self, t: dict, fg_panel: str, fg_editor: str, total_doc_boxes: int, blocks: list, has_meta: bool) -> None:
         container = tk.Frame(self, bg=t["bg_panel"], padx=14, pady=10)
@@ -878,10 +867,6 @@ class AutoWordWrapDialog(tk.Toplevel):
         self.geometry("490x400")
         self.resizable(False, False)
         self.transient(parent)
-        try:
-            self.grab_set()
-        except tk.TclError:
-            pass
 
         t = self.app.theme
         self.configure(bg=t["bg_panel"])
@@ -889,6 +874,7 @@ class AutoWordWrapDialog(tk.Toplevel):
 
         doc = self.app.current_doc
         total_boxes = len(doc.boxes) if doc and doc.boxes else 0
+        self._total_boxes = total_boxes
         sel_count = len([i for i in getattr(self.app, "_selected_boxes", set()) if 0 <= i < total_boxes])
         is_box0 = bool(getattr(self.app, "is_box0_active", False))
         supports_structural = bool(getattr(doc, "supports_structural_edits", True)) if doc is not None else False
@@ -925,6 +911,7 @@ class AutoWordWrapDialog(tk.Toplevel):
 
         self.protocol("WM_DELETE_WINDOW", self._on_close)
         self.bind("<Escape>", lambda _e=None: self._on_close())
+        acquire_modal(self)
 
     def _build_ui(
         self,
@@ -1156,8 +1143,11 @@ class AutoWordWrapDialog(tk.Toplevel):
         )
         self._chk_revert_para.configure(state="normal" if is_revert else "disabled")
         self._btn_apply.configure(text="Apply Revert" if is_revert else "Apply Wrap")
+        self._btn_apply.configure(state="normal" if self._total_boxes else "disabled")
 
     def _on_apply(self) -> None:
+        if not self._total_boxes:
+            return
         scope = self.var_scope.get()
         if self.var_action.get() == "revert":
             self.applied_stats = self.app.revert_auto_word_wrap(
@@ -1170,14 +1160,16 @@ class AutoWordWrapDialog(tk.Toplevel):
         reflow = not bool(self.var_preserve_breaks.get())
         allow_tol = bool(self.var_tier2_tolerance.get())
         auto_ins = bool(self.var_auto_insert_boxes.get())
-        self.app._ww_allow_tier2_tolerance = allow_tol
-        self.app._ww_auto_insert_boxes = auto_ins
         self.applied_stats = self.app.apply_auto_word_wrap(
             scope=scope,
             reflow_existing_breaks=reflow,
             allow_tier2_tolerance=allow_tol,
             auto_insert_boxes=auto_ins,
         )
+        stats = self.applied_stats or {}
+        if stats.get("wrapped") or stats.get("inserted_boxes"):
+            self.app._ww_allow_tier2_tolerance = allow_tol
+            self.app._ww_auto_insert_boxes = auto_ins
         self._on_close()
 
     def _on_close(self) -> None:

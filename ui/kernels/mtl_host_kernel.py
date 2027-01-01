@@ -406,27 +406,27 @@ def _on_mtl_drawer_apply_engine(self, engine_name: str) -> bool:
     old_segs = [s.text for s in old_box.segs]
 
     try:
-        self.current_doc.inject_box(b_idx, old_sp, new_text)
+        with host._document_edit_checkpoint(self):
+            self.current_doc.inject_box(b_idx, old_sp, new_text)
+            new_segs = [s.text for s in self.current_doc.boxes[b_idx].segs]
+            self.undo_journal.record(
+                host.BoxEditDelta(
+                    box_index=b_idx,
+                    old_speaker=old_sp,
+                    new_speaker=old_sp,
+                    old_text=old_tx,
+                    new_text=new_text,
+                    file_path=str(self.current_file_path) if self.current_file_path else "",
+                    box_uid=box_uid,
+                    source="mtl",
+                    old_seg_texts=old_segs,
+                    new_seg_texts=new_segs,
+                )
+            )
     except Exception as exc:
         self.logger.exception(f"MTL drawer apply failed for box {b_idx}:", exc)
         self.set_status(f"Error applying translation to Box #{b_idx + 1}: {exc}", is_error=True)
         return False
-
-    new_segs = [s.text for s in self.current_doc.boxes[b_idx].segs]
-    self.undo_journal.record(
-        host.BoxEditDelta(
-            box_index=b_idx,
-            old_speaker=old_sp,
-            new_speaker=old_sp,
-            old_text=old_tx,
-            new_text=new_text,
-            file_path=str(self.current_file_path) if self.current_file_path else "",
-            box_uid=box_uid,
-            source="mtl",
-            old_seg_texts=old_segs,
-            new_seg_texts=new_segs,
-        )
-    )
     self._modified_boxes.add(b_idx)
     self._track_modified_box_uid(b_idx)
     self._mark_document_dirty(self.current_file_path)
@@ -541,27 +541,27 @@ def _on_mtl_all_script_apply_selected(self) -> bool:
     old_segs = [s.text for s in old_box.segs]
 
     try:
-        doc.inject_box(b_idx, old_sp, new_text)
+        with host._document_edit_checkpoint(self):
+            doc.inject_box(b_idx, old_sp, new_text)
+            new_segs = [s.text for s in doc.boxes[b_idx].segs]
+            self.undo_journal.record(
+                host.BoxEditDelta(
+                    box_index=b_idx,
+                    old_speaker=old_sp,
+                    new_speaker=old_sp,
+                    old_text=old_tx,
+                    new_text=new_text,
+                    file_path=str(self.current_file_path) if self.current_file_path else "",
+                    box_uid=box_uid,
+                    source="mtl",
+                    old_seg_texts=old_segs,
+                    new_seg_texts=new_segs,
+                )
+            )
     except Exception as exc:
         self.logger.exception(f"All Script Apply Selected failed for box {b_idx}:", exc)
         self.set_status(f"Error applying translation to Box #{b_idx + 1}: {exc}", is_error=True)
         return False
-
-    new_segs = [s.text for s in doc.boxes[b_idx].segs]
-    self.undo_journal.record(
-        host.BoxEditDelta(
-            box_index=b_idx,
-            old_speaker=old_sp,
-            new_speaker=old_sp,
-            old_text=old_tx,
-            new_text=new_text,
-            file_path=str(self.current_file_path) if self.current_file_path else "",
-            box_uid=box_uid,
-            source="mtl",
-            old_seg_texts=old_segs,
-            new_seg_texts=new_segs,
-        )
-    )
     self._modified_boxes.add(b_idx)
     self._track_modified_box_uid(b_idx)
     self._mark_document_dirty(self.current_file_path)
@@ -659,7 +659,7 @@ def _on_mtl_all_script_translate_all(self, *, verified_misses=None) -> None:
     base_cfg.use_xuat_cache = eng == "XUAT Cache"
     base_cfg.protect_tags = True
 
-    from ui.xuat_cache import cached_external, external_gated, external_miss_decision, record_all_result
+    from ui.xuat_cache import all_draft, cached_external, external_gated, external_miss_decision, record_all_result
     gated = external_gated(self)
     tasks: List[Tuple[str, Tuple[Any, ...]]] = []
     for idx, box in enumerate(doc.boxes):
@@ -677,7 +677,7 @@ def _on_mtl_all_script_translate_all(self, *, verified_misses=None) -> None:
         src_hash = host._hash_mtl_source(orig_text)
         cached_val = cached_external(self, eng, src_hash, box)
         if cached_val is not None:
-            self._mtl_all_results[ctx] = cached_val
+            self._mtl_all_results[ctx] = all_draft(self, box, eng, cached_val)
             record_all_result(
                 self,
                 ctx,
@@ -779,7 +779,11 @@ def _on_mtl_all_script_translate_all(self, *, verified_misses=None) -> None:
                         name=f"MisoraMTLAll-{i}",
                         daemon=True,
                     )
-                    t.start()
+                    try:
+                        t.start()
+                    except RuntimeError:
+                        self._cancel_ev.set()
+                        raise
                     self._workers.append(t)
 
             def _worker_loop(self) -> None:
@@ -828,8 +832,6 @@ def _on_mtl_all_script_translate_all(self, *, verified_misses=None) -> None:
                         if t.is_alive():
                             t.join(timeout=1.0)
 
-        executor = _DaemonMTLPool(max_workers=3, cancel_ev=batch_cancel)
-        self._mtl_all_executor = executor  # type: ignore[assignment]
 
         def _dispatch_loop() -> None:
             try:
@@ -855,7 +857,19 @@ def _on_mtl_all_script_translate_all(self, *, verified_misses=None) -> None:
                 if getattr(self, "_mtl_all_executor", None) is executor:
                     self._mtl_all_executor = None
 
-        host.threading.Thread(target=_dispatch_loop, name="MisoraMTLDispatcher", daemon=True).start()
+        try:
+            executor = _DaemonMTLPool(max_workers=3, cancel_ev=batch_cancel)
+            self._mtl_all_executor = executor
+            host.threading.Thread(target=_dispatch_loop, name="MisoraMTLDispatcher", daemon=True).start()
+        except RuntimeError as exc:
+            batch_cancel.set()
+            for _, meta in tasks:
+                if isinstance(req_revs, dict):
+                    req_revs.pop(meta[4], None)
+                self._mtl_all_req_seqs.pop((meta[2], eng), None)
+            self._cancel_mtl_all_batch()
+            self.show_toast(f"Could not start translation workers: {exc}")
+            return
         if self._mtl_drawer_poll_id is None and self.winfo_exists():
             self._mtl_drawer_poll_id = self.after(50, self._poll_mtl_drawer_queue)
 
@@ -872,7 +886,7 @@ def _on_mtl_all_script_apply_all(self) -> int:
         return 0
     eng = self.var_mtl_all_engine.get()
 
-    from ui.xuat_cache import all_result_valid, cached_external, valid
+    from ui.xuat_cache import all_draft, all_result_valid, cached_external, valid
     candidates: List[Tuple[Any, str]] = []
     for idx, box in enumerate(doc.boxes):
         if self.is_box_locked(idx):
@@ -887,11 +901,14 @@ def _on_mtl_all_script_apply_all(self) -> int:
             if not valid(self, box):
                 continue
         elif tr_text is not None:
-            if not all_result_valid(self, box, ctx):
+            if not all_result_valid(self, box, ctx, allow_manual_override=True):
                 continue
         else:
             src_hash = host._hash_mtl_source(box.clean_text)
             tr_text = cached_external(self, eng, src_hash, box)
+            if tr_text is None:
+                continue
+        tr_text = all_draft(self, box, eng, tr_text)
         if tr_text is None or tr_text == "":
             continue
         candidates.append((b_uid, tr_text))
@@ -901,8 +918,7 @@ def _on_mtl_all_script_apply_all(self) -> int:
         return 0
 
     applied_count = 0
-    self.undo_journal.begin_batch("MTL Apply All")
-    try:
+    with host._document_edit_checkpoint(self), self.undo_journal.batch("MTL Apply All"):
         for b_uid, new_text in candidates:
             found = self._find_box_index_by_uid(b_uid)
             if found is None:
@@ -936,8 +952,6 @@ def _on_mtl_all_script_apply_all(self) -> int:
             self._modified_boxes.add(b_idx)
             self._track_modified_box_uid(b_idx)
             applied_count += 1
-    finally:
-        self.undo_journal.end_batch()
 
     if applied_count > 0:
         self._mark_document_dirty(self.current_file_path)
@@ -985,19 +999,20 @@ def on_translate_current_box(self) -> None:
     req_seq = self._mtl_request_seq
     req_meta = (file_path_str, doc_id, b_uid, src_hash, req_seq)
 
-    self_vars = vars(self) if hasattr(self, "__dict__") else {}
-    prev_ev = self_vars.get("_mtl_box_cancel_event")
-    if prev_ev is not None:
-        try:
-            prev_ev.set()
-        except Exception:
-            pass
-    cancel_ev = host.threading.Event()
-    self._mtl_box_cancel_event = cancel_ev
+    self_vars = vars(self)
     plugin_runtime = self_vars.get("_mtl_plugin_runtime")
     req_revs = self_vars.get("_mtl_box_req_revs")
-    if isinstance(req_revs, dict):
-        req_revs[req_seq] = self_vars.get("_mtl_provider_rev", 0)
+    revision = self_vars.get("_mtl_provider_rev", 0)
+
+    def register():
+        prev = self_vars.get("_mtl_box_cancel_event")
+        if prev is not None:
+            prev.set()
+        self._mtl_box_cancel_event = event = host.threading.Event()
+        if isinstance(req_revs, dict):
+            req_revs[req_seq] = revision
+        self._mtl_pending = getattr(self, "_mtl_pending", 0) + 1
+        return event
 
     mtl_q = self._mtl_queue
 
@@ -1013,18 +1028,27 @@ def on_translate_current_box(self) -> None:
     def dispatch():
         # The UI already checked the registered key. Do not look up edited text again.
         cfg.use_xuat_cache = False
-        self._mtl_pending = getattr(self, "_mtl_pending", 0) + 1
-        host._call_with_supported_kwargs(
-            host.translate_async,
-            orig_text,
-            cfg,
-            on_success=on_success,
-            on_error=on_error,
-            xuat_cache=None,
-            cancel_event=cancel_ev,
-            plugin_runtime=plugin_runtime,
-            on_cancel=on_cancel,
-        )
+        cancel_ev = register()
+        try:
+            host._call_with_supported_kwargs(
+                host.translate_async,
+                orig_text,
+                cfg,
+                on_success=on_success,
+                on_error=on_error,
+                xuat_cache=None,
+                cancel_event=cancel_ev,
+                plugin_runtime=plugin_runtime,
+                on_cancel=on_cancel,
+            )
+        except Exception as exc:
+            cancel_ev.set()
+            self._mtl_box_cancel_event = None
+            self._mtl_pending -= 1
+            if isinstance(req_revs, dict):
+                req_revs.pop(req_seq, None)
+            self.lbl_status.config(text=f"Could not start translation: {exc}")
+            return
         if getattr(self, "_mtl_poll_job", None) is None and self.winfo_exists():
             self._mtl_poll_job = self.after(50, self._poll_mtl_queue)
 
@@ -1054,7 +1078,7 @@ def on_translate_current_box(self) -> None:
             self.show_toast("No resolved XUAT translation.")
             self.lbl_status.config(text="No resolved XUAT translation.")
             return
-        self._mtl_pending += 1
+        register()
         mtl_q.put(("box_success", req_meta, row.value, "XUAT Cache"))
         if self._mtl_poll_job is None:
             self._mtl_poll_job = self.after(50, self._poll_mtl_queue)
@@ -1138,7 +1162,29 @@ def _poll_mtl_queue(self) -> None:
                     old_text = target_box.clean_text
                     old_segs = [s.text for s in target_box.segs]
                     try:
-                        self.current_doc.inject_box(found_idx, old_speaker, result)
+                        with host._document_edit_checkpoint(self):
+                            self.current_doc.inject_box(found_idx, old_speaker, result)
+                            updated_idx = host._resolve_edited_box_index(self.current_doc.boxes, b_uid, found_idx)
+                            if updated_idx is None:
+                                raise ValueError("Translation target disappeared after injection.")
+                            found_idx = updated_idx
+                            new_box = self.current_doc.boxes[found_idx]
+                            new_segs = [s.text for s in new_box.segs]
+
+                            self.undo_journal.record(
+                                host.BoxEditDelta(
+                                    box_index=found_idx,
+                                    old_speaker=old_speaker,
+                                    new_speaker=old_speaker,
+                                    old_text=old_text,
+                                    new_text=new_box.clean_text,
+                                    file_path=str(self.current_file_path) if self.current_file_path else "",
+                                    box_uid=b_uid,
+                                    source="mtl",
+                                    old_seg_texts=old_segs,
+                                    new_seg_texts=new_segs,
+                                )
+                            )
                     except Exception as exc:
                         self.logger.warning(
                             "MTL",
@@ -1148,28 +1194,6 @@ def _poll_mtl_queue(self) -> None:
                         self.show_toast(notice)
                         self.lbl_status.config(text=notice)
                         continue
-                    updated_idx = host._resolve_edited_box_index(self.current_doc.boxes, b_uid, found_idx)
-                    if updated_idx is None:
-                        self.logger.warning("MTL", f"Box {b_uid} disappeared after injection, skipping undo record")
-                        continue
-                    found_idx = updated_idx
-                    new_box = self.current_doc.boxes[found_idx]
-                    new_segs = [s.text for s in new_box.segs]
-
-                    self.undo_journal.record(
-                        host.BoxEditDelta(
-                            box_index=found_idx,
-                            old_speaker=old_speaker,
-                            new_speaker=old_speaker,
-                            old_text=old_text,
-                            new_text=new_box.clean_text,
-                            file_path=str(self.current_file_path) if self.current_file_path else "",
-                            box_uid=b_uid,
-                            source="mtl",
-                            old_seg_texts=old_segs,
-                            new_seg_texts=new_segs,
-                        )
-                    )
                     self._latest_applied_mtl_seq[b_uid] = req_seq
                     self._modified_boxes.add(found_idx)
                     self._track_modified_box_uid(found_idx)

@@ -196,7 +196,7 @@ class PanelsMixin:
         self.txt_results.tag_raise("match_hl")
 
         self.txt_results.bind("<Button-1>", self._on_results_click)
-        for _seq in ("<B1-Motion>", "<Shift-B1-Motion>", "<Double-Button-1>", "<Triple-Button-1>"):
+        for _seq in ("<B1-Motion>", "<Shift-Button-1>", "<Shift-B1-Motion>", "<Double-Button-1>", "<Triple-Button-1>"):
             self.txt_results.bind(_seq, lambda _e: "break")
         self.txt_results.bind("<Button-3>", self._on_results_right_click)
         self.txt_results.bind("<Up>", lambda e: self._on_results_step(-1))
@@ -262,7 +262,7 @@ class PanelsMixin:
         self.txt_opened_files.tag_configure("file_close", font=("Consolas", max(8, u_sz - 1), "bold"), foreground=t["misora_pink"])
 
         self.txt_opened_files.bind("<Button-1>", self._on_opened_files_click)
-        for _seq in ("<B1-Motion>", "<Shift-B1-Motion>", "<Double-Button-1>", "<Triple-Button-1>"):
+        for _seq in ("<B1-Motion>", "<Shift-Button-1>", "<Shift-B1-Motion>", "<Double-Button-1>", "<Triple-Button-1>"):
             self.txt_opened_files.bind(_seq, lambda _e: "break")
         self.txt_opened_files.bind("<Button-3>", self._on_opened_files_right_click)
         self.txt_opened_files.bind("<Up>", lambda _e: self._on_opened_files_step(-1))
@@ -1617,7 +1617,7 @@ class PanelsMixin:
         ).pack(side="left")
         self.entry_box0_title = self._tag_role(
             tk.Entry(
-                row_title,
+                row_title, exportselection=False,
                 textvariable=self.var_box0_title,
                 font=(d_fam, d_sz),
                 bg=t["bg_editor"],
@@ -1651,7 +1651,7 @@ class PanelsMixin:
         ).pack(side="left")
         self.entry_box0_subtitle = self._tag_role(
             tk.Entry(
-                row_sub,
+                row_sub, exportselection=False,
                 textvariable=self.var_box0_subtitle,
                 font=(d_fam, d_sz),
                 bg=t["bg_editor"],
@@ -1721,11 +1721,11 @@ class PanelsMixin:
         )
         self.txt_box0_summary.bind("<Control-z>", lambda e: None if is_alt_modifier(getattr(e, "state", 0)) else self._shortcut_undo())
         self.txt_box0_summary.bind("<Control-y>", lambda e: None if is_alt_modifier(getattr(e, "state", 0)) else self._shortcut_redo())
-        self.txt_box0_summary.bind("<Control-Shift-Z>", lambda e: self._shortcut_redo())
-        self.txt_box0_summary.bind("<Control-Shift-z>", lambda e: self._shortcut_redo())
-        self.txt_box0_summary.bind("<Control-b>", lambda e: self._shortcut_wrap("[b]", "[/b]"))
-        self.txt_box0_summary.bind("<Control-i>", lambda e: self._shortcut_wrap("[i]", "[/i]"))
-        self.txt_box0_summary.bind("<Control-u>", lambda e: self._shortcut_wrap("[u]", "[/u]"))
+        self.txt_box0_summary.bind("<Control-Shift-Z>", lambda e: None if is_alt_modifier(getattr(e, "state", 0)) else self._shortcut_redo())
+        self.txt_box0_summary.bind("<Control-Shift-z>", lambda e: None if is_alt_modifier(getattr(e, "state", 0)) else self._shortcut_redo())
+        self.txt_box0_summary.bind("<Control-b>", lambda e: None if is_alt_modifier(getattr(e, "state", 0)) else self._shortcut_wrap("[b]", "[/b]"))
+        self.txt_box0_summary.bind("<Control-i>", lambda e: None if is_alt_modifier(getattr(e, "state", 0)) else self._shortcut_wrap("[i]", "[/i]"))
+        self.txt_box0_summary.bind("<Control-u>", lambda e: None if is_alt_modifier(getattr(e, "state", 0)) else self._shortcut_wrap("[u]", "[/u]"))
 
         # VIEW 2: Continuous Script Dialog Stream
         self.continuous_wrap = self._tag_role(tk.Frame(top_view, bg=t["bg_panel"]), "panel")

@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import re
 from dataclasses import dataclass, replace
 from typing import TYPE_CHECKING, Sequence
 
@@ -74,7 +75,7 @@ def _segments(text: str, tokens: Sequence[MecabToken]):
         yield text[start:], ""
 
 
-def parse_preview_ruby(text: str, tokens: Sequence[MecabToken] = ()) -> tuple[tuple[Cell, ...], ...]:
+def parse_preview_ruby(text: str, tokens: Sequence[MecabToken] = (), *, base_size: int = 23) -> tuple[tuple[Cell, ...], ...]:
     """Parse source-aligned annotations and NGUI into lines of styled cells."""
     lines: list[list[Cell]] = [[]]
     style = Style()
@@ -90,7 +91,7 @@ def parse_preview_ruby(text: str, tokens: Sequence[MecabToken] = ()) -> tuple[tu
                 lines.append([])
             if not part:
                 continue
-            if colors:
+            if colors and colors[-1][0]:
                 first, span = colors[-1]
                 if span is not None:
                     lengths[span] += len(part)
@@ -116,7 +117,9 @@ def parse_preview_ruby(text: str, tokens: Sequence[MecabToken] = ()) -> tuple[tu
                 # Parse styled bases with the enclosing style. Cross-line bases
                 # get one annotation over their first nonempty line.
                 row, col = len(lines) - 1, len(lines[-1])
-                parse_markup(match[3])
+                # Nested annotations cannot occupy a second ruby lane.
+                # Keep their base text under the outer reading.
+                parse_markup(re.sub(r"\[rub:[^\]]*\]", "", match[3], flags=re.I))
                 reading = match[2].replace("\\n", " ").strip()
                 for line in lines[row:]:
                     if len(line) > col:
@@ -124,6 +127,16 @@ def parse_preview_ruby(text: str, tokens: Sequence[MecabToken] = ()) -> tuple[tu
                         line[col:] = [Cell(runs, reading)]
                         break
                     col = 0
+            elif tag.startswith(("[color=", "[c]")):
+                value = tag[7:-1] if tag.startswith("[color=") else tag[3:-4]
+                value = value.strip().removeprefix("#")
+                # Keep unsupported colors balanced without swallowing the outer style.
+                if re.fullmatch("[0-9a-f]{6,8}", value):
+                    colors.append((value[:6], None))
+                else:
+                    colors.append(colors[-1] if colors else ("", None))
+            elif tag == "[/rub]" or tag.startswith("[rub:"):
+                continue
             elif match[4]:
                 span = None
                 if match[5]:
@@ -131,7 +144,7 @@ def parse_preview_ruby(text: str, tokens: Sequence[MecabToken] = ()) -> tuple[tu
                     gradients.append((match[4], match[5]))
                     lengths.append(0)
                 colors.append((match[4].lower(), span))
-            elif tag == "[-]":
+            elif tag in ("[-]", "[/color]"):
                 if colors:
                     colors.pop()
             elif key in _FLAGS:
@@ -141,10 +154,11 @@ def parse_preview_ruby(text: str, tokens: Sequence[MecabToken] = ()) -> tuple[tu
                 style = replace(style, script=script)
             elif tag == "[/]":
                 style = Style()
+                colors.clear()
             elif tag.startswith(("[size=", "<size=")):
                 value = tag[6:-1].strip()
                 try:
-                    scale = float(value[:-1]) / 100 if value.endswith("%") else float(value) / 23
+                    scale = float(value[:-1]) / 100 if value.endswith("%") else float(value) / max(1, base_size)
                 except ValueError:
                     scale = 1.0
                 style = replace(style, scale=max(0.5, min(3.0, scale)))
@@ -234,7 +248,7 @@ def render_preview_ruby(app, lines: tuple[tuple[Cell, ...], ...], *, family: str
             # overlap, and the frame edge is deliberately not a wrap boundary.
             cell_width = width
             if cell.reading:
-                widget.insert("end", cell.reading, ("compiled_ruby",))
+                widget.insert("end", f"({cell.reading})", ("compiled_ruby",))
                 face = cell.runs[0].style
                 ruby, up, down = font_for(face, ruby=True)
                 ruby_width = ruby.measure(cell.reading)

@@ -87,7 +87,8 @@ class RubyCanvasView(tk.Frame):
             takefocus=1,
         )
         self.vscroll = ttk.Scrollbar(self, orient="vertical", command=self.canvas.yview)
-        self.canvas.configure(yscrollcommand=self.vscroll.set)
+        self.hscroll = ttk.Scrollbar(self, orient="horizontal", command=self.canvas.xview)
+        self.canvas.configure(yscrollcommand=self.vscroll.set, xscrollcommand=self.hscroll.set)
         self.canvas.pack(side="left", fill="both", expand=True)
         self.vscroll.pack(side="right", fill="y")
 
@@ -225,6 +226,7 @@ class RubyCanvasView(tk.Frame):
         try:
             self.canvas.delete("all")
             self.canvas.configure(scrollregion=(0, 0, 1, 1))
+            self.hscroll.pack_forget()
         except tk.TclError:
             pass
 
@@ -266,6 +268,7 @@ class RubyCanvasView(tk.Frame):
             self._layout = None
             self.canvas.delete("all")
             self.canvas.configure(scrollregion=(0, 0, 1, 1))
+            self.hscroll.pack_forget()
             return
 
         width = self._current_canvas_width()
@@ -346,6 +349,11 @@ class RubyCanvasView(tk.Frame):
         scroll_w = max(1, int(round(max(layout.content_width, self._current_canvas_width()))))
         scroll_h = max(1, int(round(layout.content_height)))
         canvas.configure(scrollregion=(0, 0, scroll_w, scroll_h))
+        if scroll_w > self._current_canvas_width():
+            self.hscroll.pack(side="bottom", fill="x", before=self.canvas)
+        else:
+            self.hscroll.pack_forget()
+            canvas.xview_moveto(0)
 
     def _on_canvas_configure(self, event: tk.Event) -> None:
         if self._destroyed:

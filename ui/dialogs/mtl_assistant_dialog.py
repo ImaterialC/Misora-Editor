@@ -10,7 +10,8 @@ import threading
 import tkinter as tk
 from dataclasses import dataclass
 from pathlib import Path
-from tkinter import ttk
+from tkinter import messagebox, ttk
+from ui.legacy_seam import legacy_host as host
 from typing import TYPE_CHECKING, Any, Callable, Dict, Optional, Tuple, Union
 
 from assets.icon import apply_window_icon
@@ -485,9 +486,11 @@ class TranslatorAssistantDialog(tk.Toplevel):
 
         # Engine selector on right
         self.var_engine = tk.StringVar(master=self, value=self.app.mtl_config.active_engine)
-        cb = ttk.Combobox(top_bar, textvariable=self.var_engine, values=MTL_ENGINES, state="readonly", width=24)
+        cb = ttk.Combobox(top_bar, textvariable=self.var_engine, values=MTL_ENGINES, state="readonly", exportselection=False, width=24)
         cb.pack(side="right", padx=(4, 0))
         cb.bind("<<ComboboxSelected>>", self._on_engine_change)
+        ttk.Button(top_bar, text="Set default", style="Small.TButton",
+                   command=self._commit_engine).pack(side="right", padx=2)
 
         self.btn_fetch = ttk.Button(top_bar, text="Fetch All", style="Small.TButton", command=self._on_fetch_all)
         self.btn_fetch.pack(side="right", padx=2)
@@ -689,8 +692,15 @@ class TranslatorAssistantDialog(tk.Toplevel):
     def _on_engine_change(self, _event=None):
         self._req_seq += 1
         self._cancel_active_requests()
-        self.app.mtl_config.active_engine = self.var_engine.get()
-        self.lbl_status.config(text=f"Active engine set to: {self.var_engine.get()}")
+        self.lbl_status.config(text=f"Assistant engine: {self.var_engine.get()}")
+
+    def _commit_engine(self):
+        previous = self.app.mtl_config
+        draft = MTLConfig.from_dict(previous.to_dict())
+        draft.active_engine = self.var_engine.get()
+        saved, _ = commit_mtl_config_transaction(self.app, previous, draft)
+        if not saved:
+            self.lbl_status.config(text="Could not save default engine. Selection remains local.")
 
     def refresh_box(self):
         self._req_seq += 1
@@ -811,6 +821,13 @@ class TranslatorAssistantDialog(tk.Toplevel):
     def _on_fetch_all(self):
         doc = self.app.current_doc
         if not doc or not doc.boxes:
+            return
+        if not messagebox.askyesno(
+            "Fetch All", "Fetch All may call paid DeepL and LLM / OpenAI APIs. Continue?",
+            parent=self, default="no",
+        ):
+            return
+        if self.app.current_doc is not doc:
             return
         b_idx = self.app.current_box_idx
         if b_idx < 0 or b_idx >= len(doc.boxes):
@@ -966,27 +983,30 @@ class TranslatorAssistantDialog(tk.Toplevel):
         new_text = self.txt_trans.get("1.0", "end-1c")
         old_sp = old_box.speaker
         old_tx = old_box.clean_text
-        box_uid = old_box.uid
+        box_uid = _resolve_get_box_uid()(old_box)
+        old_segs = [s.text for s in old_box.segs]
 
         try:
-            doc.inject_box(b_idx, old_sp, new_text)
+            with host._document_edit_checkpoint(self.app):
+                doc.inject_box(b_idx, old_sp, new_text)
+                self.app.undo_journal.record(
+                    BoxEditDelta(
+                        box_index=b_idx,
+                        old_speaker=old_sp,
+                        new_speaker=old_sp,
+                        old_text=old_tx,
+                        new_text=new_text,
+                        file_path=str(self.app.current_file_path) if self.app.current_file_path else "",
+                        box_uid=box_uid,
+                        source="mtl",
+                        old_seg_texts=old_segs,
+                        new_seg_texts=[s.text for s in doc.boxes[b_idx].segs],
+                    )
+                )
         except Exception as e:
             self.app.logger.exception(f"Failed to apply translation to box {b_idx}:", e)
             self.app.set_status(f"Error applying translation to Box #{b_idx + 1}: {e}", is_error=True)
             return False
-
-        self.app.undo_journal.record(
-            BoxEditDelta(
-                box_index=b_idx,
-                old_speaker=old_sp,
-                new_speaker=old_sp,
-                old_text=old_tx,
-                new_text=new_text,
-                file_path=str(self.app.current_file_path) if self.app.current_file_path else "",
-                box_uid=box_uid,
-                source="mtl",
-            )
-        )
         self.app._modified_boxes.add(b_idx)
         self.app._mark_document_dirty(self.app.current_file_path)
         self.app._dirty_state_changed()

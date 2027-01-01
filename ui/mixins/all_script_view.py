@@ -563,7 +563,8 @@ class _AllScriptBox0Card(tk.Frame):
         ):
             w.bind("<Button-1>", lambda e, b=self: (b.txt_summary.focus_set(), self.app._on_as_box0_click(e))[1] if self.app else None)
             w.bind("<Shift-Button-1>", lambda e, b=self: (b.txt_summary.focus_set(), self.app._on_as_box0_click(e), "break")[2] if self.app else "break")
-            w.bind("<Double-Button-1>", lambda _e: (self.app._on_as_box0_double_click(), "break")[1] if self.app else "break")
+            if w not in (self.lbl_src_meta, self.lbl_meta):
+                w.bind("<Double-Button-1>", lambda _e: (self.app._on_as_box0_double_click(), "break")[1] if self.app else "break")
             w.bind("<MouseWheel>", lambda e: self.app._on_as_mousewheel(e) if self.app else "break")
         for w in (self.txt_summary, self.txt_source_summary, self.lbl_meta, self.lbl_src_meta):
             w.bind("<Shift-B1-Motion>", lambda _e: "break")
@@ -654,9 +655,12 @@ class AllScriptViewMixin:
 
             # 2. Extract char offset from active editor if applicable
             char_offset = 0
-            if not self.current_doc and hasattr(self, "txt_continuous"):
+            if self.current_doc or hasattr(self, "txt_continuous"):
                 try:
-                    diff = self.txt_continuous.count("1.0", "insert", "chars")
+                    active = self.txt_continuous if not self.current_doc else (
+                        self._as_box0_card.txt_summary if self.is_box0_active
+                        else self._as_visible_cards[self.current_box_idx].txt_body)
+                    diff = active.count("1.0", "insert", "chars")
                     char_offset = max(0, diff[0] if diff else 0)
                 except Exception:
                     char_offset = 0
@@ -1485,10 +1489,9 @@ class AllScriptViewMixin:
         import bisect
         desired_slots: List[int] = []
         if dlg_start_slot < len(self._as_slots):
-            dlg_offsets = self._as_slot_offsets[dlg_start_slot:]
-            first_rel = max(0, bisect.bisect_right(dlg_offsets, top_edge) - 1)
-            for rel_i in range(first_rel, len(dlg_offsets)):
-                s_idx = dlg_start_slot + rel_i
+            first = max(dlg_start_slot, bisect.bisect_right(
+                self._as_slot_offsets, top_edge, lo=dlg_start_slot) - 1)
+            for s_idx in range(first, len(self._as_slot_offsets)):
                 s_top = self._as_slot_offsets[s_idx]
                 s_h = self._as_slot_heights[s_idx]
                 if s_top > bot_edge:
@@ -1734,25 +1737,7 @@ class AllScriptViewMixin:
         self._as_selection_anchor = box_idx
         self._as_shift_range = None
         self._as_shift_cursor = None
-        for _idx, _c in getattr(self, "_as_visible_cards", {}).items():
-            if _c is card:
-                continue
-            for _tw in (getattr(_c, "txt_body", None), getattr(_c, "txt_source", None)):
-                if _tw is not None:
-                    try:
-                        if _tw.winfo_exists():
-                            _tw.tag_remove("sel", "1.0", tk.END)
-                    except Exception:
-                        pass
-        _box0 = getattr(self, "_as_box0_card", None)
-        if _box0 is not None:
-            for _tw in (getattr(_box0, "txt_summary", None), getattr(_box0, "txt_source_summary", None)):
-                if _tw is not None:
-                    try:
-                        if _tw.winfo_exists():
-                            _tw.tag_remove("sel", "1.0", tk.END)
-                    except Exception:
-                        pass
+        self._clear_other_card_selections(box_idx)
         self._set_as_active_card(old_idx, box_idx)
         self._sync_header_controls_for_card(box_idx)
         self._update_raw_view()
@@ -1860,6 +1845,20 @@ class AllScriptViewMixin:
         finally:
             self._suppress_continuous_events = prev_sup
 
+    def _clear_other_card_selections(self, active):
+        cards = dict(getattr(self, "_as_visible_cards", {}))
+        cards[-1] = getattr(self, "_as_box0_card", None)
+        for index, card in cards.items():
+            if index == active:
+                continue
+            for name in ("txt_body", "txt_source", "txt_summary", "txt_source_summary"):
+                widget = getattr(card, name, None)
+                try:
+                    if widget is not None and widget.winfo_exists():
+                        widget.tag_remove("sel", "1.0", tk.END)
+                except tk.TclError:
+                    pass
+
     def _focus_continuous_box(
         self,
         box_idx: int,
@@ -1880,7 +1879,7 @@ class AllScriptViewMixin:
             self.is_box0_active = False
             self.current_box_idx = max(0, min(box_idx, total - 1)) if total > 0 else 0
             target_idx = self.current_box_idx
-
+        self._clear_other_card_selections(target_idx)
         # Scroll virtualized list to bring target slot into view
         as_slots = getattr(self, "_as_slots", ())
         as_offsets = getattr(self, "_as_slot_offsets", ())

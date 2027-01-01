@@ -81,6 +81,7 @@ class OptionsSettingsModal:
         self._trace_ids: list[tuple[Any, str]] = []
         self._tooltips: list[Any] = []
         self._page: Optional[tk.Frame] = None
+        self._pages: dict[str, tk.Frame] = {}
         self._category_buttons: dict[str, ttk.Button] = {}
         self._color_buttons: dict[str, tk.Button] = {}
         self._color_vars: dict[str, tk.StringVar] = {}
@@ -196,8 +197,10 @@ class OptionsSettingsModal:
         self.content_wrap = self._role(tk.Frame(self.shell, bg=app.theme["bg_panel"]), "panel")
         self.content_wrap.pack(side="left", fill="both", expand=True, padx=(4, 12), pady=12)
         self.show_category(category if category in dict(CATEGORIES) else "appearance")
+        from ui.modal_grab import acquire_modal
+        if not acquire_modal(self.window, abort=self.close):
+            return
         try:
-            self.window.grab_set()
             self.window.focus_force()
         except tk.TclError:
             pass
@@ -380,21 +383,35 @@ class OptionsSettingsModal:
         if category not in dict(CATEGORIES):
             category = "appearance"
         if (
-            category in ("mtl", "appearance")
-            and _safe_opt_get(self, "_active_category", "") == category
+            _safe_opt_get(self, "_active_category", "") == category
             and _safe_opt_get(self, "_page", None) is not None
         ):
             return
         if self._live_preview_started:
             self._restore_original_appearance()
             self._live_preview_started = False
-        self._clear_page()
+        # Keep category-local variables, validation state and unsaved drafts together.
+        if self._page is not None:
+            self._page.pack_forget()
+            if self._active_category == "mtl":
+                self._cancel_mecab_test()
+                self._cancel_mtl_background_tasks()
+                self._set_mecab_spawn_hold(False)
         self._active_category = category
         app = self.app
         theme = app.theme
         for key, button in self._category_buttons.items():
             button.configure(style="Pink.TButton" if key == category else "TButton")
+        if category in self._pages:
+            self._page = self._pages[category]
+            self._page.pack(fill="both", expand=True)
+            if category == "mtl":
+                self._set_mecab_spawn_hold(not self._mecab_draft_matches_committed())
+                self._sync_mtl_action_bar()
+            self._refresh_modal_theme()
+            return
         self._page = self._role(tk.Frame(self.content_wrap, bg=theme["bg_panel"]), "panel")
+        self._pages[category] = self._page
         self._page.pack(fill="both", expand=True)
         if category == "appearance":
             self._build_appearance(self._page)
@@ -765,6 +782,7 @@ class OptionsSettingsModal:
                 pass
         self._trace_ids.clear()
         self._clear_page()
+        self._pages.clear()
         for tooltip in self._tooltips:
             try:
                 tooltip.on_destroy()

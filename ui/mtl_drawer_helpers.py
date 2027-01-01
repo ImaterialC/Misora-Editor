@@ -316,14 +316,13 @@ def restore_cached(app, engine, box, src_hash):
     if card:
         scratch = card["scratchpad"]
         if scratch.winfo_exists():
-            scratch.delete("1.0", tk.END)
-            scratch.insert("1.0", cached)
-            scratch.edit_reset()
+            key = xuat_cache.draft_key(app, box, engine, "dialogue")
+            xuat_cache.display_result(app, card, key, cached)
         card["provider_text"] = cached
         card["provenance"] = (xuat_cache.external_miss_decision(app, box)
                               if xuat_cache.external_gated(app) else ("ungated",))
         card["stale"] = False
-        xuat_cache.set_card_status(card, "Cached")
+        xuat_cache.set_card_status(card, "Draft" if xuat_cache.capture_draft(app, card) else "Cached")
     return True
 
 
@@ -331,9 +330,12 @@ def reset_external(app, engine, card, box, src_hash, check_readiness):
     scratch = card["scratchpad"]
     if not scratch.winfo_exists() or restore_cached(app, engine, box, src_hash):
         return
-    scratch.delete("1.0", tk.END)
-    scratch.edit_reset()
+    key = xuat_cache.draft_key(app, box, engine, "dialogue")
+    edited = xuat_cache.display_result(app, card, key, "")
     card.update(provider_text=None, provenance=None, stale=False)
+    if edited:
+        xuat_cache.set_card_status(card, "Draft")
+        return
     readiness = check_readiness(app, engine) if vars(app).get("_mtl_plugin_runtime") is not None else None
     if readiness is None:
         xuat_cache.set_card_status(card, "Ready")
@@ -346,7 +348,7 @@ def _candidates(app):
     for engine, card in app._mtl_drawer_cards.items():
         if engine not in EXTERNAL_ENGINES or not app._mtl_drawer_enabled_engines.get(engine):
             continue
-        if (card["provider_text"] is not None or card["scratchpad"].get("1.0", "end-1c")
+        if (xuat_cache.capture_draft(app, card) or card["provider_text"] is not None or card["scratchpad"].get("1.0", "end-1c")
                 or card["lbl_status"].cget("text") == "Translating..."):
             continue
         yield engine

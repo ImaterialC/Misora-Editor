@@ -264,12 +264,20 @@ def _save_quick_launch_urls(self) -> bool:
         var = self._ql_vars.get(target)
         if var is not None and var.get() != norm_url:
             var.set(norm_url)
+    previous = app._ai_quick_launch_urls
     app._ai_quick_launch_urls = dict(validated)
+    try:
+        saved = app._save_user_prefs(silent=True)
+    except Exception:
+        app._ai_quick_launch_urls = previous
+        raise
+    if saved is False:
+        app._ai_quick_launch_urls = previous
+        self._set_ql_feedback("Save failed. Your edits are still here. Retry Save.", role="status_error")
+        return False
     panel = getattr(app, "_ai_prompt_panel", None)
     if panel is not None and callable(getattr(panel, "refresh_quick_launch_tooltips", None)):
         panel.refresh_quick_launch_tooltips()
-    if callable(getattr(app, "_save_user_prefs", None)):
-        app._save_user_prefs(silent=True)
     self._set_ql_feedback("AI Quick Launch URLs saved.", role="status_ok")
     self._refresh_modal_theme()
     if callable(getattr(app, "show_toast", None)):

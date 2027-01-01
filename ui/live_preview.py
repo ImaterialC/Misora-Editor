@@ -259,10 +259,15 @@ def _ensure_clean_editor_packed(app) -> None:
 
 
 def _ensure_txt_dialogue_editable(app, *, stamp_owner: bool = False) -> None:
-    """Unconditionally restore txt_dialogue state='normal' for editable story Dialogue."""
+    """Restore editability only for a live unlocked dialogue box."""
     if getattr(app, "current_doc", None) is None or getattr(app, "is_box0_active", False):
         return
     txt = getattr(app, "txt_dialogue", None)
+    idx = getattr(app, "current_box_idx", -1)
+    if not 0 <= idx < len(app.current_doc.boxes) or app.is_box_locked(idx):
+        if txt is not None and txt.winfo_exists():
+            txt.config(state="disabled")
+        return
     if txt is not None:
         try:
             if txt.winfo_exists() and str(txt.cget("state")) != "normal":
@@ -475,10 +480,8 @@ def set_preview_mode(app, mode: str, *, render: bool = True) -> Tuple[str, Optio
 def cycle_preview_mode(app) -> Tuple[str, Optional[str]]:
     """Advance the Preview toggle through Off -> Split -> Legacy Full -> Off."""
     prev_eff = get_effective_mode(app)
-    var = getattr(app, "var_preview_compiled", None)
-    var_val = bool(var.get()) if var is not None else False
     if prev_eff == "off":
-        app._preview_user_mode = "split" if var_val else "off"
+        app._preview_user_mode = "split"
     elif prev_eff == "split":
         app._preview_user_mode = "legacy"
     else:
@@ -515,6 +518,26 @@ def on_viewport_configure(app) -> None:
     if vars(app).get("_destroyed") or get_user_mode(app) == "off" or not _story_eligible(app):
         return
     schedule(app)
+
+
+def on_dialogue_focus_out(app) -> None:
+    if not is_split_mode(app):
+        return
+    doc, idx = app.current_doc, app.current_box_idx
+    if not 0 <= idx < len(doc.boxes):
+        return
+    box = doc.boxes[idx]
+
+    def confirm():
+        if (not vars(app).get("_destroyed") and app.current_doc is doc
+                and app.current_box_idx == idx and idx < len(doc.boxes)
+                and doc.boxes[idx] is box and is_split_mode(app)
+                and app.focus_get() is not app.txt_dialogue
+                and app._widget_owner_matches("dialogue")
+                and app.txt_dialogue.get("1.0", "end-1c") == box.clean_text):
+            sync_split(app, render=True)
+
+    app.after_idle(confirm)
 
 
 def on_dialogue_content_changed(app, *, immediate: bool = False) -> None:
@@ -607,7 +630,6 @@ def install_box_wheel(app):
             seed(child)
 
     remainder = 0
-    windows = app.tk.call("tk", "windowingsystem") == "win32"
 
     def navigate(event):
         nonlocal remainder
@@ -619,16 +641,15 @@ def install_box_wheel(app):
         if not app.current_doc or vars(app).get("subtitle_session"):
             return "break"
         delta = 120 if event.num == 4 else -120 if event.num == 5 else event.delta
-        if windows:
-            # Precision touchpads can send several fractions of a notch.
-            remainder = delta if remainder * delta < 0 else remainder + delta
-            if abs(remainder) < 120:
-                return "break"
-            remainder = 0
-        if delta > 0:
-            app.on_prev_box()
-        elif delta < 0:
-            app.on_next_box()
+        remainder += delta
+        steps = abs(remainder) // 120
+        delta = remainder
+        remainder -= steps * (120 if delta > 0 else -120)
+        for _ in range(steps):
+            if delta > 0:
+                app.on_prev_box()
+            else:
+                app.on_next_box()
         return "break"
 
     for surface in surfaces:

@@ -1414,6 +1414,8 @@ def _raise_dialogue_tags(widget: host.tk.Text) -> None:
                 "ngui_tag", "search_hit", "sel"):
         if tag in available:
             widget.tag_raise(tag)
+    if getattr(widget, "_ngui_under_overflow", False) and {"ngui_tag", "line_overflow_tier2"} <= set(available):
+        widget.tag_lower("ngui_tag", "line_overflow_tier2")
 
 
 def _apply_overflow_highlights(self, widget: Optional[host.tk.Text]) -> None:

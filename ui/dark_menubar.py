@@ -107,11 +107,12 @@ class DarkMenuBar(tk.Frame):
                   header.winfo_rooty() + header.winfo_height(), header)
 
     def show(self, menu, x, y, header=None):
-        self.dismiss()
         try:
-            self.previous_focus = self.app.focus_get()
+            original = self.previous_focus if self.window is not None else self.app.focus_get()
         except (tk.TclError, KeyError):
-            self.previous_focus = None
+            original = None
+        self.dismiss(restore=False)
+        self.previous_focus = original
         try:
             self.previous_grab = self.app.grab_current()
         except (tk.TclError, KeyError):
@@ -236,27 +237,16 @@ class DarkMenuBar(tk.Frame):
         elif widget in dict(self.headers) and widget != self.current:
             self.open_header(widget)
         else:
-            self.dismiss(restore=False)
-            if widget is not None and widget is not self.app:
-                def _focus_clicked(w=widget):
-                    if getattr(self.app, "_destroyed", False):
-                        return
-                    try:
-                        if not w.winfo_exists():
-                            return
-                        if str(w.cget("takefocus")) == "0":
-                            return
-                    except Exception:
-                        pass
-                    try:
-                        if w.winfo_exists():
-                            w.focus_set()
-                    except Exception:
-                        pass
-                try:
-                    self.app.after_idle(_focus_clicked)
-                except Exception:
-                    pass
+            try:
+                focusable = (widget is not None and widget is not self.app
+                             and widget.winfo_exists() and str(widget.cget("takefocus")) != "0"
+                             and (widget.cget("takefocus") or widget.winfo_class() in
+                                  ("Entry", "Text", "Listbox", "Button", "Spinbox")))
+            except (tk.TclError, KeyError):
+                focusable = False
+            if focusable:
+                self.previous_focus = widget
+            self.dismiss()
 
     def activate(self):
         if self.selected is None:

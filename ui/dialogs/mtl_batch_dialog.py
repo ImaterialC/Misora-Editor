@@ -40,7 +40,6 @@ class BatchTranslateDialog(tk.Toplevel):
         self.geometry("560x420")
         self.minsize(500, 380)
         self.transient(parent)
-        self.grab_set()
 
         t = self.app.theme
         self.configure(bg=t["bg_panel"])
@@ -111,6 +110,8 @@ class BatchTranslateDialog(tk.Toplevel):
 
         self.btn_start = ttk.Button(btn_bar, text="Start Batch", style="Pink.TButton", command=self._start_batch)
         self.btn_start.pack(side="right", padx=4)
+        from ui.modal_grab import acquire_modal
+        acquire_modal(self)
 
     def _end_undo_batch(self) -> None:
         """Close open undo batch strictly once on the UI main thread (BUG-14)."""
@@ -149,9 +150,11 @@ class BatchTranslateDialog(tk.Toplevel):
             self._poll_job = self.after(50, self._poll_worker_queue)
 
     def _on_close(self):
-        if self._is_running:
+        cancel = getattr(self, "_worker_cancel", None)
+        if cancel is not None:
+            cancel.set()
+        if self._is_running and self._poll_job:
             self._cancelled = True
-            self._worker_cancel.set()
             self._close_requested = True
             try:
                 self.withdraw()
@@ -172,8 +175,9 @@ class BatchTranslateDialog(tk.Toplevel):
             self.destroy()
 
     def destroy(self) -> None:
-        if "_worker_cancel" in vars(self):
-            self._worker_cancel.set()
+        cancel = getattr(self, "_worker_cancel", None)
+        if cancel is not None:
+            cancel.set()
         self._cancelled = True
         self._is_running = False
         self._end_undo_batch()
@@ -232,7 +236,10 @@ class BatchTranslateDialog(tk.Toplevel):
                          proceed=lambda sources: self._begin_batch(doc, targets, skipped_locked, cfg, sources))
 
     def _begin_batch(self, doc, targets, skipped_locked, cfg, sources):
-        if self._is_running or cfg.active_engine != self.var_engine.get():
+        if self._is_running:
+            self.lbl_status.config(text="Batch already running.")
+            return
+        if cfg.active_engine != self.var_engine.get():
             self.lbl_status.config(text="Engine changed. Start the batch again.")
             return
         cache_only = cfg.active_engine == xuat_cache.ENGINE
@@ -240,6 +247,7 @@ class BatchTranslateDialog(tk.Toplevel):
         generation = vars(self.app).get("_xuat_index_cancel") if sources else None
         # Unresolved rows must never fall through to an external service.
         eligible = []
+        unresolved = 0
         for i in targets:
             if self.app.is_box_locked(i):
                 skipped_locked += 1
@@ -249,17 +257,17 @@ class BatchTranslateDialog(tk.Toplevel):
                 eligible.append(i)
             elif not cache_only and not (source and source.match.rows):
                 eligible.append(i)
-        self._cache_skipped = len(targets) - len(eligible)
-        self._cache_fallbacks = sum(not src.match.registered for src in sources.values())
+            else:
+                unresolved += 1
+        self._cache_skipped = unresolved
+        self._cache_fallbacks = sum(i in sources and not sources[i].match.registered for i in eligible)
         self._cache_stale = 0
         if not eligible:
             self.lbl_status.config(text="No resolved XUAT translations. Nothing applied.")
             return
         targets = eligible
         self._cancelled = False
-        self._is_running = True
         self._close_requested = False
-        self.btn_start.config(state="disabled")
         self.progress.config(maximum=len(targets), value=0)
 
         # Drain any stale messages from queue
@@ -269,9 +277,16 @@ class BatchTranslateDialog(tk.Toplevel):
             except queue.Empty:
                 break
 
-        delay = float(self.var_delay.get())
-        plugin_runtime = _safe_inst_get(self.app, "_mtl_plugin_runtime", None)
-        engine = _call_with_supported_kwargs(_resolve_mtl_engine(), cfg, plugin_runtime=plugin_runtime)
+        try:
+            delay = float(self.var_delay.get())
+            if not 0 <= delay <= 5:
+                raise ValueError("Delay must be between 0 and 5 seconds.")
+            plugin_runtime = _safe_inst_get(self.app, "_mtl_plugin_runtime", None)
+            engine = _call_with_supported_kwargs(_resolve_mtl_engine(), cfg, plugin_runtime=plugin_runtime)
+        except Exception as exc:
+            self.btn_start.config(state="normal")
+            self.lbl_status.config(text=f"Cannot start batch: {exc}")
+            return
 
         # Snapshot target document identity & box provenance on UI thread (Rule 15 / MAP-017)
         target_doc = doc
@@ -297,12 +312,6 @@ class BatchTranslateDialog(tk.Toplevel):
             for b_idx in targets
         ]
 
-        # Begin undo batch on UI thread before worker thread starts
-        self.app.undo_journal.begin_batch(
-            f"Batch Translate ({len(targets)} boxes)",
-            file_path=str(target_file_path or ""),
-        )
-        self._batch_open = True
         cancel = self._worker_cancel = threading.Event()
         out_queue = self.worker_queue
 
@@ -352,8 +361,24 @@ class BatchTranslateDialog(tk.Toplevel):
             finally:
                 out_queue.put(("done", translated_count, skipped_locked))
 
-        threading.Thread(target=worker, daemon=True).start()
-        self._schedule_poll()
+        try:
+            self.app.undo_journal.begin_batch(
+                f"Batch Translate ({len(targets)} boxes)", file_path=str(target_file_path or ""),
+            )
+            self._batch_open = True
+            self.btn_start.config(state="disabled")
+            self._is_running = True
+            self._schedule_poll()
+            threading.Thread(target=worker, daemon=True).start()
+        except Exception as exc:
+            cancel.set()
+            self._is_running = False
+            if self._poll_job:
+                self.after_cancel(self._poll_job)
+                self._poll_job = None
+            self._end_undo_batch()
+            self.btn_start.config(state="normal")
+            self.lbl_status.config(text=f"Cannot start batch: {exc}")
 
     def _poll_worker_queue(self):
         self._poll_job = None

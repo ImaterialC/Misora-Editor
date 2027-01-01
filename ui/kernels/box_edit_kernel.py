@@ -1124,9 +1124,12 @@ def _on_dialogue_edited(self) -> bool:
     if not self._widget_owner_matches("dialogue"):
         return False
 
-    if self.current_doc and self.current_doc.boxes:
-        self._flush_quick_edit_session()
+    if self.current_doc is not None:
         idx = self.current_box_idx
+        if not isinstance(idx, int) or not 0 <= idx < len(self.current_doc.boxes) or self.is_box_locked(idx):
+            return False
+        if self._flush_quick_edit_session() is False:
+            return False
         box = self.current_doc.boxes[idx]
         old_sp = box.speaker
         old_tx = box.clean_text
@@ -1257,7 +1260,7 @@ def on_clear_dialogue_skeleton(self) -> None:
                 try:
                     self.current_doc.inject_box(i, old_sp, "")
                 except Exception as e:
-                    self.logger.exception(f"Failed to clear box {i}:", e)
+                    self.logger.exception(f"Failed to clear box {i}:", exc=e)
                     continue
 
                 self.undo_journal.record(

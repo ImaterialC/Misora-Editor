@@ -31,6 +31,9 @@ ROOT = Path(__file__).resolve().parents[1]
 
 class TestProvenance(unittest.TestCase):
     def setUp(self):
+        self.confirm_paid = self.enterContext(patch(
+            "ui.dialogs.mtl_assistant_dialog.messagebox.askyesno", return_value=True,
+        ))
         folder = TemporaryDirectory()
         self.addCleanup(folder.cleanup)
         self.root = Path(folder.name)
@@ -914,6 +917,40 @@ class TestProvenance(unittest.TestCase):
             },
         }
         return app
+
+    def test_draft_clear_survives_late_result_and_stays_scoped(self):
+        app = self._make_drawer_provenance_app(["空", "海"])
+        box, other = app.current_doc.boxes
+        pad = app._mtl_drawer_cards["Google"]
+        key = xuat_cache.draft_key(app, box, "Google", "dialogue")
+        xuat_cache.display_result(app, pad, key, "Sky")
+        pad["scratchpad"].delete("1.0", "end")
+        self.assertTrue(xuat_cache.display_result(app, pad, key, "Heavens", arrival=True))
+        self.assertEqual(app._mtl_pending_results[key], "Heavens")
+        second = xuat_cache.draft_key(app, other, "Google", "dialogue")
+        xuat_cache.display_result(app, pad, second, "Sea")
+        self.assertEqual(pad["scratchpad"].get(), "Sea")
+        xuat_cache.display_result(app, pad, key, "Sky")
+        self.assertEqual(pad["scratchpad"].get(), "")
+        self.assertEqual(xuat_cache.all_draft(app, box, "Google", "Sky"), "Sky")
+        app._active_doc_lifetime_id = "reopened"
+        self.assertNotEqual(key, xuat_cache.draft_key(app, box, "Google", "dialogue"))
+
+    def test_supersession_settles_joiners_once(self):
+        app = self._host()
+        app._xuat_loading = True
+        joined = Mock()
+        app._xuat_index_callbacks.append((app._xuat_index_seq, joined))
+        app._supersede_xuat_build()
+        app._supersede_xuat_build()
+        joined.assert_called_once_with(None, "XUAT scan superseded")
+
+    def test_declining_paid_fetch_leaves_generation_intact(self):
+        _, dlg, _ = self._legacy_dialogs()
+        self.confirm_paid.return_value = False
+        dlg._on_fetch_all()
+        self.assertEqual(dlg._req_seq, 0)
+        self.assertTrue(dlg.worker_queue.empty())
 
     def test_stale_external_results_invalidated_and_blocked_across_apply_paths(self):
         self.file.unlink()

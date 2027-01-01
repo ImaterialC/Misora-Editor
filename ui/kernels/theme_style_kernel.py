@@ -189,12 +189,12 @@ def _apply_theme_and_fonts_live(self, save: bool = True) -> None:
             elif role == "label_ribbon":
                 w.configure(bg=t["bg_editor"], fg=t["fg_muted"], font=("Segoe UI", max(8, u_sz - 1), "bold"))
             elif role == "label_accent":
-                w.configure(bg=t["bg_panel"], fg=t["misora_pink"], font=("Segoe UI", u_sz, "bold"))
+                w.configure(bg=t["bg_panel"], fg=legacy.contrast_safe_accent_fg(t["misora_pink"], t["bg_panel"]), font=("Segoe UI", u_sz, "bold"))
             elif role == "label_replace":
                 w.configure(bg=t["bg_panel"], fg=legacy.contrast_safe_accent_fg(t["accent_blue"], t["bg_panel"]),
                             font=("Segoe UI", u_sz, "bold"))
             elif role == "label_voice":
-                w.configure(bg=t["bg_panel"], fg=t["accent_blue"], font=("Segoe UI", max(8, u_sz - 1)))
+                w.configure(bg=t["bg_panel"], fg=legacy.contrast_safe_accent_fg(t["accent_blue"], t["bg_panel"]), font=("Segoe UI", max(8, u_sz - 1)))
             elif role == "label_sep":
                 w.configure(bg=t["bg_panel"], fg=t["border"])
             elif role == "label_ribbon_sep":
@@ -204,7 +204,7 @@ def _apply_theme_and_fonts_live(self, save: bool = True) -> None:
                     bg=action_bg,
                     fg=accent_fg,
                     activebackground=action_hover,
-                    activeforeground=accent_fg,
+                    activeforeground=legacy.best_contrast_fg(action_hover),
                 )
             elif role == "ribbon_btn":
                 dark_p = self._is_dark_color(t["bg_panel"])
@@ -215,7 +215,7 @@ def _apply_theme_and_fonts_live(self, save: bool = True) -> None:
                     bg=r_btn_bg,
                     fg=r_btn_fg,
                     activebackground=r_btn_h,
-                    activeforeground=r_btn_fg,
+                    activeforeground=legacy.best_contrast_fg(r_btn_h, r_btn_fg),
                 )
             elif role == "ribbon_box_btn":
                 box_pal = legacy.get_pa01_box_cluster_palette(t, self._is_light_theme())
@@ -227,7 +227,7 @@ def _apply_theme_and_fonts_live(self, save: bool = True) -> None:
                     bg=box_pal["btn_bg"],
                     fg=box_pal["btn_fg"],
                     activebackground=box_pal["btn_hover"],
-                    activeforeground=box_pal["btn_fg"],
+                    activeforeground=legacy.best_contrast_fg(box_pal["btn_hover"], box_pal["btn_fg"]),
                 )
             elif role in ("ribbon_undo_btn", "ribbon_redo_btn"):
                 dark_p = self._is_dark_color(t["bg_panel"])
@@ -236,9 +236,9 @@ def _apply_theme_and_fonts_live(self, save: bool = True) -> None:
                 grn = t.get("accent_green", "#2e7d32")
                 w.configure(
                     bg=r_btn_bg,
-                    fg=grn,
+                    fg=legacy.contrast_safe_accent_fg(grn, r_btn_bg),
                     activebackground=r_btn_h,
-                    activeforeground=grn,
+                    activeforeground=legacy.contrast_safe_accent_fg(grn, r_btn_h),
                 )
             elif role == "check_panel":
                 panel_dis_fg = legacy._wcag_muted_fg(t["fg_muted"], t["bg_panel"], panel_fg)
@@ -535,6 +535,14 @@ def _apply_theme_and_fonts_live(self, save: bool = True) -> None:
         self.txt_glossary.tag_configure("gl_selected", background=t["highlight_bg"], foreground=hl_fg)
         self._render_glossary_list()
 
+    for name in ("entry_box0_title", "entry_box0_subtitle", "entry_speaker",
+                 "txt_results", "txt_opened_files", "txt_glossary"):
+        widget = getattr(self, name, None)
+        if widget is not None:
+            widget.configure(selectbackground=sel_pal["bg"], selectforeground=sel_pal["fg"])
+            if "inactiveselectbackground" in widget.keys():
+                widget.configure(inactiveselectbackground=sel_pal["inactive_bg"])
+
     if hasattr(self, "_apply_mtl_all_script_theme_tags"):
         self._apply_mtl_all_script_theme_tags()
 
@@ -608,7 +616,7 @@ def _configure_editor_rich_tags(self, widget: legacy.tk.Text, d_fam: str, d_sz: 
     )
     widget.tag_configure(
         "ngui_tag",
-        foreground=t["accent_yellow"],
+        foreground=legacy.contrast_safe_accent_fg(t["accent_yellow"], t["bg_editor"]),
         font=("Consolas", max(8, d_sz - 1)),
     )
     widget.tag_configure(
@@ -651,12 +659,15 @@ def _configure_editor_rich_tags(self, widget: legacy.tk.Text, d_fam: str, d_sz: 
         widget.tag_configure("line_overflow", underline="")
         widget.tag_configure("line_overflow_tier2", underline="")
         widget.tag_configure("line_overflow_vertical", underline=True)
+        widget._ngui_under_overflow = False
         backgrounds = (t["bg_editor"], t2_pal["hl_bg"], t5_pal["hl_bg"])
         candidates = (t["accent_yellow"], t2_pal["hl_fg"], "#000000", "#ffffff")
         for color in candidates:
             if all(legacy.wcag_contrast_ratio(bg, color) >= 4.5 for bg in backgrounds):
                 widget.tag_configure("ngui_tag", foreground=color)
                 break
+        else:
+            widget._ngui_under_overflow = True
         self._raise_dialogue_tags(widget)
         return
     widget.tag_raise("line_overflow")
@@ -713,8 +724,8 @@ def _apply_styles(self) -> None:
 
     style.configure("TLabel", background=t["bg_dark"], foreground=fg_on_dark, font=("Segoe UI", u_sz))
     style.configure("Panel.TLabel", background=t["bg_panel"], foreground=fg_on_panel, font=("Segoe UI", u_sz))
-    style.configure("Header.TLabel", font=("Segoe UI", u_sz + 1, "bold"), foreground=t["misora_pink"])
-    style.configure("Muted.TLabel", foreground=t["fg_muted"], font=("Segoe UI", max(8, u_sz - 1)))
+    style.configure("Header.TLabel", font=("Segoe UI", u_sz + 1, "bold"), foreground=legacy.contrast_safe_accent_fg(t["misora_pink"], t["bg_dark"]))
+    style.configure("Muted.TLabel", foreground=legacy.contrast_safe_accent_fg(t["fg_muted"], t["bg_dark"]), font=("Segoe UI", max(8, u_sz - 1)))
 
     # WCAG-safe Checkbox & Radiobutton clarity across Light & Dark themes (U21)
     ind_bg_unsel = t["bg_editor"]
@@ -1300,7 +1311,8 @@ def _render_dialogue_preview_frame(self, speaker: str, raw_text: str) -> None:
     frame_x = max(PREVIEW_STAGE_PAD_X, (eff_w - frame_w) // 2)
     frame_y = max(PREVIEW_STAGE_PAD_TOP, (eff_h - frame_h + 10) // 2)
 
-    f = self._get_dialogue_measure_font()
+    f = legacy.tkfont.Font(root=canvas, family=d_fam, size=max(8, d_sz - 1), weight="bold")
+    self._preview_plate_font = f
     reference = legacy.tkfont.Font(root=canvas, family=d_fam, size=-100)
     base_px = min(
         win_w * 100 / max(1, reference.measure(digit_sample(57))),
@@ -1355,7 +1367,7 @@ def _render_dialogue_preview_frame(self, speaker: str, raw_text: str) -> None:
             )
         canvas.create_text(
             plate_x1 + plate_w // 2, plate_y1 + plate_h // 2,
-            text=sp_clean, fill=plate_fg, font=(d_fam, max(8, d_sz - 1), "bold"),
+            text=sp_clean, fill=plate_fg, font=f,
             tags=("preview_frame", "preview_nameplate"),
         )
 
@@ -1429,6 +1441,7 @@ def _render_dialogue_preview_frame(self, speaker: str, raw_text: str) -> None:
             )
         finally:
             txt_w.config(state="disabled")
+            self._raise_dialogue_tags(txt_w)
         canvas.tag_raise("preview_nameplate")
         _sync_preview_scrollregion()
         return
@@ -1502,123 +1515,26 @@ def _insert_compiled_ngui_text(
     widget.mark_set(mark_name, insert_pos)
     widget.mark_gravity(mark_name, legacy.tk.RIGHT)
 
-    bold = False
-    italic = False
-    underline = False
-    strike = False
-    sub_mode = 0
-    font_scale = 1.0
-    color_stack: List[Tuple[str, Optional[str]]] = []
+    from ui.preview_ruby import parse_preview_ruby
 
-    def emit_styled_run(chunk: str) -> None:
-        if not chunk:
-            return
-        chunk = chunk.replace("\\n", "\n")
-        if not color_stack:
-            st = self._get_or_create_compiled_style_tag(
-                widget, bold, italic, underline, strike, sub_mode, None, font_scale
-            )
-            widget.insert(mark_name, chunk, base_tags + (st,))
-            return
-
-        top_hex, bot_hex = color_stack[-1]
-        if not bot_hex or len(chunk) <= 1:
-            st = self._get_or_create_compiled_style_tag(
-                widget, bold, italic, underline, strike, sub_mode, top_hex, font_scale
-            )
-            widget.insert(mark_name, chunk, base_tags + (st,))
-            return
-
-        r1, g1, b1 = int(top_hex[1:3], 16), int(top_hex[3:5], 16), int(top_hex[5:7], 16)
-        r2, g2, b2 = int(bot_hex[1:3], 16), int(bot_hex[3:5], 16), int(bot_hex[5:7], 16)
-        denom = max(1, len(chunk) - 1)
-        for idx, ch in enumerate(chunk):
-            ratio = idx / denom
-            ri = int(round(r1 + (r2 - r1) * ratio))
-            gi = int(round(g1 + (g2 - g1) * ratio))
-            bi = int(round(b1 + (b2 - b1) * ratio))
-            step_hex = f"#{ri:02x}{gi:02x}{bi:02x}"
-            st = self._get_or_create_compiled_style_tag(
-                widget, bold, italic, underline, strike, sub_mode, step_hex, font_scale
-            )
-            widget.insert(mark_name, ch, base_tags + (st,))
-
-    last_idx = 0
     try:
-        for m in legacy.NGUI_TOKEN_RE.finditer(raw_text):
-            if m.start() > last_idx:
-                emit_styled_run(raw_text[last_idx:m.start()])
-
-            tok = m.group(0)
-            tok_low = tok.lower()
-
-            if m.group(2) is not None:
-                ruby_txt = m.group(2).replace("\\n", "\n")
-                base_txt = m.group(3)
-                emit_styled_run(base_txt)
-                if ruby_txt:
-                    widget.insert(mark_name, ruby_txt, base_tags + ("compiled_ruby",))
-            elif tok_low == "[b]":
-                bold = True
-            elif tok_low == "[/b]":
-                bold = False
-            elif tok_low == "[i]":
-                italic = True
-            elif tok_low == "[/i]":
-                italic = False
-            elif tok_low == "[u]":
-                underline = True
-            elif tok_low == "[/u]":
-                underline = False
-            elif tok_low == "[s]":
-                strike = True
-            elif tok_low == "[/s]":
-                strike = False
-            elif tok_low == "[sub]":
-                sub_mode = -1
-            elif tok_low == "[/sub]":
-                sub_mode = 0
-            elif tok_low == "[sup]":
-                sub_mode = 1
-            elif tok_low == "[/sup]":
-                sub_mode = 0
-            elif tok_low.startswith("<size=") or tok_low.startswith("[size="):
-                try:
-                    val = tok[6:-1].strip()
-                    if val.endswith("%"):
-                        font_scale = max(0.5, min(3.0, float(val[:-1]) / 100.0))
-                    else:
-                        base_d_sz = 23 if getattr(widget, "_preview_px", None) else int(self.prefs.get("dialogue_font_size", 12))
-                        font_scale = max(0.5, min(3.0, float(val) / base_d_sz))
-                except Exception:
-                    font_scale = 1.0
-            elif tok_low in ("</size>", "[/size]"):
-                font_scale = 1.0
-            elif tok_low == "[/]":
-                bold = False
-                italic = False
-                underline = False
-                strike = False
-                sub_mode = 0
-                font_scale = 1.0
-            elif tok_low in ("[c]", "[/c]", "[/url]") or tok_low.startswith("[url="):
-                pass
-            elif tok == "[-]":
-                if color_stack:
-                    color_stack.pop()
-            elif m.group(4) is not None:
-                c1 = "#" + m.group(4).lower()[:6]
-                c2 = ("#" + m.group(5).lower()[:6]) if m.group(5) else None
-                color_stack.append((c1, c2))
-            elif tok in ("{playername}", "{0}"):
-                widget.insert(mark_name, "{playername}", base_tags + ("compiled_player",))
-            else:
-                emit_styled_run(tok)
-
-            last_idx = m.end()
-
-        if last_idx < len(raw_text):
-            emit_styled_run(raw_text[last_idx:])
+        size = 23 if getattr(widget, "_preview_px", None) else int(self.prefs.get("dialogue_font_size", 12))
+        for index, line in enumerate(parse_preview_ruby(raw_text, base_size=size)):
+            if index:
+                widget.insert(mark_name, "\n", base_tags)
+            for cell in line:
+                for run in cell.runs:
+                    face = run.style
+                    tag = "compiled_player" if run.player else self._get_or_create_compiled_style_tag(
+                        widget, face.bold, face.italic, face.underline, face.strike,
+                        face.script, face.color, face.scale,
+                    )
+                    widget.insert(mark_name, run.text, base_tags + (tag,))
+                if cell.reading:
+                    widget.insert(mark_name, f"({cell.reading})", base_tags + ("compiled_ruby",))
+        for tag in ("search_hit", "sel"):
+            if tag in widget.tag_names():
+                widget.tag_raise(tag)
     finally:
         try:
             widget.mark_unset(mark_name)

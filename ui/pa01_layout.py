@@ -606,10 +606,14 @@ def bind_editor_reflow(app: Any) -> None:
             return
 
     for widget in (header, app.header_left, center, app.header_right):
-        widget.bind("<Configure>", arrange_header, add="+")
+        if not getattr(widget, "_pa01_header_bound", False):
+            widget.bind("<Configure>", arrange_header, add="+")
+            widget._pa01_header_bound = True
     for widget in (app.actions_bar, app.text_actions_cluster, app.box_actions_cluster,
                    app.history_actions_cluster):
-        widget.bind("<Configure>", arrange_actions, add="+")
+        if not getattr(widget, "_pa01_actions_bound", False):
+            widget.bind("<Configure>", arrange_actions, add="+")
+            widget._pa01_actions_bound = True
 
 
 def arrange_inline_fields(app: Any) -> None:
@@ -1248,10 +1252,11 @@ def measure_box0_summary_metrics(
         if not para:
             visual_widths.append(0)
             continue
-        words = para.split(" ")
+        import re
+        words = re.findall(r" +|[^ ]+", para)
         cur = ""
         for word in words:
-            candidate = word if not cur else f"{cur} {word}"
+            candidate = cur + word
             cand_w = int(measure_fn(candidate))
             if cand_w <= safe_57d_w:
                 cur = candidate
@@ -1271,8 +1276,7 @@ def measure_box0_summary_metrics(
                         else:
                             chunk += ch
                     cur = chunk
-        if cur or not words:
-            visual_widths.append(int(measure_fn(cur)))
+        visual_widths.append(int(measure_fn(cur)))
 
     line_count = max(1, len(visual_widths))
     max_px = max(visual_widths, default=0)

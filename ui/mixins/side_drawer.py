@@ -221,7 +221,7 @@ class SideDrawerMixin:
         self.var_glossary_filter = tk.StringVar(master=self)
         self.ent_glossary_filter = self._tag_role(
             tk.Entry(
-                filter_row,
+                filter_row, exportselection=False,
                 textvariable=self.var_glossary_filter,
                 font=("Segoe UI", 9),
                 bg=t["bg_editor"],
@@ -271,7 +271,7 @@ class SideDrawerMixin:
         self.txt_glossary.tag_configure("gl_selected", background=t["highlight_bg"])
 
         self.txt_glossary.bind("<Button-1>", self._on_glossary_click)
-        for _seq in ("<B1-Motion>", "<Shift-B1-Motion>", "<Triple-Button-1>"):
+        for _seq in ("<B1-Motion>", "<Shift-Button-1>", "<Shift-B1-Motion>", "<Triple-Button-1>"):
             self.txt_glossary.bind(_seq, lambda _e: "break")
         self.txt_glossary.bind("<Double-Button-1>", self._on_glossary_double_click)
 
