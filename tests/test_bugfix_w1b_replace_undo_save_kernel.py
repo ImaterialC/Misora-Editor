@@ -5,6 +5,7 @@ instantiate a Tk root or toplevel widget, so the suite is runnable on a display-
 """
 from __future__ import annotations
 
+import ntpath
 import queue
 import tempfile
 import unittest
@@ -1969,7 +1970,8 @@ class TestWave4DesktopCoreKernels(unittest.TestCase):
             app._plain_text_content = "updated"
             app.is_dirty = True
             app._save_active_document_state = misora.MisoraApp._save_active_document_state.__get__(app)
-            app._save_active_document_state()
+            with patch.object(misora.os.path, "normcase", ntpath.normcase):
+                app._save_active_document_state()
             self.assertTrue(app.open_documents[upper_k]["dirty"])
             self.assertEqual(app.open_documents[upper_k]["plain_text"], "updated")
 
