@@ -986,6 +986,13 @@ def _commit_widget_edit(self, widget: Optional[host.tk.Widget] = None) -> None:
 
     # 5. Continuous View plain text fallback
     if widget == getattr(self, "txt_continuous", None):
+        if getattr(self, "var_preview_compiled", None) and self.var_preview_compiled.get():
+            return
+        try:
+            if str(widget.cget("state")) == "disabled":
+                return
+        except Exception:
+            pass
         new_tx = widget.get("1.0", "end-1c")
         if new_tx != getattr(self, "_plain_text_content", ""):
             self.undo_journal.record(
@@ -1062,10 +1069,13 @@ def ensure_dialogue_workspace_ready(self, event: Optional[Any] = None) -> None:
                     if cur_text != expected_text:
                         txt.delete("1.0", host.tk.END)
                         txt.insert("1.0", expected_text)
+                    if txt.get("1.0", "end-1c") == expected_text:
                         txt.edit_modified(False)
+                        self._stamp_widget_owner("dialogue", self._expected_widget_owner("dialogue"))
+                    else:
+                        self._clear_widget_owners("dialogue")
                 except Exception:
-                    pass
-                self._stamp_widget_owner("dialogue", self._expected_widget_owner("dialogue"))
+                    self._clear_widget_owners("dialogue")
     elif not self.current_doc:
         try:
             if str(txt.cget("state")) == "disabled":
@@ -1073,7 +1083,20 @@ def ensure_dialogue_workspace_ready(self, event: Optional[Any] = None) -> None:
         except Exception:
             pass
         if not self._widget_owner_matches("dialogue"):
-            self._stamp_widget_owner("dialogue", self._expected_widget_owner("dialogue"))
+            expected_plain = getattr(self, "_plain_text_content", "")
+            try:
+                cur_text = txt.get("1.0", "end-1c")
+                if cur_text != expected_plain:
+                    txt.delete("1.0", host.tk.END)
+                    txt.insert("1.0", expected_plain)
+                if txt.get("1.0", "end-1c") == expected_plain:
+                    if hasattr(txt, "edit_modified"):
+                        txt.edit_modified(False)
+                    self._stamp_widget_owner("dialogue", self._expected_widget_owner("dialogue"))
+                else:
+                    self._clear_widget_owners("dialogue")
+            except Exception:
+                self._clear_widget_owners("dialogue")
 
     ev_type = str(getattr(event, "type", "")) if event is not None else ""
     if ev_type in ("4", "ButtonPress"):

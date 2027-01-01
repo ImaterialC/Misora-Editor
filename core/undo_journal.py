@@ -82,9 +82,10 @@ class PlainTextDelta:
 
 @dataclass
 class BulkFileDelta:
-    """Replace-All across multiple files: list of (file_path, old_text, new_text) tuples."""
+    """Replace-All across multiple files: list of text 3-tuples or bundle 4-tuples, plus optional verified digests."""
     description: str
-    per_file: List[Tuple[str, str, str]] = field(default_factory=list)
+    per_file: List[Tuple[Any, ...]] = field(default_factory=list)
+    file_digests: Dict[str, Dict[str, Any]] = field(default_factory=dict)
 
 
 @dataclass
@@ -170,7 +171,8 @@ class _FileJournalState:
     undo_stack: List[UndoOperation] = field(default_factory=list)
     redo_stack: List[UndoOperation] = field(default_factory=list)
     revision: int = 0
-    saved_revision: int = 0
+    saved_revision: Optional[int] = 0
+    quarantined_ops: List[UndoOperation] = field(default_factory=list)
 
 
 class MasterUndoJournal:
@@ -440,18 +442,71 @@ class MasterUndoJournal:
             state = self._get_state(file_path)
             state.saved_revision = state.revision
 
+    def invalidate_saved_revision(self, file_path: Optional[Any] = None) -> None:
+        """Invalidate saved_revision after incomplete compensation or uncertain state (S04-B21)."""
+        with self._lock:
+            state = self._get_state(file_path)
+            state.saved_revision = None
+
+    def quarantine_op(self, file_path: Optional[Any], op: UndoOperation) -> None:
+        """Quarantine a half-applied operation whose compensation failed so it cannot be blindly replayed."""
+        with self._lock:
+            state = self._get_state(file_path)
+            state.undo_stack = [o for o in state.undo_stack if o is not op]
+            state.redo_stack = [o for o in state.redo_stack if o is not op]
+            if not any(o is op for o in state.quarantined_ops):
+                state.quarantined_ops.append(op)
+            state.saved_revision = None
+
+    def has_quarantined_ops(self, file_path: Optional[Any] = None) -> bool:
+        """Return True if file_path has unresolved quarantined history operations."""
+        with self._lock:
+            state = self._get_state(file_path)
+            return bool(state.quarantined_ops)
+
     def is_clean(self, file_path: Optional[Any] = None) -> bool:
         """Check if current revision matches the last saved revision for file_path."""
         with self._lock:
             state = self._get_state(file_path)
-            return state.revision == state.saved_revision
+            return state.saved_revision is not None and state.revision == state.saved_revision
+
+    @staticmethod
+    def _op_references_key(op: UndoOperation, key: str) -> bool:
+        for delta in getattr(op, "deltas", ()) or ():
+            fp = getattr(delta, "file_path", None)
+            if fp and _norm_path(fp) == key:
+                return True
+            if isinstance(delta, BulkFileDelta):
+                for item in getattr(delta, "per_file", ()) or ():
+                    if item and _norm_path(item[0]) == key:
+                        return True
+        return False
 
     def prune_file(self, file_path: str) -> None:
-        """Prune undo/redo deltas associated with a closed file path (AGENTS.md Rule 16)."""
+        """Prune undo/redo deltas associated with a closed or reloaded file path (AGENTS.md Rule 16, S04-B12).
+
+        Also removes whole mixed-file operations (e.g. BulkFileDelta) from other file stacks that
+        reference the pruned path so pruning can never leave a partially replayable operation.
+        """
         with self._lock:
             key = _norm_path(file_path)
             if key in self._file_states:
                 del self._file_states[key]
+            if key:
+                for other_key, other_state in self._file_states.items():
+                    was_clean = (
+                        other_state.saved_revision is not None
+                        and other_state.revision == other_state.saved_revision
+                    )
+                    new_undo = [op for op in other_state.undo_stack if not self._op_references_key(op, key)]
+                    new_redo = [op for op in other_state.redo_stack if not self._op_references_key(op, key)]
+                    new_quar = [op for op in other_state.quarantined_ops if not self._op_references_key(op, key)]
+                    removed_undo = len(new_undo) != len(other_state.undo_stack)
+                    other_state.undo_stack = new_undo
+                    other_state.redo_stack = new_redo
+                    other_state.quarantined_ops = new_quar
+                    if removed_undo and not was_clean:
+                        other_state.saved_revision = None
             if self._active_file == key:
                 self._active_file = ""
             if self._last_active_file == key:

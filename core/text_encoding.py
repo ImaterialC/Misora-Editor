@@ -17,12 +17,13 @@ Deterministic BOM hierarchy:
 from __future__ import annotations
 
 import codecs
+import hashlib
 import os
 import re
 import time
 from dataclasses import dataclass
 from pathlib import Path
-from typing import List, Optional, Tuple, Union
+from typing import List, NamedTuple, Optional, Tuple, Union
 
 BOM_UTF8: bytes = b"\xef\xbb\xbf"
 BOM_UTF16_LE: bytes = b"\xff\xfe"
@@ -195,38 +196,188 @@ def read_text_file_strictly(path: Union[str, Path]) -> DecodedText:
     return detect_encoding_and_decode(raw_bytes)
 
 
-def write_atomic_encoded(
+class ExternalFileModifiedError(OSError):
+    """Raised when a target text/v2 file on disk changed externally before or during atomic write."""
+
+    def __init__(
+        self,
+        message: str,
+        path: Optional[Union[str, Path]] = None,
+        expected_sha256: Optional[str] = None,
+        actual_sha256: Optional[str] = None,
+    ) -> None:
+        super().__init__(message)
+        self.path: Optional[Path] = Path(path) if path is not None else None
+        self.expected_sha256: Optional[str] = expected_sha256
+        self.actual_sha256: Optional[str] = actual_sha256
+
+
+class _TextDestination(NamedTuple):
+    path: Path
+    identity: Optional[Tuple[int, int, int, int]]
+    sha256: Optional[str]
+
+
+def _stable_file_sha256(path: Path) -> Tuple[int, int, str]:
+    """Read a regular file from a single FD and return stable (size, mtime_ns, sha256)."""
+    for _attempt in range(2):
+        with open(path, "rb") as fh:
+            st_before = os.fstat(fh.fileno())
+            h = hashlib.sha256()
+            total_size = 0
+            while True:
+                chunk = fh.read(65536)
+                if not chunk:
+                    break
+                h.update(chunk)
+                total_size += len(chunk)
+            st_after = os.fstat(fh.fileno())
+        if (
+            (st_before.st_size, st_before.st_mtime_ns) == (st_after.st_size, st_after.st_mtime_ns)
+            and total_size == st_after.st_size
+        ):
+            return total_size, st_after.st_mtime_ns, h.hexdigest()
+    raise ExternalFileModifiedError(
+        f"File '{path.name}' was modified concurrently while verifying its fingerprint.",
+        path,
+    )
+
+
+def _text_destination(path: Path, expected_sha: Optional[str] = None) -> _TextDestination:
+    """Capture and verify target file identity + SHA-256 before conditional atomic replace."""
+    expected = expected_sha.lower() if expected_sha is not None else None
+    resolved = path.resolve()
+    try:
+        st = path.stat()
+    except FileNotFoundError:
+        if expected is None and not path.is_symlink():
+            return _TextDestination(resolved, None, None)
+        raise ExternalFileModifiedError(
+            f"Target file '{path.name}' no longer exists on disk.",
+            path,
+            expected,
+        ) from None
+
+    def _ident(stat_res: os.stat_result) -> Tuple[int, int, int, int]:
+        return stat_res.st_dev, stat_res.st_ino, stat_res.st_size, stat_res.st_mtime_ns
+
+    try:
+        size, mtime_ns, sha = _stable_file_sha256(path)
+        current = path.stat()
+    except FileNotFoundError as exc:
+        raise ExternalFileModifiedError(
+            f"Target file '{path.name}' no longer exists on disk.",
+            path,
+            expected,
+        ) from exc
+
+    if (
+        _ident(st) != _ident(current)
+        or resolved != path.resolve()
+        or (size, mtime_ns) != (st.st_size, st.st_mtime_ns)
+        or (expected is not None and sha != expected)
+    ):
+        raise ExternalFileModifiedError(
+            f"Target file '{path.name}' was modified externally on disk before save.",
+            path,
+            expected,
+            sha,
+        )
+    return _TextDestination(resolved, _ident(st), sha)
+
+
+def _verify_text_destination(path: Path, accepted: _TextDestination) -> None:
+    """Re-verify target identity and SHA immediately prior to each os.replace attempt."""
+    live = _text_destination(path, accepted.sha256)
+    if live != accepted:
+        raise ExternalFileModifiedError(
+            f"Target file '{path.name}' was modified concurrently on disk during save.",
+            path,
+            accepted.sha256,
+            live.sha256,
+        )
+
+
+def write_atomic_bytes(
     path: Union[str, Path],
-    content: str,
-    encoding: str = "utf-8",
-    has_bom: bool = False,
-    newline: Optional[str] = None,
+    data: bytes,
+    *,
+    expected_source_sha256: Optional[str] = None,
+    verify_postimage: bool = False,
 ) -> None:
-    """Atomic write (.tmp -> os.replace with bounded retry) preserving encoding, BOM, and line endings (S8b-3)."""
+    """Atomically write exact bytes with optional conditional preimage check and postimage verification.
+
+    Note: Per-attempt identity recheck narrows the check-to-replace TOCTOU window but cannot
+    establish an OS-level lock across independent processes; verify_postimage detects immediate
+    external overwrites after os.replace.
+    """
     path = Path(path)
-    data = encode_with_metadata(content, encoding=encoding, has_bom=has_bom, newline=newline)
+    accepted: Optional[_TextDestination] = None
+    if expected_source_sha256 is not None:
+        accepted = _text_destination(path, expected_source_sha256)
 
     tmp_file = path.with_name(f"{path.name}.{os.getpid()}_{time.time_ns()}.tmp")
     try:
-        # Always write pre-encoded bytes to preserve exact newlines and BOMs (BUG-18 / S06)
         tmp_file.write_bytes(data)
 
-        # Bounded retry on Windows for file locks/sharing violations
-        last_err = None
+        last_err: Optional[Exception] = None
         for attempt in range(5):
             try:
+                if accepted is not None:
+                    _verify_text_destination(path, accepted)
                 os.replace(tmp_file, path)
                 last_err = None
                 break
+            except ExternalFileModifiedError:
+                raise
             except (PermissionError, OSError) as e:
                 last_err = e
                 time.sleep(0.05 * (2 ** attempt))
 
         if last_err is not None:
             raise last_err
+
+        if verify_postimage:
+            expected_post_sha = hashlib.sha256(data).hexdigest()
+            try:
+                _, _, actual_post_sha = _stable_file_sha256(path)
+            except FileNotFoundError as exc:
+                raise ExternalFileModifiedError(
+                    f"Target file '{path.name}' disappeared immediately after atomic write.",
+                    path,
+                    expected_post_sha,
+                    None,
+                ) from exc
+            if actual_post_sha != expected_post_sha:
+                raise ExternalFileModifiedError(
+                    f"Post-write verification failed for '{path.name}': external edit raced after replace.",
+                    path,
+                    expected_post_sha,
+                    actual_post_sha,
+                )
     finally:
         if tmp_file.exists():
             try:
                 tmp_file.unlink()
             except Exception:
                 pass
+
+
+def write_atomic_encoded(
+    path: Union[str, Path],
+    content: str,
+    encoding: str = "utf-8",
+    has_bom: bool = False,
+    newline: Optional[str] = None,
+    *,
+    expected_source_sha256: Optional[str] = None,
+    verify_postimage: bool = False,
+) -> None:
+    """Atomic write (.tmp -> os.replace with bounded retry) preserving encoding, BOM, and line endings (S8b-3)."""
+    data = encode_with_metadata(content, encoding=encoding, has_bom=has_bom, newline=newline)
+    write_atomic_bytes(
+        path,
+        data,
+        expected_source_sha256=expected_source_sha256,
+        verify_postimage=verify_postimage,
+    )

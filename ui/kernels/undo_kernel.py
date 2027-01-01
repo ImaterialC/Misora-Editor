@@ -2,10 +2,32 @@
 
 from __future__ import annotations
 
-from typing import Any, List, Optional, Tuple, Union
+import inspect
+import os
+from typing import Any, Dict, List, Optional, Set, Tuple, Union
 
 from ui.kernels import adv_host_kernel
 from ui.legacy_seam import legacy_host as host
+
+
+class _IncompleteCompensationError(RuntimeError):
+    """Raised when rollback/compensation after a failed replay could not be fully verified."""
+
+    def __init__(self, message: str, affected_paths: Optional[List[Any]] = None) -> None:
+        super().__init__(message)
+        self.affected_paths: List[Any] = list(affected_paths or ())
+
+
+class _BulkReplayRolledBackError(RuntimeError):
+    """Raised when a BulkFileDelta failed partway but reverse compensation was fully verified."""
+
+
+def _canon_path_key(path: Any) -> str:
+    try:
+        resolved = str(host.Path(path).resolve())
+    except Exception:
+        resolved = str(path)
+    return os.path.normcase(os.path.normpath(resolved))
 
 
 def _record_saved_checkpoint(self, file_path: Optional[Union[str, host.Path]],
@@ -29,7 +51,11 @@ def _record_saved_checkpoint(self, file_path: Optional[Union[str, host.Path]],
         if getattr(self, "logger", None):
             self.logger.warning("Checkpoint", f"Failed recording saved checkpoint for '{key}': {exc}")
 
-    adv_host_kernel.record_saved_baseline(self, key, doc)
+    try:
+        adv_host_kernel.record_saved_baseline(self, key, doc)
+    except Exception as exc:
+        if getattr(self, "logger", None):
+            self.logger.warning("ADV", f"Failed recording ADV saved baseline for '{key}': {exc}")
 
 
 def _evaluate_checkpoints_for_op(self, op: Any) -> None:
@@ -87,8 +113,16 @@ def _evaluate_checkpoints_for_op(self, op: Any) -> None:
                     try:
                         with journal._lock:
                             j_state = journal._get_state(p)
-                            has_history = bool(j_state.undo_stack or j_state.redo_stack or j_state.saved_revision != 0)
-                            is_clean = (j_state.revision == j_state.saved_revision)
+                            has_history = bool(
+                                j_state.undo_stack
+                                or j_state.redo_stack
+                                or j_state.saved_revision != 0
+                                or getattr(j_state, "quarantined_ops", None)
+                            )
+                            is_clean = (
+                                j_state.saved_revision is not None
+                                and j_state.revision == j_state.saved_revision
+                            )
                         if has_history:
                             entry["dirty"] = not is_clean
                             if self.current_file_path:
@@ -240,44 +274,178 @@ def _after_undo_redo_jump(self, prev_target: int) -> str:
     return ""
 
 
-def on_undo(self) -> None:
-    """Undo the most recent operation, restoring atomicity on partial batch failure."""
+def _flush_before_history_op(self) -> bool:
+    """Flush pending active edits cleanly before moving undo/redo stacks (S04-B22)."""
+    flush_fn = getattr(self, "_flush_active_widget", None)
+    if callable(flush_fn):
+        try:
+            res = flush_fn()
+        except Exception as exc:
+            if getattr(self, "logger", None):
+                self.logger.exception("Failed flushing edits before Undo/Redo:", exc)
+            if hasattr(self, "set_status"):
+                self.set_status(f"Undo/Redo blocked: could not commit pending edit ({exc}).", is_error=True)
+            return False
+        if res is False:
+            return False
+        return True
+    try:
+        if hasattr(self, "_flush_quick_edit_session"):
+            if self._flush_quick_edit_session() is False:
+                return False
+        if hasattr(self, "_commit_widget_edit"):
+            self._commit_widget_edit()
+    except Exception as exc:
+        if getattr(self, "logger", None):
+            self.logger.exception("Failed flushing edits before Undo/Redo:", exc)
+        if hasattr(self, "set_status"):
+            self.set_status(f"Undo/Redo blocked: could not commit pending edit ({exc}).", is_error=True)
+        return False
+    return True
+
+
+def _collect_op_paths(self, op: Any, cur_fp: Optional[str]) -> List[host.Path]:
+    paths: Dict[str, host.Path] = {}
+    for delta in getattr(op, "deltas", ()) or ():
+        fp = getattr(delta, "file_path", None)
+        if fp:
+            try:
+                p = host.Path(fp).resolve()
+                paths[_canon_path_key(p)] = p
+            except Exception:
+                pass
+        elif hasattr(delta, "per_file"):
+            for item in getattr(delta, "per_file", ()) or ():
+                if item:
+                    try:
+                        p = host.Path(item[0]).resolve()
+                        paths[_canon_path_key(p)] = p
+                    except Exception:
+                        pass
+    if cur_fp:
+        try:
+            p = host.Path(cur_fp).resolve()
+            paths.setdefault(_canon_path_key(p), p)
+        except Exception:
+            pass
+    return list(paths.values())
+
+
+def _quarantine_incomplete_op(
+    self,
+    cur_fp: Optional[str],
+    op: Any,
+    affected_paths: Optional[List[Any]] = None,
+) -> List[str]:
+    """Quarantine half-applied operation and invalidate checkpoints/saved revisions (S04-B02/B21)."""
+    journal = getattr(self, "undo_journal", None)
+    if journal is not None and hasattr(journal, "quarantine_op"):
+        journal.quarantine_op(cur_fp, op)
+
+    path_map: Dict[str, host.Path] = {}
+    for p in _collect_op_paths(self, op, cur_fp):
+        path_map[_canon_path_key(p)] = p
+    for raw_p in (affected_paths or ()):
+        if raw_p:
+            try:
+                p = host.Path(raw_p).resolve()
+                path_map[_canon_path_key(p)] = p
+            except Exception:
+                pass
+
+    affected_names: List[str] = []
+    cur_norm = (
+        self._norm_meta_path_key(self.current_file_path)
+        if getattr(self, "current_file_path", None) and hasattr(self, "_norm_meta_path_key")
+        else ""
+    )
+    for p in path_map.values():
+        affected_names.append(p.name)
+        key = str(p)
+        if journal is not None and hasattr(journal, "invalidate_saved_revision"):
+            journal.invalidate_saved_revision(p)
+        if hasattr(self, "_saved_state_checkpoints") and isinstance(self._saved_state_checkpoints, dict):
+            self._saved_state_checkpoints.pop(key, None)
+        for attr in ("_adv_baselines", "_adv_saved_sources", "_adv_saved_effective"):
+            mapping = vars(self).get(attr)
+            if isinstance(mapping, dict):
+                mapping.pop(key, None)
+        open_docs = getattr(self, "open_documents", None)
+        if isinstance(open_docs, dict):
+            open_k = self._find_open_doc_key(p) if hasattr(self, "_find_open_doc_key") else (p if p in open_docs else None)
+            if open_k is not None and open_k in open_docs and isinstance(open_docs[open_k], dict):
+                open_docs[open_k]["dirty"] = True
+                open_docs[open_k]["stale_disk_diverged"] = True
+        if cur_norm and hasattr(self, "_norm_meta_path_key") and self._norm_meta_path_key(p) == cur_norm:
+            self.is_dirty = True
+    return affected_names
+
+
+def _run_history_step(self, *, is_undo: bool) -> None:
+    """Execute one Undo or Redo operation with transactional rollback and quarantine semantics."""
+    action = "Undo" if is_undo else "Redo"
+    past_verb = "Undid" if is_undo else "Redid"
+
     if vars(self).get("_raw_edit_mode"):
         with self.undo_journal._lock:
-            stack = self.undo_journal._get_state(self.current_file_path).undo_stack
+            st = self.undo_journal._get_state(self.current_file_path)
+            stack = st.undo_stack if is_undo else st.redo_stack
             if stack and any(getattr(d, "is_native_adv", False) for d in stack[-1].deltas):
                 self.lbl_status.config(text="Finish Raw editing before replaying a native command.")
                 return
-    if vars(self).get("subtitle_session"):
-        if not self._flush_active_widget():
-            return
-    else:
-        self._flush_quick_edit_session()
-        self._commit_widget_edit()
+
+    if not _flush_before_history_op(self):
+        return
+
     cur_fp = str(self.current_file_path) if self.current_file_path else None
+    if hasattr(self.undo_journal, "has_quarantined_ops") and self.undo_journal.has_quarantined_ops(cur_fp):
+        msg = (
+            f"{action} blocked: a previous history operation had incomplete recovery. "
+            "Reload or reconcile the document before replaying history."
+        )
+        if hasattr(self, "set_status"):
+            self.set_status(msg, is_error=True)
+        elif getattr(self, "lbl_status", None) is not None:
+            self.lbl_status.config(text=msg)
+        if getattr(self, "logger", None):
+            self.logger.warning("Edit", msg)
+        return
+
     prev_target = -1 if getattr(self, "is_box0_active", False) else int(getattr(self, "current_box_idx", 0))
 
     with self.undo_journal._lock:
         state = self.undo_journal._get_state(cur_fp)
-        next_op = state.undo_stack[-1] if state.undo_stack else None
+        stack = state.undo_stack if is_undo else state.redo_stack
+        next_op = stack[-1] if stack else None
 
-    if next_op and not self._confirm_closed_files_for_op(next_op, is_undo=True):
-        self.lbl_status.config(text="Undo cancelled.")
+    if next_op and not self._confirm_closed_files_for_op(next_op, is_undo=is_undo):
+        self.lbl_status.config(text=f"{action} cancelled.")
         return
 
-    op = self.undo_journal.pop_undo(cur_fp)
+    op = self.undo_journal.pop_undo(cur_fp) if is_undo else self.undo_journal.pop_redo(cur_fp)
     if not op:
-        self.lbl_status.config(text="Nothing to undo.")
+        self.lbl_status.config(text=f"Nothing to {action.lower()}.")
         return
+
+    self._last_history_failure_reason = ""
+    self._last_history_refresh_warnings = []
 
     applied_deltas: List[Any] = []
     failure_reason: Optional[str] = None
     failure_exc: Optional[Exception] = None
-    for delta in reversed(op.deltas):
+    incomplete_comp: Optional[_IncompleteCompensationError] = None
+    delta_iter = reversed(op.deltas) if is_undo else iter(op.deltas)
+
+    for delta in delta_iter:
         try:
-            if self._apply_delta(delta, reverse=True, refresh_ui=False) is False:
-                failure_reason = "a delta could not be applied"
+            if self._apply_delta(delta, reverse=is_undo, refresh_ui=False) is False:
+                failure_reason = self._last_history_failure_reason or "a delta could not be applied"
                 break
+        except _IncompleteCompensationError as exc:
+            failure_reason = "incomplete compensation"
+            failure_exc = exc
+            incomplete_comp = exc
+            break
         except Exception as exc:
             failure_reason = "a delta raised an exception"
             failure_exc = exc
@@ -285,43 +453,51 @@ def on_undo(self) -> None:
         applied_deltas.append(delta)
 
     if failure_reason is not None:
-        rollback_ok = True
-        rollback_error: Optional[Exception] = None
-        if not applied_deltas:
-            self._restore_failed_undo_op(cur_fp, op, was_undo=True)
-        else:
+        rollback_ok = (incomplete_comp is None)
+        rollback_error: Optional[Exception] = incomplete_comp
+        affected_paths: List[Any] = list(incomplete_comp.affected_paths) if incomplete_comp is not None else []
+
+        if rollback_ok and not applied_deltas:
+            self._restore_failed_undo_op(cur_fp, op, was_undo=is_undo)
+        elif applied_deltas:
             for applied_delta in reversed(applied_deltas):
                 try:
-                    if self._apply_delta(applied_delta, reverse=False, refresh_ui=False) is False:
+                    if self._apply_delta(applied_delta, reverse=not is_undo, refresh_ui=False) is False:
                         rollback_ok = False
                         break
+                except _IncompleteCompensationError as exc:
+                    rollback_ok = False
+                    rollback_error = exc
+                    affected_paths.extend(exc.affected_paths)
+                    break
                 except Exception as exc:
                     rollback_ok = False
                     rollback_error = exc
                     break
             if rollback_ok:
-                self._restore_failed_undo_op(cur_fp, op, was_undo=True)
+                self._restore_failed_undo_op(cur_fp, op, was_undo=is_undo)
+
+        if not rollback_ok:
+            affected_names = _quarantine_incomplete_op(self, cur_fp, op, affected_paths=affected_paths)
+        else:
+            affected_names = []
 
         self._update_views()
         if self._should_sync_clean_view_after_history():
             self._sync_clean_view_to_current_box()
-        elif (
-            getattr(self, "current_doc", None)
-            and getattr(self.current_doc, "boxes", None)
-            and not getattr(self, "is_box0_active", False)
-            and not (getattr(self, "var_continuous_view", None) and self.var_continuous_view.get())
-            and callable(getattr(self, "_widget_owner_matches", None))
-            and not self._widget_owner_matches("dialogue")
-        ):
-            self._stamp_widget_owner("dialogue", self._expected_widget_owner("dialogue"))
         self._dirty_state_changed()
         self._sync_edit_menu_states()
+
         if rollback_ok:
-            detail = f"Undo aborted; the batch was rolled back and restored: {failure_reason}."
+            detail = f"{action} aborted; the batch was rolled back and restored: {failure_reason}."
             if failure_exc is not None:
                 detail += f" {failure_exc}"
         else:
-            detail = "Undo aborted; rollback failed. The operation was not restored to the Undo stack; reload or verify the document before retrying history operations."
+            affected_str = f" Affected: {', '.join(affected_names)}." if affected_names else ""
+            detail = (
+                f"{action} aborted; rollback failed. The operation was quarantined and not restored to the "
+                f"{action} stack; reload or verify the document before retrying history operations.{affected_str}"
+            )
             if rollback_error is not None:
                 detail += f" {rollback_error}"
         msg = f"{detail} ({op.label})"
@@ -333,6 +509,7 @@ def on_undo(self) -> None:
             self.logger.warning("Edit", msg)
         return
 
+    refresh_warnings = list(getattr(self, "_last_history_refresh_warnings", ()) or ())
     if len(op.deltas) == 1 and getattr(op.deltas[0], "is_native_adv", False):
         if op.deltas[0].native_adv_override is None:
             self._evaluate_checkpoints_for_op(op)
@@ -349,121 +526,31 @@ def on_undo(self) -> None:
             self.adv_inspector.cancel_edit()
             self._update_char_overflow_indicator()
     self._sync_edit_menu_states()
-    self.lbl_status.config(text=f"Undid: {op.label}{dest_suffix}")
-    self.logger.info("Edit", f"Undid operation: {op.label}{dest_suffix}")
+    if refresh_warnings:
+        warn_names = ", ".join(name for name, _ in refresh_warnings)
+        warn_msg = (
+            f"{past_verb} disk changes ({op.label}), but cache refresh failed for: {warn_names}. "
+            "Reload diverged tab(s) before saving."
+        )
+        if hasattr(self, "set_status"):
+            self.set_status(warn_msg, is_error=True)
+        elif getattr(self, "lbl_status", None) is not None:
+            self.lbl_status.config(text=warn_msg)
+        if getattr(self, "logger", None):
+            self.logger.warning("Edit", warn_msg)
+    else:
+        self.lbl_status.config(text=f"{past_verb}: {op.label}{dest_suffix}")
+        self.logger.info("Edit", f"{past_verb} operation: {op.label}{dest_suffix}")
+
+
+def on_undo(self) -> None:
+    """Undo the most recent operation, restoring atomicity on partial batch failure."""
+    _run_history_step(self, is_undo=True)
 
 
 def on_redo(self) -> None:
     """Redo the most recent operation, restoring atomicity on partial batch failure."""
-    if vars(self).get("_raw_edit_mode"):
-        with self.undo_journal._lock:
-            stack = self.undo_journal._get_state(self.current_file_path).redo_stack
-            if stack and any(getattr(d, "is_native_adv", False) for d in stack[-1].deltas):
-                self.lbl_status.config(text="Finish Raw editing before replaying a native command.")
-                return
-    if vars(self).get("subtitle_session"):
-        if not self._flush_active_widget():
-            return
-    else:
-        self._flush_quick_edit_session()
-        self._commit_widget_edit()
-    cur_fp = str(self.current_file_path) if self.current_file_path else None
-    prev_target = -1 if getattr(self, "is_box0_active", False) else int(getattr(self, "current_box_idx", 0))
-
-    with self.undo_journal._lock:
-        state = self.undo_journal._get_state(cur_fp)
-        next_op = state.redo_stack[-1] if state.redo_stack else None
-
-    if next_op and not self._confirm_closed_files_for_op(next_op, is_undo=False):
-        self.lbl_status.config(text="Redo cancelled.")
-        return
-
-    op = self.undo_journal.pop_redo(cur_fp)
-    if not op:
-        self.lbl_status.config(text="Nothing to redo.")
-        return
-
-    applied_deltas: List[Any] = []
-    failure_reason: Optional[str] = None
-    failure_exc: Optional[Exception] = None
-    for delta in op.deltas:
-        try:
-            if self._apply_delta(delta, reverse=False, refresh_ui=False) is False:
-                failure_reason = "a delta could not be applied"
-                break
-        except Exception as exc:
-            failure_reason = "a delta raised an exception"
-            failure_exc = exc
-            break
-        applied_deltas.append(delta)
-
-    if failure_reason is not None:
-        rollback_ok = True
-        rollback_error: Optional[Exception] = None
-        if not applied_deltas:
-            self._restore_failed_undo_op(cur_fp, op, was_undo=False)
-        else:
-            for applied_delta in reversed(applied_deltas):
-                try:
-                    if self._apply_delta(applied_delta, reverse=True, refresh_ui=False) is False:
-                        rollback_ok = False
-                        break
-                except Exception as exc:
-                    rollback_ok = False
-                    rollback_error = exc
-                    break
-            if rollback_ok:
-                self._restore_failed_undo_op(cur_fp, op, was_undo=False)
-
-        self._update_views()
-        if self._should_sync_clean_view_after_history():
-            self._sync_clean_view_to_current_box()
-        elif (
-            getattr(self, "current_doc", None)
-            and getattr(self.current_doc, "boxes", None)
-            and not getattr(self, "is_box0_active", False)
-            and not (getattr(self, "var_continuous_view", None) and self.var_continuous_view.get())
-            and callable(getattr(self, "_widget_owner_matches", None))
-            and not self._widget_owner_matches("dialogue")
-        ):
-            self._stamp_widget_owner("dialogue", self._expected_widget_owner("dialogue"))
-        self._dirty_state_changed()
-        self._sync_edit_menu_states()
-        if rollback_ok:
-            detail = f"Redo aborted; the batch was rolled back and restored: {failure_reason}."
-            if failure_exc is not None:
-                detail += f" {failure_exc}"
-        else:
-            detail = "Redo aborted; rollback failed. The operation was not restored to the Redo stack; reload or verify the document before retrying history operations."
-            if rollback_error is not None:
-                detail += f" {rollback_error}"
-        msg = f"{detail} ({op.label})"
-        if hasattr(self, "set_status"):
-            self.set_status(msg, is_error=True)
-        elif getattr(self, "lbl_status", None) is not None:
-            self.lbl_status.config(text=msg)
-        if getattr(self, "logger", None):
-            self.logger.warning("Edit", msg)
-        return
-
-    if len(op.deltas) == 1 and getattr(op.deltas[0], "is_native_adv", False):
-        if op.deltas[0].native_adv_override is None:
-            self._evaluate_checkpoints_for_op(op)
-        self._refresh_native_adv()
-        dest_suffix = ""
-    else:
-        self._update_views()
-        if self._should_sync_clean_view_after_history():
-            self._sync_clean_view_to_current_box()
-        dest_suffix = self._after_undo_redo_jump(prev_target)
-        self._evaluate_checkpoints_for_op(op)
-        self._dirty_state_changed()
-        if vars(self).get("adv_inspector"):
-            self.adv_inspector.cancel_edit()
-            self._update_char_overflow_indicator()
-    self._sync_edit_menu_states()
-    self.lbl_status.config(text=f"Redid: {op.label}{dest_suffix}")
-    self.logger.info("Edit", f"Redid operation: {op.label}{dest_suffix}")
+    _run_history_step(self, is_undo=False)
 
 
 def _ensure_delta_target_active(self, target_file: Optional[host.Path]) -> bool:
@@ -670,6 +757,163 @@ def _apply_metadata_delta(self, delta, reverse, refresh_ui) -> bool:
     return True
 
 
+def _capture_doc_replay_state(self, target_p: Optional[host.Path]) -> Dict[str, Any]:
+    """Snapshot all document, metadata, selection, owner, and open-cache state before structural replay (S04-B02)."""
+    doc = self.current_doc
+    is_ls = bool(callable(getattr(self, "_is_lipsync_doc", None)) and self._is_lipsync_doc(doc))
+    if is_ls:
+        doc_state: Any = doc.snapshot_state()
+    else:
+        doc_state = (host.copy.deepcopy(doc.records), set(doc.removed_records))
+
+    open_k = None
+    entry_snap = None
+    open_docs = getattr(self, "open_documents", None)
+    if target_p and isinstance(open_docs, dict):
+        open_k = self._find_open_doc_key(target_p) if hasattr(self, "_find_open_doc_key") else (
+            host.Path(target_p).resolve() if host.Path(target_p).resolve() in open_docs else None
+        )
+        if open_k is not None and open_k in open_docs and isinstance(open_docs[open_k], dict):
+            ent = open_docs[open_k]
+            missing = object()
+            entry_snap = {
+                "missing": missing,
+                "dirty": ent.get("dirty", missing),
+                "locked_box_uids": set(ent["locked_box_uids"]) if "locked_box_uids" in ent else missing,
+                "original_jp_by_uid": dict(ent["original_jp_by_uid"]) if "original_jp_by_uid" in ent else missing,
+                "modified_box_uids": set(ent["modified_box_uids"]) if "modified_box_uids" in ent else missing,
+                "selected_boxes": set(ent["selected_boxes"]) if "selected_boxes" in ent else missing,
+                "current_box_idx": ent.get("current_box_idx", missing),
+                "is_box0_active": ent.get("is_box0_active", missing),
+            }
+
+    state_dict = vars(self)
+    raw_sel = state_dict.get("_selected_boxes")
+    raw_shift = state_dict.get("_as_shift_range")
+    return {
+        "target_p": target_p,
+        "doc": doc,
+        "is_ls": is_ls,
+        "doc_state": doc_state,
+        "current_box_idx": state_dict.get("current_box_idx", 0),
+        "is_box0_active": state_dict.get("is_box0_active", False),
+        "is_dirty": state_dict.get("is_dirty", False),
+        "has_locked": "_locked_box_uids" in state_dict and state_dict["_locked_box_uids"] is not None,
+        "locked_box_uids": set(state_dict["_locked_box_uids"]) if state_dict.get("_locked_box_uids") is not None else set(),
+        "original_jp_by_uid": dict(state_dict.get("_original_jp_by_uid") or {}),
+        "modified_box_uids": set(state_dict.get("_modified_box_uids") or ()),
+        "modified_boxes": set(state_dict.get("_modified_boxes") or ()),
+        "locked_boxes": set(state_dict.get("_locked_boxes") or ()),
+        "has_selected": isinstance(raw_sel, set),
+        "selected_boxes": set(raw_sel) if isinstance(raw_sel, set) else raw_sel,
+        "has_anchor": "_as_selection_anchor" in state_dict,
+        "as_selection_anchor": state_dict.get("_as_selection_anchor"),
+        "has_shift_range": "_as_shift_range" in state_dict,
+        "as_shift_range": set(raw_shift) if isinstance(raw_shift, set) else raw_shift,
+        "has_shift_cursor": "_as_shift_cursor" in state_dict,
+        "as_shift_cursor": state_dict.get("_as_shift_cursor"),
+        "has_owners": isinstance(state_dict.get("_widget_owners"), dict),
+        "widget_owners": dict(state_dict["_widget_owners"]) if isinstance(state_dict.get("_widget_owners"), dict) else None,
+        "has_owner_meta": isinstance(state_dict.get("_widget_owner_meta"), dict),
+        "widget_owner_meta": dict(state_dict["_widget_owner_meta"]) if isinstance(state_dict.get("_widget_owner_meta"), dict) else None,
+        "has_adv_proj": "_adv_projection" in state_dict,
+        "adv_projection": state_dict.get("_adv_projection"),
+        "has_clean_metrics": "_clean_metrics" in state_dict,
+        "clean_metrics": state_dict.get("_clean_metrics"),
+        "open_k": open_k,
+        "entry_snap": entry_snap,
+        "sync_registered_uids": [],
+        "sync_unregistered_uids": [],
+    }
+
+
+def _restore_doc_replay_state(self, snap: Dict[str, Any], cause: Exception) -> None:
+    """Restore snapshot after a failed delta mutation; raise _IncompleteCompensationError if rollback fails."""
+    try:
+        doc = snap["doc"]
+        if snap["is_ls"]:
+            doc.restore_state(snap["doc_state"])
+        else:
+            prev_records, prev_removed = snap["doc_state"]
+            doc.records = prev_records
+            doc.removed_records = prev_removed
+            doc._rebuild_boxes()
+
+        self.current_box_idx = snap["current_box_idx"]
+        self.is_box0_active = snap["is_box0_active"]
+        self.is_dirty = snap["is_dirty"]
+        if snap["has_locked"]:
+            self._locked_box_uids = set(snap["locked_box_uids"])
+        self._original_jp_by_uid = dict(snap["original_jp_by_uid"])
+        self._modified_box_uids = set(snap["modified_box_uids"])
+        if hasattr(self, "_modified_boxes"):
+            self._modified_boxes = set(snap["modified_boxes"])
+        if hasattr(self, "_locked_boxes"):
+            self._locked_boxes = set(snap["locked_boxes"])
+        if snap["has_selected"]:
+            self._selected_boxes = set(snap["selected_boxes"])
+        if snap["has_anchor"]:
+            self._as_selection_anchor = snap["as_selection_anchor"]
+        if snap["has_shift_range"]:
+            self._as_shift_range = (
+                set(snap["as_shift_range"]) if isinstance(snap["as_shift_range"], set) else snap["as_shift_range"]
+            )
+        if snap["has_shift_cursor"]:
+            self._as_shift_cursor = snap["as_shift_cursor"]
+        if snap["has_owners"]:
+            self._widget_owners = dict(snap["widget_owners"])
+        if snap["has_owner_meta"]:
+            self._widget_owner_meta = dict(snap["widget_owner_meta"])
+        if snap["has_adv_proj"]:
+            self._adv_projection = snap["adv_projection"]
+        if snap["has_clean_metrics"]:
+            self._clean_metrics = snap["clean_metrics"]
+
+        open_k = snap["open_k"]
+        entry_snap = snap["entry_snap"]
+        if open_k is not None and entry_snap is not None and open_k in getattr(self, "open_documents", {}):
+            ent = self.open_documents[open_k]
+            missing = entry_snap["missing"]
+            for field_name in (
+                "dirty",
+                "locked_box_uids",
+                "original_jp_by_uid",
+                "modified_box_uids",
+                "selected_boxes",
+                "current_box_idx",
+                "is_box0_active",
+            ):
+                val = entry_snap[field_name]
+                if val is missing:
+                    ent.pop(field_name, None)
+                else:
+                    ent[field_name] = val
+
+        sync_mgr = getattr(self, "sync_manager", None)
+        if sync_mgr is not None:
+            prev_jp = snap["original_jp_by_uid"]
+            extra_registered = [u for u in snap["sync_registered_uids"] if u not in prev_jp]
+            if extra_registered and hasattr(sync_mgr, "unregister_jp_keys"):
+                sync_mgr.unregister_jp_keys(extra_registered)
+            for uid in snap["sync_unregistered_uids"]:
+                if uid in prev_jp and prev_jp[uid]:
+                    sync_mgr.register_jp_key(uid, prev_jp[uid])
+            for uid in snap["sync_registered_uids"]:
+                if uid in prev_jp and prev_jp[uid]:
+                    sync_mgr.register_jp_key(uid, prev_jp[uid])
+
+        if hasattr(self, "_resync_box_indices_from_uids"):
+            self._resync_box_indices_from_uids()
+        if hasattr(self, "_modified_boxes"):
+            self._modified_boxes = set(snap["modified_boxes"])
+    except Exception as rb_exc:
+        affected = [snap["target_p"]] if snap.get("target_p") else []
+        raise _IncompleteCompensationError(
+            f"Rollback failed after '{cause}': {rb_exc}",
+            affected_paths=affected,
+        ) from rb_exc
+
+
 def _apply_document_records_delta(self, delta, reverse, refresh_ui) -> bool:
     target_file = host.Path(delta.file_path) if delta.file_path else None
     if not self._ensure_delta_target_active(target_file):
@@ -677,10 +921,10 @@ def _apply_document_records_delta(self, delta, reverse, refresh_ui) -> bool:
     self._exit_raw_edit_mode(refresh=False)
     if not self.current_doc:
         return False
-    prev_owners = dict(getattr(self, "_widget_owners", {}) or {})
-    self._clear_widget_owners()
+    target_p = target_file or self.current_file_path
+    snap = _capture_doc_replay_state(self, target_p)
     prev_box_uids = {host._get_box_uid(b) for b in (self.current_doc.boxes or ()) if host._get_box_uid(b) is not None}
-    prev_jp_uids = set(getattr(self, "_original_jp_by_uid", {}) or ())
+    prev_jp_uids = set(snap["original_jp_by_uid"].keys())
     prev_sel = set(getattr(self, "_selected_boxes", set()) or ())
     prev_box0_sel = (-1 in prev_sel)
     prev_sel_uids = {
@@ -690,68 +934,61 @@ def _apply_document_records_delta(self, delta, reverse, refresh_ui) -> bool:
     }
     target_recs = delta.old_records if reverse else delta.new_records
     target_removed = delta.old_removed_records if reverse else delta.new_removed_records
-    prev_records = self.current_doc.records
-    prev_removed = self.current_doc.removed_records
     try:
+        self._clear_widget_owners()
         self.current_doc.records = host.copy.deepcopy(target_recs)
         self.current_doc.removed_records = set(target_removed)
         self.current_doc._rebuild_boxes()
-    except Exception:
-        self.current_doc.records = prev_records
-        self.current_doc.removed_records = prev_removed
-        try:
-            self.current_doc._rebuild_boxes()
-        except Exception:
-            pass
-        self._widget_owners = dict(prev_owners)
-        raise
 
-    self._locked_box_uids = set(delta.old_locked_uids if reverse else delta.new_locked_uids)
-    self._original_jp_by_uid = dict(delta.old_jp_by_uid if reverse else delta.new_jp_by_uid)
-    target_mod_uids = (
-        getattr(delta, "old_modified_uids", None)
-        if reverse
-        else getattr(delta, "new_modified_uids", None)
-    )
-    if target_mod_uids is not None:
-        self._modified_box_uids = set(target_mod_uids)
-    remapped_sel = {
-        i for i, b in enumerate(self.current_doc.boxes or ())
-        if host._get_box_uid(b) in prev_sel_uids
-    }
-    if prev_box0_sel and self.current_doc.has_metadata():
-        remapped_sel.add(-1)
-    self._selected_boxes = remapped_sel
-    self._reset_as_selection_anchor()
-    new_box_uids = {host._get_box_uid(b) for b in (self.current_doc.boxes or ()) if host._get_box_uid(b) is not None}
-    outgoing_uids = (prev_box_uids | prev_jp_uids) - (new_box_uids | set(self._original_jp_by_uid.keys()))
-    if hasattr(self, "sync_manager") and self.sync_manager is not None:
-        if outgoing_uids and hasattr(self.sync_manager, "unregister_jp_keys"):
-            self.sync_manager.unregister_jp_keys(outgoing_uids)
-        for b_uid, jp_txt in self._original_jp_by_uid.items():
-            if jp_txt:
-                self.sync_manager.register_jp_key(b_uid, jp_txt)
-    target_p = target_file or self.current_file_path
-    if target_p and hasattr(self, "open_documents"):
-        open_k = self._find_open_doc_key(target_p) if hasattr(self, "_find_open_doc_key") else host.Path(target_p).resolve()
-        if open_k and open_k in self.open_documents:
-            self.open_documents[open_k]["locked_box_uids"] = set(self._locked_box_uids)
-            self.open_documents[open_k]["original_jp_by_uid"] = dict(self._original_jp_by_uid)
-            self.open_documents[open_k]["selected_boxes"] = set(self._selected_boxes)
+        self._locked_box_uids = set(delta.old_locked_uids if reverse else delta.new_locked_uids)
+        self._original_jp_by_uid = dict(delta.old_jp_by_uid if reverse else delta.new_jp_by_uid)
+        target_mod_uids = (
+            getattr(delta, "old_modified_uids", None)
+            if reverse
+            else getattr(delta, "new_modified_uids", None)
+        )
+        if target_mod_uids is not None:
+            self._modified_box_uids = set(target_mod_uids)
+        remapped_sel = {
+            i for i, b in enumerate(self.current_doc.boxes or ())
+            if host._get_box_uid(b) in prev_sel_uids
+        }
+        if prev_box0_sel and self.current_doc.has_metadata():
+            remapped_sel.add(-1)
+        self._selected_boxes = remapped_sel
+        self._reset_as_selection_anchor()
+        new_box_uids = {host._get_box_uid(b) for b in (self.current_doc.boxes or ()) if host._get_box_uid(b) is not None}
+        outgoing_uids = (prev_box_uids | prev_jp_uids) - (new_box_uids | set(self._original_jp_by_uid.keys()))
+        if hasattr(self, "sync_manager") and self.sync_manager is not None:
+            if outgoing_uids and hasattr(self.sync_manager, "unregister_jp_keys"):
+                self.sync_manager.unregister_jp_keys(outgoing_uids)
+                snap["sync_unregistered_uids"].extend(outgoing_uids)
+            for b_uid, jp_txt in self._original_jp_by_uid.items():
+                if jp_txt:
+                    self.sync_manager.register_jp_key(b_uid, jp_txt)
+                    snap["sync_registered_uids"].append(b_uid)
+        if snap["open_k"] is not None and snap["open_k"] in getattr(self, "open_documents", {}):
+            ent = self.open_documents[snap["open_k"]]
+            ent["locked_box_uids"] = set(self._locked_box_uids)
+            ent["original_jp_by_uid"] = dict(self._original_jp_by_uid)
+            ent["selected_boxes"] = set(self._selected_boxes)
             if target_mod_uids is not None:
-                self.open_documents[open_k]["modified_box_uids"] = set(self._modified_box_uids)
-    self._resync_box_indices_from_uids()
+                ent["modified_box_uids"] = set(self._modified_box_uids)
+        self._resync_box_indices_from_uids()
 
-    target_box_idx = delta.old_box_idx if reverse else delta.new_box_idx
-    if self.current_doc.boxes:
-        self.current_box_idx = max(0, min(target_box_idx, len(self.current_doc.boxes) - 1))
-    else:
-        self.current_box_idx = 0
-    target_is_box0 = delta.old_is_box0 if reverse else delta.new_is_box0
-    self.is_box0_active = bool(target_is_box0 and self.current_doc.has_metadata())
-    self._mark_document_dirty(target_p)
-    if refresh_ui:
-        self._update_views()
+        target_box_idx = delta.old_box_idx if reverse else delta.new_box_idx
+        if self.current_doc.boxes:
+            self.current_box_idx = max(0, min(target_box_idx, len(self.current_doc.boxes) - 1))
+        else:
+            self.current_box_idx = 0
+        target_is_box0 = delta.old_is_box0 if reverse else delta.new_is_box0
+        self.is_box0_active = bool(target_is_box0 and self.current_doc.has_metadata())
+        self._mark_document_dirty(target_p)
+        if refresh_ui:
+            self._update_views()
+    except Exception as exc:
+        _restore_doc_replay_state(self, snap, exc)
+        raise
     return True
 
 
@@ -762,44 +999,49 @@ def _apply_box_snapshot_replace_delta(self, delta, reverse, refresh_ui) -> bool:
         return False
     if not self.current_doc or not (0 <= delta.box_index < len(self.current_doc.boxes)):
         return False
-    old_uid = self.current_doc.boxes[delta.box_index].uid
-    if delta.source == "tier2_restore":
-        from core.tier2_backup import apply_snapshot
-        before = delta.new_snapshot if reverse else delta.old_snapshot
-        if not apply_snapshot(self.current_doc, delta.box_index, delta.box_uid, before, target_snap):
-            return False
-    else:
-        self.current_doc.replace_box(delta.box_index, target_snap)
-    new_uid = self.current_doc.boxes[delta.box_index].uid
     target_p = target_file or self.current_file_path
-    open_k = None
-    if target_p and hasattr(self, "open_documents"):
-        open_k = self._find_open_doc_key(target_p) if hasattr(self, "_find_open_doc_key") else host.Path(target_p).resolve()
-    if hasattr(self, "_original_jp_by_uid") and old_uid in self._original_jp_by_uid:
-        jp_val = self._original_jp_by_uid.pop(old_uid)
-        self._original_jp_by_uid[new_uid] = jp_val
-        if hasattr(self, "sync_manager") and self.sync_manager is not None:
-            if hasattr(self.sync_manager, "unregister_jp_keys"):
-                self.sync_manager.unregister_jp_keys([old_uid])
-            self.sync_manager.register_jp_key(new_uid, jp_val)
-        if open_k and open_k in self.open_documents:
-            self.open_documents[open_k]["original_jp_by_uid"] = dict(self._original_jp_by_uid)
-    if hasattr(self, "_locked_box_uids") and old_uid in self._locked_box_uids:
-        self._locked_box_uids.discard(old_uid)
-        self._locked_box_uids.add(new_uid)
-        if open_k and open_k in self.open_documents:
-            self.open_documents[open_k]["locked_box_uids"] = set(self._locked_box_uids)
-    if hasattr(self, "_modified_box_uids"):
-        self._modified_box_uids.discard(old_uid)
-        self._modified_box_uids.add(new_uid)
-        if open_k and open_k in self.open_documents:
-            self.open_documents[open_k]["modified_box_uids"] = set(self._modified_box_uids)
-    self.is_box0_active = False
-    self.current_box_idx = delta.box_index
-    self._resync_box_indices_from_uids()
-    self._mark_document_dirty(target_p)
-    if refresh_ui:
-        self._update_views()
+    snap = _capture_doc_replay_state(self, target_p)
+    old_uid = self.current_doc.boxes[delta.box_index].uid
+    try:
+        if delta.source == "tier2_restore":
+            from core.tier2_backup import apply_snapshot
+            before = delta.new_snapshot if reverse else delta.old_snapshot
+            if not apply_snapshot(self.current_doc, delta.box_index, delta.box_uid, before, target_snap):
+                return False
+        else:
+            self.current_doc.replace_box(delta.box_index, target_snap)
+        new_uid = self.current_doc.boxes[delta.box_index].uid
+        open_k = snap["open_k"]
+        if hasattr(self, "_original_jp_by_uid") and old_uid in self._original_jp_by_uid:
+            jp_val = self._original_jp_by_uid.pop(old_uid)
+            self._original_jp_by_uid[new_uid] = jp_val
+            if hasattr(self, "sync_manager") and self.sync_manager is not None:
+                if hasattr(self.sync_manager, "unregister_jp_keys"):
+                    self.sync_manager.unregister_jp_keys([old_uid])
+                    snap["sync_unregistered_uids"].append(old_uid)
+                self.sync_manager.register_jp_key(new_uid, jp_val)
+                snap["sync_registered_uids"].append(new_uid)
+            if open_k is not None and open_k in getattr(self, "open_documents", {}):
+                self.open_documents[open_k]["original_jp_by_uid"] = dict(self._original_jp_by_uid)
+        if hasattr(self, "_locked_box_uids") and old_uid in self._locked_box_uids:
+            self._locked_box_uids.discard(old_uid)
+            self._locked_box_uids.add(new_uid)
+            if open_k is not None and open_k in getattr(self, "open_documents", {}):
+                self.open_documents[open_k]["locked_box_uids"] = set(self._locked_box_uids)
+        if hasattr(self, "_modified_box_uids"):
+            self._modified_box_uids.discard(old_uid)
+            self._modified_box_uids.add(new_uid)
+            if open_k is not None and open_k in getattr(self, "open_documents", {}):
+                self.open_documents[open_k]["modified_box_uids"] = set(self._modified_box_uids)
+        self.is_box0_active = False
+        self.current_box_idx = delta.box_index
+        self._resync_box_indices_from_uids()
+        self._mark_document_dirty(target_p)
+        if refresh_ui:
+            self._update_views()
+    except Exception as exc:
+        _restore_doc_replay_state(self, snap, exc)
+        raise
     return True
 
 
@@ -816,23 +1058,9 @@ def _apply_box_structural_delta(self, delta, reverse, refresh_ui) -> bool:
         self._original_jp_by_uid = {}
     if not hasattr(self, "_modified_box_uids"):
         self._modified_box_uids = set()
-    prev_records = host.copy.deepcopy(self.current_doc.records)
-    prev_removed = set(self.current_doc.removed_records)
-    prev_box_idx = getattr(self, "current_box_idx", 0)
-    prev_is_box0 = getattr(self, "is_box0_active", False)
-    prev_orig_jp = dict(self._original_jp_by_uid)
-    prev_mod_uids = set(self._modified_box_uids)
-    prev_locked_uids = (
-        set(self._locked_box_uids)
-        if hasattr(self, "_locked_box_uids") and self._locked_box_uids is not None
-        else None
-    )
-    has_selected_boxes = hasattr(self, "_selected_boxes") and isinstance(self._selected_boxes, set)
-    prev_selected_boxes = set(self._selected_boxes) if has_selected_boxes else None
-    prev_anchor = getattr(self, "_as_selection_anchor", None)
-    raw_prev_range = getattr(self, "_as_shift_range", None)
-    prev_shift_range = set(raw_prev_range) if isinstance(raw_prev_range, set) else raw_prev_range
-    prev_shift_cursor = getattr(self, "_as_shift_cursor", None)
+    target_p = target_file or self.current_file_path
+    snap = _capture_doc_replay_state(self, target_p)
+    has_selected_boxes = snap["has_selected"]
     if has_selected_boxes and hasattr(self, "_snapshot_selected_box_uids"):
         sel_uids, box0_sel = self._snapshot_selected_box_uids()
     else:
@@ -840,15 +1068,16 @@ def _apply_box_structural_delta(self, delta, reverse, refresh_ui) -> bool:
     pending_jp_register: List[Tuple[int, str]] = []
     pending_jp_unregister: List[int] = []
     try:
+        self._clear_widget_owners()
         if is_insert:
             if indices is not None and len(indices) == len(delta.snapshots):
                 iter_pairs = list(zip(indices, delta.snapshots))
                 self.current_box_idx = indices[0] if indices else delta.box_index
             else:
-                iter_pairs = [(delta.box_index + offset, snap) for offset, snap in enumerate(delta.snapshots)]
+                iter_pairs = [(delta.box_index + offset, snap_b) for offset, snap_b in enumerate(delta.snapshots)]
                 self.current_box_idx = delta.box_index
-            for offset, (idx, snap) in enumerate(iter_pairs):
-                inserted_box = self.current_doc.insert_box(idx, snap)
+            for offset, (idx, snap_b) in enumerate(iter_pairs):
+                inserted_box = self.current_doc.insert_box(idx, snap_b)
                 new_uid = host._get_box_uid(inserted_box)
                 jp_val = (
                     delta_jp_keys[offset]
@@ -880,64 +1109,38 @@ def _apply_box_structural_delta(self, delta, reverse, refresh_ui) -> bool:
                     pending_jp_unregister.append(duid)
             target_box = indices[0] if indices else delta.box_index
             self.current_box_idx = max(0, min(target_box, len(self.current_doc.boxes) - 1)) if self.current_doc.boxes else 0
-    except Exception:
-        self.current_doc.records = prev_records
-        self.current_doc.removed_records = prev_removed
-        try:
-            self.current_doc._rebuild_boxes()
-        except Exception:
-            pass
-        self.current_box_idx = prev_box_idx
-        self.is_box0_active = prev_is_box0
-        self._original_jp_by_uid = prev_orig_jp
-        self._modified_box_uids = prev_mod_uids
-        if prev_locked_uids is not None:
-            self._locked_box_uids = prev_locked_uids
-        if prev_selected_boxes is not None:
-            self._selected_boxes = prev_selected_boxes
-        if hasattr(self, "_as_selection_anchor"):
-            self._as_selection_anchor = prev_anchor
-        if hasattr(self, "_as_shift_range"):
-            self._as_shift_range = prev_shift_range
-        if hasattr(self, "_as_shift_cursor"):
-            self._as_shift_cursor = prev_shift_cursor
-        if hasattr(self, "_resync_box_indices_from_uids"):
-            self._resync_box_indices_from_uids()
-        raise
-    if hasattr(self, "sync_manager") and self.sync_manager is not None:
-        for new_uid, jp_val in pending_jp_register:
-            self.sync_manager.register_jp_key(new_uid, jp_val)
-        if pending_jp_unregister and hasattr(self.sync_manager, "unregister_jp_keys"):
-            self.sync_manager.unregister_jp_keys(pending_jp_unregister)
-    self.is_box0_active = bool((not self.current_doc.boxes) and self.current_doc.has_metadata())
-    if has_selected_boxes and hasattr(self, "_restore_selected_box_uids"):
-        self._restore_selected_box_uids(sel_uids, box0_sel)
-    elif hasattr(self, "_reset_as_selection_anchor"):
-        self._reset_as_selection_anchor()
-    target_p = target_file or self.current_file_path
-    if target_p and hasattr(self, "open_documents"):
-        open_k = self._find_open_doc_key(target_p) if hasattr(self, "_find_open_doc_key") else host.Path(target_p).resolve()
-        if open_k and open_k in self.open_documents:
-            self.open_documents[open_k]["original_jp_by_uid"] = dict(self._original_jp_by_uid)
-            self.open_documents[open_k]["modified_box_uids"] = set(self._modified_box_uids)
+
+        if hasattr(self, "sync_manager") and self.sync_manager is not None:
+            for new_uid, jp_val in pending_jp_register:
+                self.sync_manager.register_jp_key(new_uid, jp_val)
+                snap["sync_registered_uids"].append(new_uid)
+            if pending_jp_unregister and hasattr(self.sync_manager, "unregister_jp_keys"):
+                self.sync_manager.unregister_jp_keys(pending_jp_unregister)
+                snap["sync_unregistered_uids"].extend(pending_jp_unregister)
+
+        self.is_box0_active = bool((not self.current_doc.boxes) and self.current_doc.has_metadata())
+        if has_selected_boxes and hasattr(self, "_restore_selected_box_uids"):
+            self._restore_selected_box_uids(sel_uids, box0_sel)
+        elif hasattr(self, "_reset_as_selection_anchor"):
+            self._reset_as_selection_anchor()
+
+        open_k = snap["open_k"]
+        if open_k is not None and open_k in getattr(self, "open_documents", {}):
+            ent = self.open_documents[open_k]
+            ent["original_jp_by_uid"] = dict(self._original_jp_by_uid)
+            ent["modified_box_uids"] = set(self._modified_box_uids)
             if hasattr(self, "_locked_box_uids"):
-                self.open_documents[open_k]["locked_box_uids"] = set(self._locked_box_uids)
-    self._resync_box_indices_from_uids()
-    self._mark_document_dirty(target_file or self.current_file_path)
-    if refresh_ui:
-        self._update_views()
-        if self._should_sync_clean_view_after_history():
-            self._sync_clean_view_to_current_box()
-        elif (
-            getattr(self, "current_doc", None)
-            and getattr(self.current_doc, "boxes", None)
-            and not getattr(self, "is_box0_active", False)
-            and not (getattr(self, "var_continuous_view", None) and self.var_continuous_view.get())
-            and callable(getattr(self, "_widget_owner_matches", None))
-            and not self._widget_owner_matches("dialogue")
-        ):
-            self._stamp_widget_owner("dialogue", self._expected_widget_owner("dialogue"))
-        self._dirty_state_changed()
+                ent["locked_box_uids"] = set(self._locked_box_uids)
+        self._resync_box_indices_from_uids()
+        self._mark_document_dirty(target_p)
+        if refresh_ui:
+            self._update_views()
+            if self._should_sync_clean_view_after_history():
+                self._sync_clean_view_to_current_box()
+            self._dirty_state_changed()
+    except Exception as exc:
+        _restore_doc_replay_state(self, snap, exc)
+        raise
     return True
 
 
@@ -958,124 +1161,343 @@ def _apply_plain_text_delta(self, delta, reverse, refresh_ui) -> bool:
     return True
 
 
+def _call_restore_bundle_checked(
+    self,
+    src_bak: Any,
+    dst_path: host.Path,
+    *,
+    expected_source_sha256: str,
+    expected_post_sha256: str,
+) -> None:
+    """Invoke _restore_bundle_atomic with conditional SHA checks when supported, keeping legacy 2-arg mocks intact."""
+    restore_fn = self._restore_bundle_atomic
+    supports_kw = False
+    try:
+        sig = inspect.signature(restore_fn)
+        params = sig.parameters
+        supports_kw = (
+            "expected_source_sha256" in params
+            or any(p.kind == inspect.Parameter.VAR_KEYWORD for p in params.values())
+        )
+    except (TypeError, ValueError):
+        supports_kw = False
+
+    if supports_kw:
+        restore_fn(
+            src_bak,
+            dst_path,
+            expected_source_sha256=expected_source_sha256,
+            verify_postimage_sha256=expected_post_sha256,
+        )
+        return
+
+    # Legacy 2-arg callable (e.g. test monkeypatch): verify preimage before call and postimage after.
+    live_sha = host.compute_file_fingerprint(dst_path).sha256
+    if live_sha != expected_source_sha256.lower():
+        raise host.ExternalBundleModifiedError(
+            f"Target bundle '{dst_path.name}' changed externally before restore.",
+            dst_path,
+            expected_source_sha256,
+            live_sha,
+        )
+    restore_fn(src_bak, dst_path)
+    post_sha = host.compute_file_fingerprint(dst_path).sha256
+    if post_sha != expected_post_sha256.lower():
+        raise host.ExternalBundleModifiedError(
+            f"Target bundle '{dst_path.name}' post-restore digest mismatch.",
+            dst_path,
+            expected_post_sha256,
+            post_sha,
+        )
+
+
 def _apply_bulk_file_delta(self, delta, reverse, refresh_ui) -> bool:
-    applied_files: List[Tuple[host.Path, bool, Any, Optional[str], bool, Optional[str]]] = []
+    """Replay BulkFileDelta with strict preflight SHA verification and ownership-aware compensation (S04-B01)."""
+    def _refuse(reason: str) -> bool:
+        self._last_history_failure_reason = reason
+        if getattr(self, "logger", None):
+            self.logger.warning("File I/O", f"Bulk history replay refused: {reason}")
+        if hasattr(self, "set_status"):
+            self.set_status(f"Undo/Redo refused: {reason}", is_error=True)
+        return False
+
+    per_file = list(getattr(delta, "per_file", ()) or ())
+    if not per_file:
+        return True
+
+    raw_digests = getattr(delta, "file_digests", None)
+    digests_map: Dict[str, Dict[str, Any]] = {}
+    if isinstance(raw_digests, dict):
+        for k, v in raw_digests.items():
+            if isinstance(v, dict):
+                digests_map[_canon_path_key(k)] = v
+
     active_k = self._find_open_doc_key(self.current_file_path) if self.current_file_path else None
+    seen_targets: Set[str] = set()
+    staged_targets: List[Dict[str, Any]] = []
+
+    # Step 1: Preflight ALL targets, aliases, stale flags, backups, SHAs, and XU003 before any write.
+    for item in per_file:
+        is_bundle = len(item) >= 4 and bool(item[3])
+        fpath_str = item[0]
+        try:
+            fp = host.Path(fpath_str).resolve()
+        except Exception as exc:
+            return _refuse(f"invalid target path '{fpath_str}': {exc}")
+        canon = _canon_path_key(fp)
+        if canon in seen_targets:
+            return _refuse(f"duplicate/aliased target path '{fp.name}' in bulk history record")
+        seen_targets.add(canon)
+
+        open_k = self._find_open_doc_key(fp) if hasattr(self, "_find_open_doc_key") else None
+        open_entry = self.open_documents.get(open_k) if (open_k and open_k in getattr(self, "open_documents", {})) else None
+        if isinstance(open_entry, dict) and open_entry.get("stale_disk_diverged", False):
+            return _refuse(f"'{fp.name}' is marked stale/diverged; reload before replaying bulk history")
+
+        if not fp.is_file():
+            return _refuse(f"target file '{fp.name}' is missing on disk")
+        try:
+            live_bytes = fp.read_bytes()
+        except Exception as exc:
+            return _refuse(f"could not read '{fp.name}': {exc}")
+        live_sha = host.hashlib.sha256(live_bytes).hexdigest()
+
+        meta = digests_map.get(canon)
+
+        if is_bundle:
+            orig_bak_p = host.Path(item[1])
+            mod_bak_p = host.Path(item[2])
+            src_bak_p = orig_bak_p if reverse else mod_bak_p
+            expected_bak_p = mod_bak_p if reverse else orig_bak_p
+            if not src_bak_p.is_file():
+                return _refuse(f"required backup snapshot '{src_bak_p.name}' is missing for '{fp.name}'")
+            try:
+                src_bak_sha = host.compute_file_fingerprint(src_bak_p).sha256
+            except Exception as exc:
+                return _refuse(f"could not read backup snapshot '{src_bak_p.name}': {exc}")
+
+            if meta is not None:
+                expected_live_sha = meta.get("after_sha256" if reverse else "before_sha256")
+                expected_src_sha = meta.get("orig_backup_sha256" if reverse else "mod_backup_sha256") or meta.get(
+                    "before_sha256" if reverse else "after_sha256"
+                )
+                if not expected_live_sha or not expected_src_sha:
+                    return _refuse(f"incomplete bulk digest metadata for '{fp.name}'")
+                if src_bak_sha != str(expected_src_sha).lower():
+                    return _refuse(f"backup snapshot '{src_bak_p.name}' for '{fp.name}' was modified on disk")
+            else:
+                # Legacy/test-constructed 4-tuple without file_digests: require both backup files
+                # and verify live file strictly matches the opposite snapshot.
+                if not expected_bak_p.is_file():
+                    return _refuse(f"missing verification backup '{expected_bak_p.name}' for legacy bulk record '{fp.name}'")
+                try:
+                    expected_live_sha = host.compute_file_fingerprint(expected_bak_p).sha256
+                except Exception as exc:
+                    return _refuse(f"could not verify legacy backup '{expected_bak_p.name}': {exc}")
+                expected_src_sha = src_bak_sha
+
+            if live_sha != str(expected_live_sha).lower():
+                return _refuse(
+                    f"'{fp.name}' was modified externally on disk since Replace All; refusing overwrite"
+                )
+
+            if self._is_glossary_armed():
+                snapshot, env, _, _, _ = self._load_supported_bundle(src_bak_p)
+                try:
+                    if not self._guard_save_story_xu003(snapshot, fp):
+                        return _refuse(f"XU003 glossary placeholder guard blocked '{fp.name}'")
+                finally:
+                    host.dispose_unity_env(env)
+
+            staged_targets.append({
+                "fp": fp,
+                "is_bundle": True,
+                "open_k": open_k,
+                "src_bak": src_bak_p,
+                "live_bytes": live_bytes,
+                "live_sha": live_sha,
+                "target_sha": src_bak_sha,
+            })
+        else:
+            old_tx = item[1]
+            new_tx = item[2]
+            text_to_set = old_tx if reverse else new_tx
+            prev_text = new_tx if reverse else old_tx
+            if meta is None:
+                return _refuse(
+                    f"ambiguous legacy text bulk record for '{fp.name}' lacks verified before/after digests"
+                )
+            expected_live_sha = meta.get("after_sha256" if reverse else "before_sha256")
+            expected_target_sha = meta.get("before_sha256" if reverse else "after_sha256")
+            if not expected_live_sha or not expected_target_sha:
+                return _refuse(f"incomplete bulk text digest metadata for '{fp.name}'")
+            if live_sha != str(expected_live_sha).lower():
+                return _refuse(
+                    f"'{fp.name}' was modified externally on disk since Replace All; refusing overwrite"
+                )
+
+            enc = meta.get("encoding") or "utf-8"
+            has_bom = bool(meta.get("has_bom", False))
+            nl = meta.get("newline")
+            recorded_bytes = meta.get("before_bytes" if reverse else "after_bytes")
+            reencoded_bytes = host.encode_with_metadata(
+                text_to_set, encoding=enc, has_bom=has_bom, newline=nl
+            )
+            if isinstance(recorded_bytes, (bytes, bytearray)):
+                outgoing_bytes = bytes(recorded_bytes)
+            else:
+                outgoing_bytes = reencoded_bytes
+            outgoing_sha = host.hashlib.sha256(outgoing_bytes).hexdigest()
+            if outgoing_sha != str(expected_target_sha).lower():
+                return _refuse(f"bulk replay payload digest mismatch for '{fp.name}'")
+
+            if self._is_glossary_armed():
+                if not self._guard_save_plain_text_xu003(text_to_set, fp):
+                    return _refuse(f"XU003 glossary placeholder guard blocked '{fp.name}'")
+
+            staged_targets.append({
+                "fp": fp,
+                "is_bundle": False,
+                "open_k": open_k,
+                "text_to_set": text_to_set,
+                "prev_text": prev_text,
+                "enc": enc,
+                "has_bom": has_bom,
+                "nl": nl,
+                "live_bytes": live_bytes,
+                "live_sha": live_sha,
+                "outgoing_bytes": outgoing_bytes,
+                "reencoded_matches": (outgoing_bytes == reencoded_bytes),
+                "target_sha": outgoing_sha,
+            })
+
+    # Step 2: Execute writes with per-write identity verification, tracking owned postimages.
+    applied_files: List[Dict[str, Any]] = []
+    refresh_failures: List[Tuple[str, str]] = []
     active_updated = False
     try:
-        # Check all outgoing snapshots before the first write. Never obstruct rollback.
-        if self._is_glossary_armed():
-            for item in delta.per_file:
-                target = host.Path(item[0])
-                outgoing = item[1] if reverse else item[2]
-                if len(item) >= 4 and item[3]:
-                    snapshot, env, _, _, _ = self._load_supported_bundle(host.Path(outgoing))
-                    try:
-                        if not self._guard_save_story_xu003(snapshot, target):
-                            return False
-                    finally:
-                        host.dispose_unity_env(env)
-                elif not self._guard_save_plain_text_xu003(outgoing, target):
-                    return False
-        for item in delta.per_file:
-            is_bundle = len(item) >= 4 and bool(item[3])
-            fpath_str = item[0]
-            fp = host.Path(fpath_str).resolve()
-            if is_bundle:
-                orig_bak_str = item[1]
-                mod_bak_str = item[2]
-                src_bak = orig_bak_str if reverse else mod_bak_str
-                prev_bak = mod_bak_str if reverse else orig_bak_str
-                self._restore_bundle_atomic(src_bak, fp)
-                _engine = getattr(self, "search_engine", None)
-                if callable(getattr(_engine, "invalidate_path", None)):
-                    try:
-                        _engine.invalidate_path(fp)
-                    except Exception:
-                        pass
-                applied_files.append((fp, True, prev_bak, None, False, None))
-
-                open_k = self._find_open_doc_key(fp)
-                if open_k and open_k in self.open_documents:
-                    _ok, was_active = self._sync_open_bundle_after_disk_restore(open_k, fp, active_k)
-                    if was_active:
-                        active_updated = True
+        for spec in staged_targets:
+            fp = spec["fp"]
+            open_k = spec["open_k"]
+            if spec["is_bundle"]:
+                _call_restore_bundle_checked(
+                    self,
+                    spec["src_bak"],
+                    fp,
+                    expected_source_sha256=spec["live_sha"],
+                    expected_post_sha256=spec["target_sha"],
+                )
             else:
-                old_tx = item[1]
-                new_tx = item[2]
-                text_to_set = old_tx if reverse else new_tx
-                prev_text = new_tx if reverse else old_tx
-                open_k = self._find_open_doc_key(fp)
-                doc_entry = self.open_documents.get(open_k, {}) if open_k else {}
-                enc = doc_entry.get("encoding")
-                has_bom = doc_entry.get("has_bom")
-                nl = doc_entry.get("newline")
-                if enc is None and fp.is_file():
-                    try:
-                        det = host.read_text_file_strictly(fp)
-                        enc = det.encoding
-                        has_bom = det.has_bom if has_bom is None else has_bom
-                        nl = det.newline if nl is None else nl
-                    except Exception:
-                        enc = "utf-8"
-                enc = enc or "utf-8"
-                has_bom = bool(has_bom) if has_bom is not None else False
-                if has_bom or (nl and nl != "\n"):
-                    host.write_atomic_utf8(fp, text_to_set, encoding=enc, has_bom=has_bom, newline=nl)
+                if spec["reencoded_matches"]:
+                    host.write_atomic_utf8(
+                        fp,
+                        spec["text_to_set"],
+                        encoding=spec["enc"],
+                        has_bom=spec["has_bom"],
+                        newline=spec["nl"],
+                        expected_source_sha256=spec["live_sha"],
+                        verify_postimage=True,
+                    )
                 else:
-                    host.write_atomic_utf8(fp, text_to_set, encoding=enc)
-                _engine = getattr(self, "search_engine", None)
-                if callable(getattr(_engine, "invalidate_path", None)):
-                    try:
-                        _engine.invalidate_path(fp)
-                    except Exception:
-                        pass
-                applied_files.append((fp, False, prev_text, enc, has_bom, nl))
+                    host.write_atomic_bytes(
+                        fp,
+                        spec["outgoing_bytes"],
+                        expected_source_sha256=spec["live_sha"],
+                        verify_postimage=True,
+                    )
 
-                if open_k and open_k in self.open_documents:
-                    _ok, was_active = self._sync_open_text_after_disk_restore(open_k, fp, text_to_set, active_k)
-                    if was_active:
-                        active_updated = True
+            _engine = getattr(self, "search_engine", None)
+            if callable(getattr(_engine, "invalidate_path", None)):
+                try:
+                    _engine.invalidate_path(fp)
+                except Exception:
+                    pass
+            applied_files.append(spec)
+
+            if open_k and open_k in self.open_documents:
+                if spec["is_bundle"]:
+                    ok_sync, was_active = self._sync_open_bundle_after_disk_restore(open_k, fp, active_k)
+                else:
+                    ok_sync, was_active = self._sync_open_text_after_disk_restore(
+                        open_k, fp, spec["text_to_set"], active_k
+                    )
+                if not ok_sync:
+                    refresh_failures.append((fp.name, "cache refresh failed"))
+                if was_active:
+                    active_updated = True
     except Exception as ex:
         self.logger.error("File I/O", f"Failed applying bulk delta: {ex}")
         rollback_disk_failures: List[Tuple[host.Path, str]] = []
+        rollback_conflicts: List[Tuple[host.Path, str]] = []
         rollback_reload_failures: List[Tuple[host.Path, str]] = []
-        # S5/S9b: Rollback applied files in reverse order to ensure all-or-nothing transaction safety
-        for rolled_fp, is_bdl, prev_val, r_enc, r_bom, r_nl in reversed(applied_files):
+        affected_paths: List[host.Path] = []
+
+        # Step 3: Ownership-aware compensation in reverse order from verified live preimages.
+        for spec in reversed(applied_files):
+            rolled_fp: host.Path = spec["fp"]
+            open_k = self._find_open_doc_key(rolled_fp) if hasattr(self, "_find_open_doc_key") else spec["open_k"]
             try:
-                open_k = self._find_open_doc_key(rolled_fp)
-                if is_bdl:
-                    self._restore_bundle_atomic(prev_val, rolled_fp)
-                    _engine = getattr(self, "search_engine", None)
-                    if callable(getattr(_engine, "invalidate_path", None)):
-                        try:
-                            _engine.invalidate_path(rolled_fp)
-                        except Exception:
-                            pass
+                if not rolled_fp.is_file():
+                    raise host.ExternalFileModifiedError(
+                        f"'{rolled_fp.name}' disappeared before compensation.", rolled_fp, spec["target_sha"], None
+                    )
+                current_sha = host.compute_file_fingerprint(rolled_fp).sha256
+                if current_sha != spec["target_sha"]:
+                    # A newer external edit won: do NOT overwrite it.
+                    rollback_conflicts.append((rolled_fp, "external edit won during compensation"))
+                    affected_paths.append(rolled_fp)
                     if open_k and open_k in self.open_documents:
+                        self.open_documents[open_k]["stale_disk_diverged"] = True
+                        self.open_documents[open_k]["dirty"] = True
+                    continue
+
+                host.write_atomic_bytes(
+                    rolled_fp,
+                    spec["live_bytes"],
+                    expected_source_sha256=spec["target_sha"],
+                    verify_postimage=True,
+                )
+                post_rb_sha = host.compute_file_fingerprint(rolled_fp).sha256
+                if post_rb_sha != spec["live_sha"]:
+                    raise RuntimeError("Compensated postimage digest did not match pre-replay live bytes.")
+                _engine = getattr(self, "search_engine", None)
+                if callable(getattr(_engine, "invalidate_path", None)):
+                    try:
+                        _engine.invalidate_path(rolled_fp)
+                    except Exception:
+                        pass
+                if open_k and open_k in self.open_documents:
+                    if spec["is_bundle"]:
                         rb_ok, _ = self._sync_open_bundle_after_disk_restore(open_k, rolled_fp, active_k)
-                        if not rb_ok:
-                            rollback_reload_failures.append((rolled_fp, "bundle cache reload failed"))
-                else:
-                    if r_bom or (r_nl and r_nl != "\n"):
-                        host.write_atomic_utf8(rolled_fp, prev_val, encoding=r_enc, has_bom=r_bom, newline=r_nl)
                     else:
-                        host.write_atomic_utf8(rolled_fp, prev_val, encoding=r_enc)
-                    _engine = getattr(self, "search_engine", None)
-                    if callable(getattr(_engine, "invalidate_path", None)):
-                        try:
-                            _engine.invalidate_path(rolled_fp)
-                        except Exception:
-                            pass
-                    if open_k and open_k in self.open_documents:
-                        rb_ok, _ = self._sync_open_text_after_disk_restore(open_k, rolled_fp, prev_val, active_k)
-                        if not rb_ok:
-                            rollback_reload_failures.append((rolled_fp, "v2 cache reload failed"))
+                        rb_ok, _ = self._sync_open_text_after_disk_restore(
+                            open_k, rolled_fp, spec["prev_text"], active_k
+                        )
+                    if not rb_ok:
+                        rollback_reload_failures.append((rolled_fp, "cache reload failed after compensation"))
+                        affected_paths.append(rolled_fp)
+            except host.ExternalFileModifiedError as conf_ex:
+                self.logger.warning("File I/O", f"Compensation skipped due to concurrent edit on '{rolled_fp}': {conf_ex}")
+                rollback_conflicts.append((rolled_fp, str(conf_ex)))
+                affected_paths.append(rolled_fp)
+                if open_k and open_k in self.open_documents:
+                    self.open_documents[open_k]["stale_disk_diverged"] = True
+                    self.open_documents[open_k]["dirty"] = True
             except Exception as rb_ex:
                 self.logger.critical("File I/O", f"Rollback failed for '{rolled_fp}': {rb_ex}")
                 rollback_disk_failures.append((rolled_fp, str(rb_ex)))
-        if rollback_disk_failures or rollback_reload_failures:
+                affected_paths.append(rolled_fp)
+                if open_k and open_k in self.open_documents:
+                    self.open_documents[open_k]["stale_disk_diverged"] = True
+                    self.open_documents[open_k]["dirty"] = True
+
+        if rollback_disk_failures or rollback_conflicts or rollback_reload_failures:
             detail_parts = []
+            if rollback_conflicts:
+                detail_parts.append(
+                    f"Preserved newer external edit(s) on {len(rollback_conflicts)} file(s): "
+                    + ", ".join(p.name for p, _ in rollback_conflicts)
+                )
             if rollback_disk_failures:
                 detail_parts.append(
                     f"Disk rollback failed for {len(rollback_disk_failures)} file(s): "
@@ -1090,12 +1512,16 @@ def _apply_bulk_file_delta(self, delta, reverse, refresh_ui) -> bool:
             if hasattr(self, "set_status"):
                 self.set_status("Undo/Redo rollback incomplete — see error details.", is_error=True)
             host.messagebox.showerror("Undo/Redo Error", err_text)
-        else:
-            host.messagebox.showerror(
-                "Undo/Redo Error",
-                f"Failed applying bulk file changes:\n{ex}\n\nOperation was safely rolled back."
-            )
-        raise
+            raise _IncompleteCompensationError(err_text, affected_paths=affected_paths) from ex
+
+        host.messagebox.showerror(
+            "Undo/Redo Error",
+            f"Failed applying bulk file changes:\n{ex}\n\nOperation was safely rolled back.",
+        )
+        raise _BulkReplayRolledBackError(str(ex)) from ex
+
+    if refresh_failures:
+        self._last_history_refresh_warnings = refresh_failures
 
     if active_updated and refresh_ui:
         self._update_views()

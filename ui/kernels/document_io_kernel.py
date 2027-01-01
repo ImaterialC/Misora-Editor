@@ -69,13 +69,18 @@ def _process_opened_folder(self, folder: legacy.Path, source_label: str = "Folde
     self.last_opened_dir = folder
     if len(story_files) == 1:
         try:
-            self.open_file(story_files[0])
-            self.scope_var.set("current")
-            self._sync_scope_widgets()
-            self._save_user_prefs(silent=True)
-            self.lbl_status.config(
-                text=f"Opened \"{story_files[0].name}\" from folder. Search scope set to Current File."
-            )
+            opened_ok = bool(self.open_file(story_files[0]))
+            if opened_ok:
+                self.scope_var.set("current")
+                self._sync_scope_widgets()
+                self._save_user_prefs(silent=True)
+                self.lbl_status.config(
+                    text=f"Opened \"{story_files[0].name}\" from folder. Search scope set to Current File."
+                )
+            else:
+                self.lbl_status.config(
+                    text=f"Could not open \"{story_files[0].name}\". Search scope unchanged."
+                )
         except Exception as exc:  # noqa: BLE001
             self.logger.error(source_label, f"Could not open {story_files[0].name}: {exc}")
     else:
@@ -90,19 +95,28 @@ def _process_opened_folder(self, folder: legacy.Path, source_label: str = "Folde
         if ans is True:
             if self._check_batch_safety(story_files):
                 opened = 0
+                failed = 0
                 for sf in story_files:
                     try:
-                        self.open_file(sf)
-                        opened += 1
+                        if self.open_file(sf):
+                            opened += 1
+                        else:
+                            failed += 1
                     except Exception as exc:  # noqa: BLE001
+                        failed += 1
                         self.logger.error(source_label, f"Could not open {sf.name}: {exc}")
-                # When all files are opened into tabs, switch scope to Current File
-                self.scope_var.set("current")
-                self._sync_scope_widgets()
-                self._save_user_prefs(silent=True)
-                self.lbl_status.config(
-                    text=f"Opened {opened} file(s) into tabs. Search scope set to Current File."
-                )
+                if opened > 0:
+                    self.scope_var.set("current")
+                    self._sync_scope_widgets()
+                    self._save_user_prefs(silent=True)
+                    fail_suffix = f" ({failed} failed)" if failed else ""
+                    self.lbl_status.config(
+                        text=f"Opened {opened} file(s) into tabs{fail_suffix}. Search scope set to Current File."
+                    )
+                else:
+                    self.lbl_status.config(
+                        text=f"Opened 0 of {len(story_files)} file(s). Search scope unchanged."
+                    )
             else:
                 self.lbl_status.config(text=f"{source_label} cancelled by user.")
         elif ans is False:
@@ -346,6 +360,7 @@ def open_file(self, file_path: Union[str, legacy.Path], reload_from_disk: bool =
     else:
         try:
             decoded = legacy.read_text_file_strictly(file_path)
+            text_fp = self._extract_or_compute_bundle_fingerprint(None, file_path)
             content = decoded.text
             if content.startswith("#!priconne-story"):
                 doc = legacy.StoryDocument.from_v2_text(content)
@@ -370,6 +385,7 @@ def open_file(self, file_path: Union[str, legacy.Path], reload_from_disk: bool =
                         "has_bom": decoded.has_bom,
                         "newline": decoded.newline,
                         "saved_text": content,
+                        "source_fingerprint": text_fp,
                     },
                 }
             else:
@@ -394,6 +410,7 @@ def open_file(self, file_path: Union[str, legacy.Path], reload_from_disk: bool =
                         "has_bom": decoded.has_bom,
                         "newline": decoded.newline,
                         "saved_text": content,
+                        "source_fingerprint": text_fp,
                     },
                 }
         except Exception as e:
@@ -520,8 +537,10 @@ def open_file(self, file_path: Union[str, legacy.Path], reload_from_disk: bool =
         )
         if reload_from_disk and prior_k is not None and prior_k in self.open_documents:
             prior_entry = self.open_documents.pop(prior_k)
-            if self.subtitle_session or prior_entry.get("subtitle"):
+            if hasattr(self, "undo_journal") and hasattr(self.undo_journal, "prune_file"):
                 self.undo_journal.prune_file(str(prior_k))
+                if hasattr(self.undo_journal, "set_active_file"):
+                    self.undo_journal.set_active_file(str(file_path))
             if isinstance(prior_entry, dict):
                 self._invalidate_glossary_lifetime(prior_entry.get("glossary_lifetime_id"))
                 prior_doc = prior_entry.get("doc")
@@ -673,18 +692,27 @@ def _update_views(self) -> None:
         legacy.sync_pa01_nav_capsule(self, 0, 0, False)
         legacy.update_voice_cue_badge(self, "", 0)
 
+        self._clear_widget_owners("dialogue", "continuous", "box0", "quick_edit", "speaker")
         self.txt_dialogue.config(state="normal")
         self.txt_dialogue.delete("1.0", legacy.tk.END)
-        self._clear_widget_owners("box0", "quick_edit", "speaker")
         if compiled:
             self._insert_compiled_ngui_text(self.txt_dialogue, "1.0", self._plain_text_content)
             self.txt_dialogue.config(state="disabled")
             self._clear_widget_owners("dialogue")
         else:
             self.txt_dialogue.insert("1.0", self._plain_text_content)
+            rendered_plain = self.txt_dialogue.get("1.0", "end-1c")
+            if rendered_plain == self._plain_text_content:
+                if hasattr(self.txt_dialogue, "edit_modified"):
+                    try:
+                        self.txt_dialogue.edit_modified(False)
+                    except Exception:
+                        pass
+                self._stamp_widget_owner("dialogue", self._expected_widget_owner("dialogue"))
+            else:
+                self._clear_widget_owners("dialogue")
             self._highlight_ngui_tags()
             self._highlight_dialogue_matches()
-            self._stamp_widget_owner("dialogue", self._expected_widget_owner("dialogue"))
         self._auto_resize_dialogue_box()
 
         self.txt_continuous.config(state="normal")
@@ -692,8 +720,19 @@ def _update_views(self) -> None:
         if compiled:
             self._insert_compiled_ngui_text(self.txt_continuous, "1.0", self._plain_text_content)
             self.txt_continuous.config(state="disabled")
+            self._clear_widget_owners("continuous")
         else:
             self.txt_continuous.insert("1.0", self._plain_text_content)
+            rendered_cont = self.txt_continuous.get("1.0", "end-1c")
+            if rendered_cont == self._plain_text_content:
+                if hasattr(self.txt_continuous, "edit_modified"):
+                    try:
+                        self.txt_continuous.edit_modified(False)
+                    except Exception:
+                        pass
+                self._stamp_widget_owner("continuous", self._expected_widget_owner("continuous"))
+            else:
+                self._clear_widget_owners("continuous")
             self._highlight_ngui_tags()
             self._highlight_continuous_matches()
 
@@ -860,12 +899,16 @@ def _update_views(self) -> None:
     else:
         prev_sup = getattr(self, "_suppress_continuous_events", False)
         self._suppress_continuous_events = True
+        self._clear_widget_owners("dialogue", "continuous")
         try:
             self.txt_dialogue.config(state="normal")
             self.txt_dialogue.delete("1.0", legacy.tk.END)
             self.txt_dialogue.insert("1.0", box.clean_text)
-            self.txt_dialogue.edit_modified(False)
-            self._stamp_widget_owner("dialogue", self._expected_widget_owner("dialogue"))
+            if self.txt_dialogue.get("1.0", "end-1c") == box.clean_text:
+                self.txt_dialogue.edit_modified(False)
+                self._stamp_widget_owner("dialogue", self._expected_widget_owner("dialogue"))
+            else:
+                self._clear_widget_owners("dialogue")
             self._highlight_ngui_tags()
             self._highlight_dialogue_matches()
             self._highlight_secret_whitespace(self.txt_dialogue)
@@ -876,11 +919,18 @@ def _update_views(self) -> None:
             if vars(self).get("logger"):
                 self.logger.warning("Views", f"Dialogue render warning: {exc}")
             try:
-                if hasattr(self, "txt_dialogue") and self.txt_dialogue.winfo_exists():
+                if (
+                    hasattr(self, "txt_dialogue")
+                    and self.txt_dialogue.winfo_exists()
+                    and self.txt_dialogue.get("1.0", "end-1c") == box.clean_text
+                ):
+                    self.txt_dialogue.edit_modified(False)
                     self.txt_dialogue.config(state="normal")
                     self._stamp_widget_owner("dialogue", self._expected_widget_owner("dialogue"))
+                else:
+                    self._clear_widget_owners("dialogue")
             except Exception:
-                pass
+                self._clear_widget_owners("dialogue")
         finally:
             self._suppress_continuous_events = prev_sup
 
@@ -1007,13 +1057,35 @@ def _sync_clean_view_to_current_box(self) -> None:
     self._update_dialogue_select_box_ui()
 
     if hasattr(self, "txt_dialogue") and self.txt_dialogue.winfo_exists() and not self.var_continuous_view.get():
-        self.txt_dialogue.config(state="normal")
-        self.txt_dialogue.delete("1.0", legacy.tk.END)
-        self.txt_dialogue.insert("1.0", box.clean_text)
-        self._stamp_widget_owner("dialogue", self._expected_widget_owner("dialogue"))
-        self._highlight_ngui_tags()
-        self._highlight_dialogue_matches()
-        self._auto_resize_dialogue_box()
+        self._clear_widget_owners("dialogue")
+        try:
+            self.txt_dialogue.config(state="normal")
+            self.txt_dialogue.delete("1.0", legacy.tk.END)
+            self.txt_dialogue.insert("1.0", box.clean_text)
+            if self.txt_dialogue.get("1.0", "end-1c") == box.clean_text:
+                if hasattr(self.txt_dialogue, "edit_modified"):
+                    try:
+                        self.txt_dialogue.edit_modified(False)
+                    except Exception:
+                        pass
+                self._stamp_widget_owner("dialogue", self._expected_widget_owner("dialogue"))
+            else:
+                self._clear_widget_owners("dialogue")
+            self._highlight_ngui_tags()
+            self._highlight_dialogue_matches()
+            self._auto_resize_dialogue_box()
+        except Exception as exc:
+            if vars(self).get("logger"):
+                self.logger.warning("Views", f"Clean view sync warning: {exc}")
+            try:
+                if self.txt_dialogue.get("1.0", "end-1c") == box.clean_text:
+                    if hasattr(self.txt_dialogue, "edit_modified"):
+                        self.txt_dialogue.edit_modified(False)
+                    self._stamp_widget_owner("dialogue", self._expected_widget_owner("dialogue"))
+                else:
+                    self._clear_widget_owners("dialogue")
+            except Exception:
+                self._clear_widget_owners("dialogue")
     self._update_char_overflow_indicator()
 
     if hasattr(self, "btn_prev"):
@@ -1172,7 +1244,7 @@ def _snapshot_and_remap_doc_metadata(
 
 
 def _reload_diverged_entry_from_disk(self, file_path: legacy.Path, entry: Dict[str, Any]) -> bool:
-    """Reload an inactive diverged open_documents entry from disk without switching tabs (DEC-21)."""
+    """Reload an inactive diverged open_documents entry from disk without switching tabs (DEC-21 / S04-B12/B13)."""
     new_env = None
     try:
         old_doc = entry.get("doc")
@@ -1182,36 +1254,72 @@ def _reload_diverged_entry_from_disk(self, file_path: legacy.Path, entry: Dict[s
         sync_mgr = getattr(self, "sync_manager", None)
 
         if entry.get("is_bundle", False):
+            # Stage all replacement objects BEFORE mutating entry or disposing old_env.
             b_doc, new_env, b_obj, _, _bundle_kind = self._load_supported_bundle(file_path)
             new_fp = self._extract_or_compute_bundle_fingerprint(b_doc, file_path)
-            new_jp = {
-                legacy._get_box_uid(b): b.clean_text
-                for b in (getattr(b_doc, "boxes", None) or [])
-                if legacy._get_box_uid(b) is not None
-            }
-            if sync_mgr is not None:
+            if _bundle_kind == "movie_subtitle":
+                if getattr(b_doc, "rows", None) is None:
+                    raise RuntimeError("Reloaded subtitle bundle has no cue rows.")
+                sub = legacy.SubtitleSession(b_doc)
+                new_doc = None
+                new_jp: Dict[int, str] = {}
+                new_orig_meta: Dict[str, Any] = {}
+                new_raw_snap = None
+            else:
+                sub = None
+                new_doc = b_doc
+                if isinstance(b_doc, legacy.StoryDocument) and b_doc.boxes:
+                    try:
+                        open_sha = getattr(new_fp, "sha256", "") or self._get_file_sha256_safe(file_path)
+                        if open_sha:
+                            legacy.restore_artificial_box_tags(
+                                self._get_artificial_box_registry_path(),
+                                open_sha,
+                                b_doc,
+                                is_bundle=True,
+                            )
+                            b_doc._adv_lifetime = object()
+                    except Exception as exc:
+                        if getattr(self, "logger", None):
+                            self.logger.warning(
+                                "PA-04",
+                                f"Could not restore artificial-box registry for '{file_path.name}': {exc}",
+                            )
+                new_jp = {
+                    legacy._get_box_uid(b): b.clean_text
+                    for i, b in enumerate(getattr(b_doc, "boxes", None) or [])
+                    if legacy._get_box_uid(b) is not None and not legacy.is_artificial_box(b_doc, i)
+                }
+                new_orig_meta = (
+                    dict(b_doc.get_metadata() or {})
+                    if callable(getattr(b_doc, "get_metadata", None))
+                    else {}
+                )
+                from core.raw_text_snapshot import capture_raw_text_snapshot
+                new_raw_snap = capture_raw_text_snapshot(b_doc)
+
+            # Commit staged bundle replacement.
+            if sync_mgr is not None and new_jp:
                 if hasattr(sync_mgr, "register_jp_keys"):
                     sync_mgr.register_jp_keys(new_jp)
                 elif hasattr(sync_mgr, "register_jp_key"):
                     for b_uid, jp_txt in new_jp.items():
                         sync_mgr.register_jp_key(b_uid, jp_txt)
-            if old_doc is not b_doc and hasattr(self, "_prune_document_caches"):
+            if old_doc is not new_doc and hasattr(self, "_prune_document_caches"):
                 self._prune_document_caches(
                     file_path,
                     old_doc,
                     extra_uids=[u for u in old_uids if u not in new_jp],
                 )
-            if hasattr(self, "_norm_meta_path_key") and hasattr(self, "_original_metadata_by_path"):
-                meta_key = self._norm_meta_path_key(file_path)
-                if meta_key:
-                    self._original_metadata_by_path.pop(meta_key, None)
+            if hasattr(self, "undo_journal") and hasattr(self.undo_journal, "prune_file"):
+                self.undo_journal.prune_file(str(file_path))
             if old_env is not None and old_env is not new_env:
                 legacy.dispose_unity_env(old_env)
-            sub = legacy.SubtitleSession(b_doc) if _bundle_kind == "movie_subtitle" else None
-            if sub or entry.get("subtitle"):
-                self.undo_journal.prune_file(str(file_path))
+
+            self._invalidate_glossary_lifetime(entry.get("glossary_lifetime_id"))
+            entry["glossary_lifetime_id"] = self._new_doc_lifetime_id()
             entry["subtitle"] = sub
-            entry["doc"] = None if sub else b_doc
+            entry["doc"] = new_doc
             entry["env"] = new_env
             entry["obj"] = b_obj
             entry["plain_text"] = ""
@@ -1222,28 +1330,57 @@ def _reload_diverged_entry_from_disk(self, file_path: legacy.Path, entry: Dict[s
             entry["locked_box_uids"] = set()
             entry["modified_box_uids"] = set()
             entry["original_jp_by_uid"] = dict(new_jp)
+            entry["original_metadata"] = dict(new_orig_meta)
+            if new_raw_snap is not None:
+                entry["raw_text_snapshot"] = new_raw_snap
+            else:
+                entry.pop("raw_text_snapshot", None)
+            if hasattr(self, "_norm_meta_path_key") and hasattr(self, "_original_metadata_by_path"):
+                meta_key = self._norm_meta_path_key(file_path)
+                if meta_key:
+                    if new_orig_meta:
+                        self._original_metadata_by_path[meta_key] = dict(new_orig_meta)
+                    else:
+                        self._original_metadata_by_path.pop(meta_key, None)
             entry["current_box_idx"] = 0
             entry["is_box0_active"] = False
+            if sub is None and isinstance(b_doc, legacy.StoryDocument):
+                from ui.kernels import tier2_kernel
+                tier2_kernel.attach(self, file_path, entry)
+            else:
+                entry.pop("tier2", None)
+                entry.pop("_tier2_lineage_cache", None)
             self._record_saved_checkpoint(file_path, b_doc, "")
             self._refresh_opened_files_list()
             return True
 
         decoded = legacy.read_text_file_strictly(file_path)
+        text_fp = self._extract_or_compute_bundle_fingerprint(None, file_path)
         v2_doc = legacy.StoryDocument.from_v2_text(decoded.text) if decoded.text.startswith("#!priconne-story") else None
         if v2_doc is not None:
             new_jp = {
                 legacy._get_box_uid(b): b.clean_text
-                for b in (getattr(v2_doc, "boxes", None) or [])
-                if legacy._get_box_uid(b) is not None
+                for i, b in enumerate(getattr(v2_doc, "boxes", None) or [])
+                if legacy._get_box_uid(b) is not None and not legacy.is_artificial_box(v2_doc, i)
             }
-            if sync_mgr is not None:
-                if hasattr(sync_mgr, "register_jp_keys"):
-                    sync_mgr.register_jp_keys(new_jp)
-                elif hasattr(sync_mgr, "register_jp_key"):
-                    for b_uid, jp_txt in new_jp.items():
-                        sync_mgr.register_jp_key(b_uid, jp_txt)
+            new_orig_meta = (
+                dict(v2_doc.get_metadata() or {})
+                if callable(getattr(v2_doc, "get_metadata", None))
+                else {}
+            )
+            from core.raw_text_snapshot import capture_raw_text_snapshot
+            new_raw_snap = capture_raw_text_snapshot(v2_doc)
         else:
             new_jp = {}
+            new_orig_meta = {}
+            new_raw_snap = None
+
+        if sync_mgr is not None and new_jp:
+            if hasattr(sync_mgr, "register_jp_keys"):
+                sync_mgr.register_jp_keys(new_jp)
+            elif hasattr(sync_mgr, "register_jp_key"):
+                for b_uid, jp_txt in new_jp.items():
+                    sync_mgr.register_jp_key(b_uid, jp_txt)
 
         if old_doc is not v2_doc and hasattr(self, "_prune_document_caches"):
             self._prune_document_caches(
@@ -1251,10 +1388,8 @@ def _reload_diverged_entry_from_disk(self, file_path: legacy.Path, entry: Dict[s
                 old_doc,
                 extra_uids=[u for u in old_uids if u not in new_jp],
             )
-        if hasattr(self, "_norm_meta_path_key") and hasattr(self, "_original_metadata_by_path"):
-            meta_key = self._norm_meta_path_key(file_path)
-            if meta_key:
-                self._original_metadata_by_path.pop(meta_key, None)
+        if hasattr(self, "undo_journal") and hasattr(self.undo_journal, "prune_file"):
+            self.undo_journal.prune_file(str(file_path))
         if old_env is not None:
             legacy.dispose_unity_env(old_env)
 
@@ -1262,6 +1397,19 @@ def _reload_diverged_entry_from_disk(self, file_path: legacy.Path, entry: Dict[s
         entry["has_bom"] = decoded.has_bom
         entry["newline"] = decoded.newline
         entry["saved_text"] = decoded.text
+        entry["source_fingerprint"] = text_fp
+        entry["original_metadata"] = dict(new_orig_meta)
+        if new_raw_snap is not None:
+            entry["raw_text_snapshot"] = new_raw_snap
+        else:
+            entry.pop("raw_text_snapshot", None)
+        if hasattr(self, "_norm_meta_path_key") and hasattr(self, "_original_metadata_by_path"):
+            meta_key = self._norm_meta_path_key(file_path)
+            if meta_key:
+                if new_orig_meta:
+                    self._original_metadata_by_path[meta_key] = dict(new_orig_meta)
+                else:
+                    self._original_metadata_by_path.pop(meta_key, None)
         if v2_doc is not None:
             entry["doc"] = v2_doc
             entry["env"] = None
@@ -1286,8 +1434,8 @@ def _reload_diverged_entry_from_disk(self, file_path: legacy.Path, entry: Dict[s
         entry["modified_box_uids"] = set()
         entry["current_box_idx"] = 0
         entry["is_box0_active"] = False
-        from ui.kernels import tier2_kernel
-        tier2_kernel.attach(self, file_path, entry)
+        entry.pop("tier2", None)
+        entry.pop("_tier2_lineage_cache", None)
         self._refresh_opened_files_list()
         return True
     except Exception as ex_reload:
@@ -1299,6 +1447,151 @@ def _reload_diverged_entry_from_disk(self, file_path: legacy.Path, entry: Dict[s
         self.logger.exception(f"Failed reloading diverged file '{file_path.name}':", ex_reload)
         legacy.messagebox.showerror("Reload Failed", f"Failed to reload '{file_path.name}' from disk:\n{ex_reload}")
     return False
+
+
+def _prompt_external_text_conflict(
+    self,
+    file_path: legacy.Path,
+    entry: Optional[Dict[str, Any]],
+    is_active: bool,
+    is_missing: bool = False,
+) -> bool:
+    """Prompt user on external plain-text / v2 modification or deletion before save (S04-B05).
+
+    Returns True ONLY when user explicitly chooses Overwrite Anyway (No).
+    Returns False on Reload (Yes) or Cancel (None).
+    """
+    if is_missing:
+        title = "File Missing on Disk"
+        prompt_msg = (
+            f"'{file_path.name}' no longer exists on disk (deleted or moved externally).\n\n"
+            "Yes = Reload from Disk (unavailable while missing; keeps edits in memory)\n"
+            "No = Overwrite Anyway (recreates file from current in-memory edits)\n"
+            "Cancel = Cancel Save"
+        )
+    else:
+        title = "External File Modified"
+        prompt_msg = (
+            f"'{file_path.name}' was modified externally on disk since it was loaded.\n\n"
+            "Yes = Reload from Disk (discards unsaved edits)\n"
+            "No = Overwrite Anyway (overwrites the current external version on disk)\n"
+            "Cancel = Cancel Save"
+        )
+    ans = legacy.messagebox.askyesnocancel(
+        title,
+        prompt_msg,
+        default=legacy.messagebox.CANCEL,
+        icon=legacy.messagebox.WARNING,
+        parent=self,
+    )
+    if ans is None:
+        return False
+    if ans:
+        if is_missing or not legacy.Path(file_path).is_file():
+            if isinstance(entry, dict):
+                entry["dirty"] = True
+                entry["stale_disk_diverged"] = True
+            if is_active:
+                self.is_dirty = True
+            err_msg = (
+                f"Cannot reload '{file_path.name}' because the file is missing on disk. "
+                "Unsaved edits in memory have been preserved."
+            )
+            if getattr(self, "logger", None):
+                self.logger.warning("File I/O", err_msg)
+            legacy.messagebox.showerror("Reload Failed", err_msg, parent=self)
+            return False
+        if is_active:
+            old_doc = entry.get("doc") if isinstance(entry, dict) else None
+            reloaded = self.open_file(file_path, reload_from_disk=True)
+            if reloaded:
+                matched_k = self._find_open_doc_key(file_path) if hasattr(self, "_find_open_doc_key") else None
+                if matched_k and matched_k in self.open_documents:
+                    reloaded_entry = self.open_documents[matched_k]
+                    if reloaded_entry is not entry or reloaded_entry.get("doc") is not old_doc:
+                        reloaded_entry["stale_disk_diverged"] = False
+        elif isinstance(entry, dict):
+            self._reload_diverged_entry_from_disk(file_path, entry)
+        return False
+    return True
+
+
+def _check_external_text_conflict_before_save(
+    self,
+    file_path: legacy.Path,
+    entry: Optional[Dict[str, Any]],
+    is_active: bool,
+) -> Tuple[bool, Optional[str]]:
+    """Run external modification preflight for plain-text and v2-script files (S04-B05).
+
+    Returns (proceed_with_save, expected_source_sha256).
+    Overwrite binds to the specific reviewed live SHA so a second external edit triggers a fresh prompt.
+    """
+    if not isinstance(entry, dict):
+        return True, None
+    stored = entry.get("source_fingerprint")
+    saved_text = entry.get("saved_text")
+    if not isinstance(stored, legacy.FileFingerprint) and saved_text is None:
+        return True, None
+
+    try:
+        st = file_path.stat()
+    except FileNotFoundError:
+        overwrite = _prompt_external_text_conflict(
+            self, file_path, entry, is_active=is_active, is_missing=True
+        )
+        return (True, None) if overwrite else (False, None)
+    except OSError as exc:
+        if getattr(self, "logger", None):
+            self.logger.error("File I/O", f"Failed inspecting file '{file_path}': {exc}")
+        legacy.messagebox.showerror(
+            "Save Failed",
+            f"Cannot inspect file '{file_path.name}' on disk:\n{exc}",
+            parent=self,
+        )
+        return False, None
+
+    if isinstance(stored, legacy.FileFingerprint) and (st.st_size, st.st_mtime_ns) == (stored.size, stored.mtime_ns):
+        return True, stored.sha256
+
+    try:
+        live = legacy.compute_file_fingerprint(file_path)
+    except FileNotFoundError:
+        overwrite = _prompt_external_text_conflict(
+            self, file_path, entry, is_active=is_active, is_missing=True
+        )
+        return (True, None) if overwrite else (False, None)
+    except (OSError, legacy.BundleIOError) as exc:
+        if getattr(self, "logger", None):
+            self.logger.error("File I/O", f"Failed hashing file '{file_path}': {exc}")
+        legacy.messagebox.showerror(
+            "Save Failed",
+            f"Cannot read file '{file_path.name}' on disk:\n{exc}",
+            parent=self,
+        )
+        return False, None
+
+    if isinstance(stored, legacy.FileFingerprint):
+        if live.sha256 == stored.sha256:
+            entry["source_fingerprint"] = live
+            return True, live.sha256
+    elif saved_text is not None:
+        try:
+            live_decoded = legacy.read_text_file_strictly(file_path)
+            if (
+                live_decoded.text == saved_text
+                and (not entry.get("encoding") or live_decoded.encoding == entry.get("encoding"))
+                and (entry.get("has_bom") is None or live_decoded.has_bom == bool(entry.get("has_bom")))
+            ):
+                entry["source_fingerprint"] = live
+                return True, live.sha256
+        except Exception:
+            pass
+
+    overwrite = _prompt_external_text_conflict(
+        self, file_path, entry, is_active=is_active, is_missing=False
+    )
+    return (True, live.sha256) if overwrite else (False, None)
 
 
 def _prompt_external_bundle_conflict(
@@ -1783,7 +2076,10 @@ def _inject_document_entry(
         if isinstance(entry, dict):
             entry["modified_box_uids"] = set()
 
-    return True, f"Injected {safe_dest.name} ({written_size / 1024:.1f} KB) -> {safe_dest.parent.name}{xuat_note}"
+    return True, (
+        f"Injected {safe_dest.name} ({written_size / 1024:.1f} KB) -> {safe_dest} "
+        f"(source {cur_p.name} unchanged){xuat_note}"
+    )
 
 
 def on_inject(
@@ -1902,7 +2198,8 @@ def on_inject(
         summary = f"[INJECTED] {succeeded[0]}{skip_suffix}"
     else:
         dest_label = plan.dest_dir.name if (plan.mode == "destination" and plan.dest_dir is not None) else "in-place"
-        summary = f"[INJECTED] {len(succeeded)} file(s) -> {dest_label}{skip_suffix}"
+        unchanged_note = " (source unchanged)" if (plan.mode == "destination" and plan.dest_dir is not None) else ""
+        summary = f"[INJECTED] {len(succeeded)} file(s) -> {dest_label}{unchanged_note}{skip_suffix}"
     if hasattr(self, "lbl_status"):
         self.lbl_status.config(text=summary)
     if hasattr(self, "show_toast"):

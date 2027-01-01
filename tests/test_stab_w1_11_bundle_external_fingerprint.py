@@ -954,6 +954,61 @@ class TestStabW111BundleExternalFingerprint(unittest.TestCase):
             self.assertFalse(app.close_file(b_b))
         self.assertIn(b_b, app.open_documents)
 
+    def test_09_w4_bulk_bundle_replay_refusal_and_diverged_reload_parity(self) -> None:
+        """S04-B01/B13: BulkFileDelta refuses externally edited/missing-backup bundles; diverged bundle reload refreshes metadata, lifetime, and history."""
+        b1 = (self.tmp_dir / "b1.unity3d").resolve()
+        b2 = (self.tmp_dir / "b2.unity3d").resolve()
+        b1.write_bytes(b"B1_AFTER")
+        b2.write_bytes(b"B2_EXTERNAL_EDIT")
+        orig1 = self.tmp_dir / "b1.orig"
+        mod1 = self.tmp_dir / "b1.mod"
+        orig2 = self.tmp_dir / "b2.orig"
+        mod2 = self.tmp_dir / "b2.mod"
+        orig1.write_bytes(b"B1_BEFORE")
+        mod1.write_bytes(b"B1_AFTER")
+        orig2.write_bytes(b"B2_BEFORE")
+        mod2.write_bytes(b"B2_AFTER")
+
+        app = self._make_app()
+        delta = BulkFileDelta(
+            "Two-bundle replace",
+            [(str(b1), str(orig1), str(mod1), True), (str(b2), str(orig2), str(mod2), True)],
+        )
+        # Second bundle externally edited -> refused before modifying first bundle
+        self.assertFalse(app._apply_delta(delta, reverse=True, refresh_ui=False))
+        self.assertEqual(b1.read_bytes(), b"B1_AFTER")
+        self.assertEqual(b2.read_bytes(), b"B2_EXTERNAL_EDIT")
+
+        # Missing backup -> refused cleanly
+        orig1.unlink()
+        b2.write_bytes(b"B2_AFTER")
+        self.assertFalse(app._apply_delta(delta, reverse=True, refresh_ui=False))
+        self.assertEqual(b1.read_bytes(), b"B1_AFTER")
+
+        # S04-B13: _reload_diverged_entry_from_disk refreshes original_metadata, rotates glossary_lifetime_id, and prunes undo
+        doc_old = _make_doc("Old")
+        doc_new = _make_doc("Reloaded")
+        doc_new._source_fingerprint = compute_file_fingerprint(b2)
+        old_env = MagicMock()
+        app.open_documents[b2] = {
+            "doc": doc_old, "env": old_env, "obj": MagicMock(),
+            "is_bundle": True, "dirty": True, "stale_disk_diverged": True,
+            "glossary_lifetime_id": "old-life", "original_metadata": {"title": "Stale"},
+            "locked_box_uids": set(), "modified_box_uids": set(), "original_jp_by_uid": {},
+            "source_fingerprint": compute_file_fingerprint(b1),
+        }
+        app.undo_journal.record(BulkFileDelta("old-op", [(str(b2), "a", "b")]), label="old")
+        app._original_metadata_by_path = {}
+        app._invalidate_glossary_lifetime = MagicMock()
+        app._new_doc_lifetime_id = MagicMock(return_value="new-life")
+        with patch("misora.load_bundle_story", return_value=(doc_new, MagicMock(), MagicMock(), "story")), \
+             patch("misora.dispose_unity_env"):
+            self.assertTrue(app._reload_diverged_entry_from_disk(b2, app.open_documents[b2]))
+        self.assertEqual(app.open_documents[b2]["glossary_lifetime_id"], "new-life")
+        app._invalidate_glossary_lifetime.assert_called_once_with("old-life")
+        self.assertIn("original_metadata", app.open_documents[b2])
+        self.assertEqual(app.undo_journal.get_undo_depth(b2), 0)
+
 
 if __name__ == "__main__":
     unittest.main()

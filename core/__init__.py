@@ -59,8 +59,8 @@ from .ngui_tags import (
 )
 from .security import protect_secret, unprotect_secret, redact_secret
 from .text_encoding import (
-    DecodedText, detect_encoding_and_decode, encode_with_metadata,
-    read_text_file_strictly, write_atomic_encoded,
+    DecodedText, ExternalFileModifiedError, detect_encoding_and_decode, encode_with_metadata,
+    read_text_file_strictly, write_atomic_bytes, write_atomic_encoded,
 )
 from .workspace import (
     WORKSPACE_SCHEMA_VERSION, MISORA_WORKSPACE_EXT, WorkspaceError,
@@ -159,8 +159,8 @@ __all__ = [
     "NGUI_TAG_RE", "NGUI_TOKEN_RE", "RUBY_RE", "SIZE_RE", "STYLE_RE", "COLOR_HEX_RE", "GRADIENT_RE",
     "PLACEHOLDER_RE", "normalize_gradient_syntax", "strip_tags", "get_rendered_length", "measure_line_lengths",
     "protect_secret", "unprotect_secret", "redact_secret",
-    "DecodedText", "detect_encoding_and_decode", "encode_with_metadata",
-    "read_text_file_strictly", "write_atomic_encoded",
+    "DecodedText", "ExternalFileModifiedError", "detect_encoding_and_decode", "encode_with_metadata",
+    "read_text_file_strictly", "write_atomic_bytes", "write_atomic_encoded",
     "WORKSPACE_SCHEMA_VERSION", "MISORA_WORKSPACE_EXT", "WorkspaceError",
     "LockedKeyEntry", "WorkspaceFileEntry", "WorkspaceDiffEntry", "WorkspaceSession",
     "safe_relpath", "resolve_workspace_file_path", "match_active_file",

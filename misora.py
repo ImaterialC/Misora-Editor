@@ -124,8 +124,8 @@ try:
         PROFILE_CALIBRATED_S23_NORMAL, evaluate_dialogue_resize, measure_resize_widths,
         NGUI_TAG_RE, NGUI_TOKEN_RE, RUBY_RE, SIZE_RE, PLACEHOLDER_RE, normalize_gradient_syntax, strip_tags, get_rendered_length, measure_line_lengths,
         protect_secret, unprotect_secret, redact_secret,
-        DecodedText, detect_encoding_and_decode, encode_with_metadata,
-        read_text_file_strictly, write_atomic_encoded,
+        DecodedText, ExternalFileModifiedError, detect_encoding_and_decode, encode_with_metadata,
+        read_text_file_strictly, write_atomic_bytes, write_atomic_encoded,
         WORKSPACE_SCHEMA_VERSION, MISORA_WORKSPACE_EXT, WorkspaceError,
         LockedKeyEntry, WorkspaceFileEntry, WorkspaceDiffEntry, WorkspaceSession,
         safe_relpath, resolve_workspace_file_path, match_active_file,
@@ -230,8 +230,8 @@ except ImportError:
         PROFILE_CALIBRATED_S23_NORMAL, evaluate_dialogue_resize, measure_resize_widths,
         NGUI_TAG_RE, NGUI_TOKEN_RE, RUBY_RE, SIZE_RE, PLACEHOLDER_RE, normalize_gradient_syntax, strip_tags, get_rendered_length, measure_line_lengths,
         protect_secret, unprotect_secret, redact_secret,
-        DecodedText, detect_encoding_and_decode, encode_with_metadata,
-        read_text_file_strictly, write_atomic_encoded,
+        DecodedText, ExternalFileModifiedError, detect_encoding_and_decode, encode_with_metadata,
+        read_text_file_strictly, write_atomic_bytes, write_atomic_encoded,
         WORKSPACE_SCHEMA_VERSION, MISORA_WORKSPACE_EXT, WorkspaceError,
         LockedKeyEntry, WorkspaceFileEntry, WorkspaceDiffEntry, WorkspaceSession,
         safe_relpath, resolve_workspace_file_path, match_active_file,
@@ -474,9 +474,21 @@ def write_atomic_utf8(
     encoding: str = "utf-8",
     has_bom: bool = False,
     newline: Optional[str] = None,
+    *,
+    expected_source_sha256: Optional[str] = None,
+    verify_postimage: bool = False,
 ) -> None:
-    """Write text content atomically: delegates to write_atomic_encoded (S3 / S8b-3)."""
-    write_atomic_encoded(path, content, encoding=encoding, has_bom=has_bom, newline=newline)
+    """Write text content atomically: delegates to write_atomic_encoded (S3 / S8b-3 / S04-B08)."""
+    kwargs: Dict[str, Any] = {
+        "encoding": encoding,
+        "has_bom": has_bom,
+        "newline": newline,
+    }
+    if expected_source_sha256 is not None:
+        kwargs["expected_source_sha256"] = expected_source_sha256
+    if verify_postimage:
+        kwargs["verify_postimage"] = True
+    write_atomic_encoded(path, content, **kwargs)
 
 
 def make_collision_resistant_backup_path(
@@ -2540,8 +2552,10 @@ class MisoraApp(ChromeMixin, PanelsMixin, BottomDockMixin, SideDrawerMixin, Spea
         return mtl_host_kernel._remap_locks_and_jp_keys(self, stable_locks,
             old_jp_by_ordinal, old_clean_by_ordinal, old_boxes, old_locked_uids)
 
-    def on_apply_raw_commands(self) -> None:
-        return box_clipboard_raw_kernel.on_apply_raw_commands(self)
+    def on_apply_raw_commands(self, *, confirm: bool = True, preserve_draft_on_error: bool = False) -> bool:
+        return box_clipboard_raw_kernel.on_apply_raw_commands(
+            self, confirm=confirm, preserve_draft_on_error=preserve_draft_on_error
+        )
 
     # -------------------------------------------------------------------------
     # Continuous View: Box Card Stream Architecture & Two-Way Sync
@@ -2879,6 +2893,14 @@ class MisoraApp(ChromeMixin, PanelsMixin, BottomDockMixin, SideDrawerMixin, Spea
     def _reload_diverged_entry_from_disk(self, file_path: Path, entry: Dict[str, Any]) -> bool:
         return document_io_kernel._reload_diverged_entry_from_disk(self, file_path, entry)
 
+    def _prompt_external_text_conflict(self, file_path: Path,
+            entry: Optional[Dict[str, Any]], is_active: bool, is_missing: bool = False) -> bool:
+        return document_io_kernel._prompt_external_text_conflict(self, file_path, entry, is_active, is_missing)
+
+    def _check_external_text_conflict_before_save(self, file_path: Path,
+            entry: Optional[Dict[str, Any]], is_active: bool) -> Tuple[bool, Optional[str]]:
+        return document_io_kernel._check_external_text_conflict_before_save(self, file_path, entry, is_active)
+
     def _prompt_external_bundle_conflict(self, file_path: Path,
             entry: Optional[Dict[str, Any]], is_active: bool, is_missing: bool = False) -> bool:
         return document_io_kernel._prompt_external_bundle_conflict(self, file_path, entry, is_active, is_missing)
@@ -2988,8 +3010,19 @@ class MisoraApp(ChromeMixin, PanelsMixin, BottomDockMixin, SideDrawerMixin, Spea
         return undo_kernel.on_redo(self)
 
     @staticmethod
-    def _restore_bundle_atomic(src_bak_path: Union[str, Path], dst_path: Path) -> None:
-        return persistence_kernel._restore_bundle_atomic(src_bak_path, dst_path)
+    def _restore_bundle_atomic(
+        src_bak_path: Union[str, Path],
+        dst_path: Path,
+        *,
+        expected_source_sha256: Optional[str] = None,
+        verify_postimage_sha256: Optional[str] = None,
+    ) -> None:
+        return persistence_kernel._restore_bundle_atomic(
+            src_bak_path,
+            dst_path,
+            expected_source_sha256=expected_source_sha256,
+            verify_postimage_sha256=verify_postimage_sha256,
+        )
 
     def _ensure_delta_target_active(self, target_file: Optional[Path]) -> bool:
         return undo_kernel._ensure_delta_target_active(self, target_file)

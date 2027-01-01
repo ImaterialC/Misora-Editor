@@ -97,13 +97,19 @@ def _expected_widget_owner(self, kind: str) -> Optional[Tuple[Any, Any, str]]:
     fp_key = str(getattr(self, "current_file_path", None) or "")
     session = vars(self).get("subtitle_session")
     if session:
-        if kind == "subtitle" and session.doc.rows:
-            return (id(session.doc), session.doc.rows[session.index].uid, fp_key)
+        rows = getattr(getattr(session, "doc", None), "rows", None) or ()
+        idx = getattr(session, "index", -1)
+        if kind == "subtitle" and isinstance(idx, int) and 0 <= idx < len(rows):
+            return (id(session.doc), rows[idx].uid, fp_key)
         return None
     doc = getattr(self, "current_doc", None)
     if kind == "box0":
         if doc is not None and doc.has_metadata() and getattr(self, "is_box0_active", False):
             return (id(doc), "BOX0", fp_key)
+        return None
+    if kind == "continuous":
+        if doc is None and fp_key:
+            return (None, "PLAIN_TEXT_CONTINUOUS", fp_key)
         return None
     if kind in ("dialogue", "quick_edit", "speaker"):
         if getattr(self, "is_box0_active", False):
@@ -124,23 +130,33 @@ def _stamp_widget_owner(self, kind: str, owner: Optional[Tuple[Any, Any, str]]) 
     """Record which document/box currently owns an editor widget's contents."""
     owners = getattr(self, "_widget_owners", None)
     if not isinstance(owners, dict):
-        owners = {"dialogue": None, "box0": None, "quick_edit": None, "speaker": None}
+        owners = {"dialogue": None, "continuous": None, "box0": None, "quick_edit": None, "speaker": None, "subtitle": None}
         self._widget_owners = owners
     owners[kind] = owner
+    meta = getattr(self, "_widget_owner_meta", None)
+    if not isinstance(meta, dict):
+        meta = {}
+        self._widget_owner_meta = meta
+    meta[kind] = (str(getattr(self, "_active_doc_lifetime_id", "") or ""), kind) if owner is not None else None
 
 
 def _clear_widget_owners(self, *kinds: str) -> None:
     """Invalidate ownership markers for the given widget kinds (or all if omitted)."""
     owners = getattr(self, "_widget_owners", None)
     if not isinstance(owners, dict):
-        owners = {"dialogue": None, "box0": None, "quick_edit": None, "speaker": None}
+        owners = {"dialogue": None, "continuous": None, "box0": None, "quick_edit": None, "speaker": None, "subtitle": None}
         self._widget_owners = owners
-    for k in (kinds if kinds else ("dialogue", "box0", "quick_edit", "speaker", "subtitle")):
+    meta = getattr(self, "_widget_owner_meta", None)
+    if not isinstance(meta, dict):
+        meta = {}
+        self._widget_owner_meta = meta
+    for k in (kinds if kinds else ("dialogue", "continuous", "box0", "quick_edit", "speaker", "subtitle")):
         owners[k] = None
+        meta[k] = None
 
 
 def _widget_owner_matches(self, kind: str) -> bool:
-    """Return True iff the widget's populated owner matches the active document/box."""
+    """Return True iff the widget's populated owner matches active doc lifetime, box UID, and field (S04-B10)."""
     owners = getattr(self, "_widget_owners", None)
     if not isinstance(owners, dict):
         return False
@@ -148,24 +164,19 @@ def _widget_owner_matches(self, kind: str) -> bool:
     actual = owners.get(kind)
     if expected is None or actual is None:
         return False
-    if actual == expected:
-        return True
-    # Same-document compatibility: if a caller updated current_box_idx directly and
-    # explicitly edited txt_dialogue or txt_quick_edit (edit_modified() == True) on the
-    # SAME document, permit the commit while still rejecting cross-file or unrendered widgets.
-    if kind in ("dialogue", "quick_edit") and actual[0] == expected[0] and actual[2] == expected[2]:
-        w = getattr(self, "txt_dialogue" if kind == "dialogue" else "txt_quick_edit", None)
-        if w is not None:
-            try:
-                if w.winfo_exists() and bool(w.edit_modified()):
-                    return True
-            except Exception:
-                pass
-    return False
+    if actual != expected:
+        return False
+    meta = getattr(self, "_widget_owner_meta", None)
+    if isinstance(meta, dict) and kind in meta and meta[kind] is not None:
+        stamped_lifetime, stamped_kind = meta[kind]
+        cur_lifetime = str(getattr(self, "_active_doc_lifetime_id", "") or "")
+        if stamped_kind != kind or stamped_lifetime != cur_lifetime:
+            return False
+    return True
 
 
 def _flush_active_widget(self) -> bool:
-    """Explicitly resolve the active editor widget and commit any pending edits (S1/S3).
+    """Explicitly resolve the active editor widget and commit any pending edits (S1/S3/S04-B09/B11).
 
     Returns True if flushed cleanly or no active widget, False on commit failure.
     """
@@ -176,16 +187,38 @@ def _flush_active_widget(self) -> bool:
         workspace = vars(self).get("_subtitle_workspace")
         return workspace is None or workspace.flush_pending_edits()
 
-    self._flush_quick_edit_session()
+    try:
+        if self._flush_quick_edit_session() is False:
+            return False
+    except Exception as e:
+        if getattr(self, "logger", None):
+            self.logger.exception("Failed to flush Quick Edit session:", e)
+        legacy.messagebox.showerror("Edit Commit Error", f"Could not preserve Quick Edit changes:\n{e}")
+        return False
+
     widget = None
     is_cont = bool(getattr(self, "var_continuous_view", None) and self.var_continuous_view.get())
-    cards = getattr(self, "_card_widgets", {})
+    compiled = bool(getattr(self, "var_preview_compiled", None) and self.var_preview_compiled.get())
 
     if is_cont:
-        if getattr(self, "current_doc", None) is None:
+        if getattr(self, "current_doc", None) is None and not compiled:
             candidate = getattr(self, "txt_continuous", None)
             if candidate is not None and candidate.winfo_exists():
-                widget = candidate
+                is_disabled = False
+                if hasattr(candidate, "cget"):
+                    try:
+                        is_disabled = (str(candidate.cget("state")) == "disabled")
+                    except Exception:
+                        is_disabled = False
+                owners = getattr(self, "_widget_owners", None)
+                has_cont_slot = isinstance(owners, dict) and "continuous" in owners
+                owner_ok = (
+                    self._widget_owner_matches("continuous")
+                    if has_cont_slot
+                    else self._widget_owner_matches("dialogue")
+                )
+                if not is_disabled and owner_ok:
+                    widget = candidate
         # Technique A txt_all_script is read-only; still flush entry_speaker below if focused
     else:
         if getattr(self, "is_box0_active", False):
@@ -201,18 +234,52 @@ def _flush_active_widget(self) -> bool:
         try:
             self._commit_widget_edit(widget)
         except Exception as e:
-            self.logger.exception("Failed to flush pending edit:", e)
+            if getattr(self, "logger", None):
+                self.logger.exception("Failed to flush pending edit:", e)
             legacy.messagebox.showerror("Edit Commit Error", f"Could not preserve the current edit:\n{e}")
             return False
 
     try:
         focused = self.focus_get() if hasattr(self, "focus_get") else None
-        if focused == getattr(self, "entry_speaker", None) or self._is_widget_in_speaker_popup(focused):
-            self._close_speaker_autocomplete()
-            if self._widget_owner_matches("speaker"):
-                self._commit_speaker_edit(source="flush")
     except Exception:
-        pass
+        focused = None
+    in_speaker = False
+    if focused is not None:
+        try:
+            in_speaker = (
+                focused == getattr(self, "entry_speaker", None)
+                or self._is_widget_in_speaker_popup(focused)
+            )
+        except Exception:
+            in_speaker = False
+    if in_speaker:
+        try:
+            self._close_speaker_autocomplete()
+        except Exception:
+            pass
+        if self._widget_owner_matches("speaker"):
+            try:
+                doc = getattr(self, "current_doc", None)
+                pending_sp_change = False
+                if (
+                    doc is not None
+                    and getattr(doc, "boxes", None)
+                    and bool(getattr(doc, "supports_speaker_edit", True))
+                    and not getattr(self, "is_box0_active", False)
+                    and 0 <= getattr(self, "current_box_idx", -1) < len(doc.boxes)
+                    and not self.is_box_locked(self.current_box_idx)
+                    and hasattr(self, "speaker_var")
+                ):
+                    norm_sp = legacy.PLAYER_PLACEHOLDER_RE.sub("{0}", self.speaker_var.get())
+                    pending_sp_change = (norm_sp != doc.boxes[self.current_box_idx].speaker)
+                committed = self._commit_speaker_edit(source="flush")
+                if pending_sp_change and committed is False:
+                    return False
+            except Exception as e:
+                if getattr(self, "logger", None):
+                    self.logger.exception("Failed to flush pending speaker edit:", e)
+                legacy.messagebox.showerror("Edit Commit Error", f"Could not preserve the current speaker edit:\n{e}")
+                return False
     return True
 
 
@@ -417,6 +484,42 @@ def _sync_active_doc_from_widgets(self) -> None:
                 raise ValueError("Could not commit the active speaker before saving.")
 
 
+def _resolve_dirty_raw_mode_before_save(self, action_label: str = "Save") -> bool:
+    """Prompt Apply / Discard / Cancel when exiting dirty Raw Commands edit mode on Save (S04-B06)."""
+    if not vars(self).get("_raw_edit_mode"):
+        return True
+    doc = getattr(self, "current_doc", None)
+    txt_raw = getattr(self, "txt_raw", None)
+    raw_dirty = False
+    if doc is not None and txt_raw is not None:
+        try:
+            if not hasattr(txt_raw, "winfo_exists") or txt_raw.winfo_exists():
+                raw_dirty = (txt_raw.get("1.0", "end-1c") != doc.to_v2_text())
+        except Exception:
+            raw_dirty = True
+    if not raw_dirty:
+        self._exit_raw_edit_mode(refresh=False)
+        return True
+
+    ans = legacy.messagebox.askyesnocancel(
+        "Unapplied Raw Commands",
+        f"Raw Commands edit mode contains unapplied changes.\n\n"
+        f"Yes: Apply Raw Commands before {action_label}\n"
+        f"No: Discard Raw Commands draft and continue {action_label}\n"
+        f"Cancel: Keep Raw Commands draft and cancel {action_label}",
+        default=legacy.messagebox.CANCEL,
+        icon=legacy.messagebox.WARNING,
+        parent=self,
+    )
+    if ans is None:
+        return False
+    if ans is False:
+        self._exit_raw_edit_mode(refresh=True)
+        return True
+    apply_ok = self.on_apply_raw_commands(confirm=False, preserve_draft_on_error=True)
+    return bool(apply_ok)
+
+
 def on_save(self) -> bool:
     """Repack and save the active file in-place, with optional XUAT dictionary sync.
 
@@ -429,6 +532,8 @@ def on_save(self) -> bool:
 
     if vars(self).get("subtitle_session"):
         return self._save_document_entry(self.current_file_path)
+    if not _resolve_dirty_raw_mode_before_save(self, action_label="Save"):
+        return False
     self._flush_quick_edit_session()
     cur_p = legacy.Path(self.current_file_path).resolve()
     matched_k = self._find_open_doc_key(cur_p)
@@ -438,11 +543,16 @@ def on_save(self) -> bool:
 
 
 def _save_active_document_state(self) -> None:
-    """Save mutable UI/view state for active document into open_documents cache (S06 / BUG-12)."""
+    """Save mutable UI/view state for active document into open_documents cache (S06 / BUG-12 / S04-B19)."""
     if not self.current_file_path:
         return
     cur_p = legacy.Path(self.current_file_path).resolve()
-    if cur_p not in self.open_documents:
+    open_k = (
+        self._find_open_doc_key(cur_p)
+        if hasattr(self, "_find_open_doc_key")
+        else (cur_p if cur_p in self.open_documents else None)
+    )
+    if open_k is None or open_k not in self.open_documents:
         return
 
     if not hasattr(self, "_modified_box_uids"):
@@ -462,7 +572,7 @@ def _save_active_document_state(self) -> None:
                 if b_uid is not None:
                     self._locked_box_uids.add(b_uid)
 
-    entry = self.open_documents[cur_p]
+    entry = self.open_documents[open_k]
     entry["current_box_idx"] = getattr(self, "current_box_idx", 0)
     entry["is_box0_active"] = getattr(self, "is_box0_active", False)
     entry["selected_boxes"] = set(getattr(self, "_selected_boxes", set()))
@@ -500,35 +610,54 @@ def _save_document_entry(self, path: Union[str, legacy.Path]) -> bool:
 def _persist_document_core(
     self, cur_p: legacy.Path, doc_key, entry, *, active: bool, from_widgets: bool
 ) -> bool:
-    """Save one document. Active subtitles use the cached entry after their widget flush."""
-    proceed, restore_stale = self._handle_stale_disk_diverged_before_save(
-        cur_p, entry, is_active=active
-    )
-    if not proceed:
-        return False
-
-    expected_sha = None
-    bundle = self.is_bundle_file if from_widgets else entry.get("is_bundle", False)
-    if bundle and not restore_stale:
-        proceed, expected_sha = self._check_external_bundle_conflict_before_save(
-            cur_p, entry, is_active=active
-        )
-        if not proceed:
-            return False
+    """Save one document. Active subtitles use the cached entry after their widget flush (S04-B05/B15/B16/B17)."""
+    restore_stale = False
+    primary_written = False
 
     def refuse_save() -> bool:
         if restore_stale and isinstance(entry, dict):
             entry["stale_disk_diverged"] = True
         return False
 
-    # Keep cached-entry setup outside the save exception handler as before.
-    if not from_widgets:
-        backup_dir = self._get_backup_dir()
-        pending_uids = set(entry.get("modified_box_uids", set()))
-
     try:
+        proceed, restore_stale = self._handle_stale_disk_diverged_before_save(
+            cur_p, entry, is_active=active
+        )
+        if not proceed:
+            return False
+
+        expected_sha = None
+        bundle = self.is_bundle_file if from_widgets else entry.get("is_bundle", False)
+        if not restore_stale:
+            if bundle:
+                proceed, expected_sha = self._check_external_bundle_conflict_before_save(
+                    cur_p, entry, is_active=active
+                )
+            else:
+                from ui.kernels import document_io_kernel
+                check_text_fn = getattr(
+                    self,
+                    "_check_external_text_conflict_before_save",
+                    None,
+                )
+                if callable(check_text_fn):
+                    proceed, expected_sha = check_text_fn(cur_p, entry, is_active=active)
+                else:
+                    proceed, expected_sha = document_io_kernel._check_external_text_conflict_before_save(
+                        self, cur_p, entry, is_active=active
+                    )
+            if not proceed:
+                return False
+
+        if not from_widgets:
+            backup_dir = self._get_backup_dir()
+            pending_uids = set(entry.get("modified_box_uids", set()))
+
         # Cached bundles retain their own Unity objects across an overwrite prompt.
         env = obj = sub = None
+        native_only = False
+        uncertain = False
+        content = ""
         if from_widgets:
             backup_dir = self._get_backup_dir()
             plain = not self.is_bundle_file and not self.current_doc
@@ -573,13 +702,51 @@ def _persist_document_core(
                 return refuse_save()
 
         target = self.current_file_path if from_widgets else cur_p
-        # All formats must clear XU003 before a backup or primary write.
+        # Resolve text encoding/BOM/newline strictly BEFORE backup or write (S04-B17).
+        text_metadata = None
+        encoding = "utf-8"
+        has_bom = False
+        newline = None
+        if not bundle:
+            text_metadata = self.open_documents.get(doc_key) if from_widgets else entry
+            if isinstance(text_metadata, dict) and text_metadata.get("encoding"):
+                encoding = text_metadata["encoding"]
+                has_bom = bool(text_metadata.get("has_bom", False))
+                newline = text_metadata.get("newline", None)
+            else:
+                # Cache miss or missing encoding metadata: strictly recover from verified live disk input.
+                if not target.is_file():
+                    raise FileNotFoundError(
+                        f"Cannot save '{target.name}': missing expected source file and encoding metadata."
+                    )
+                raw_source_bytes = target.read_bytes()
+                recovered_sha = legacy.hashlib.sha256(raw_source_bytes).hexdigest()
+                if expected_sha is not None and recovered_sha != expected_sha.lower():
+                    raise legacy.ExternalFileModifiedError(
+                        f"Target file '{target.name}' changed on disk during metadata recovery.",
+                        target,
+                        expected_sha,
+                        recovered_sha,
+                    )
+                decoded_meta = legacy.detect_encoding_and_decode(raw_source_bytes)
+                encoding = decoded_meta.encoding
+                has_bom = decoded_meta.has_bom
+                newline = decoded_meta.newline
+                if expected_sha is None and not restore_stale:
+                    expected_sha = recovered_sha
+                if isinstance(text_metadata, dict):
+                    text_metadata["encoding"] = encoding
+                    text_metadata["has_bom"] = has_bom
+                    text_metadata["newline"] = newline
+
+        # All formats must clear XU003 and metadata preflight before a backup or primary write.
         if target.is_file() and backup_dir:
             bak_path = legacy.make_collision_resistant_backup_path(target, backup_dir, tag="bak")
             legacy.shutil.copy2(target, bak_path)
 
         saved_fp = None
         tier2_notice = ""
+        written_size = 0
         if bundle:
             def write_bundle(expected):
                 # An overwrite prompt can re-enter Tk. Re-read the live objects for the retry.
@@ -614,6 +781,7 @@ def _persist_document_core(
                 if tracked:
                     tier2_notice = "External overwrite invalidated the backup association."
                 written_size = write_bundle(None)
+            primary_written = True
             saved_fp = self._refresh_entry_source_fingerprint(entry, cur_p)
             _invalidate_search_cache_path(self, self.current_file_path if from_widgets else cur_p)
             if pending:
@@ -624,90 +792,187 @@ def _persist_document_core(
                         tier2_notice = f"Skipped {dropped} ambiguous or incompatible groups."
                 except Exception as exc:
                     tier2_notice = str(exc) or type(exc).__name__
-            if tier2_notice and entry.get("tier2") is tracked:
+            if tier2_notice and isinstance(entry, dict) and entry.get("tier2") is tracked:
                 entry.pop("tier2", None)
                 entry["tier2_error"] = tier2_notice
                 if entry.get("doc") is doc and hasattr(doc, "_tier2_tracking"):
                     doc._tier2_tracking = False
         else:
-            metadata = self.open_documents.get(doc_key, {}) if from_widgets else entry
-            encoding = metadata.get("encoding", "utf-8")
-            has_bom = bool(metadata.get("has_bom", False))
-            newline = metadata.get("newline", None)
             writer = legacy.write_atomic_utf8 if from_widgets and not plain else legacy.write_atomic_encoded
-            writer(
-                self.current_file_path if from_widgets else cur_p, content,
-                encoding=encoding, has_bom=has_bom, newline=newline,
-            )
-            _invalidate_search_cache_path(self, self.current_file_path if from_widgets else cur_p)
-            metadata["saved_text"] = _saved_text(content, newline)
 
-        if not plain:
+            def _write_text(exp_sha: Optional[str]) -> None:
+                write_kw: Dict[str, Any] = {
+                    "encoding": encoding,
+                    "has_bom": has_bom,
+                    "newline": newline,
+                }
+                if exp_sha is not None:
+                    write_kw["expected_source_sha256"] = exp_sha
+                writer(
+                    self.current_file_path if from_widgets else cur_p,
+                    content,
+                    **write_kw,
+                )
+
+            try:
+                _write_text(expected_sha)
+            except legacy.ExternalFileModifiedError:
+                from ui.kernels import document_io_kernel
+                prompt_text_fn = getattr(self, "_prompt_external_text_conflict", None)
+                is_missing = not cur_p.is_file()
+                reviewed_sha: Optional[str] = None
+                if not is_missing:
+                    try:
+                        reviewed_sha = legacy.compute_file_fingerprint(cur_p).sha256
+                    except Exception:
+                        reviewed_sha = None
+                if callable(prompt_text_fn):
+                    overwrite_ok = prompt_text_fn(cur_p, entry, is_active=active, is_missing=is_missing)
+                else:
+                    overwrite_ok = document_io_kernel._prompt_external_text_conflict(
+                        self, cur_p, entry, is_active=active, is_missing=is_missing
+                    )
+                if not overwrite_ok:
+                    return refuse_save()
+                if plain:
+                    if not self._guard_save_plain_text_xu003(content, cur_p):
+                        return refuse_save()
+                else:
+                    if not self._guard_save_story_xu003(doc, cur_p, serialized_v2_text=content):
+                        return refuse_save()
+                _write_text(reviewed_sha)
+            primary_written = True
+            _invalidate_search_cache_path(self, self.current_file_path if from_widgets else cur_p)
+            saved_fp = self._refresh_entry_source_fingerprint(
+                text_metadata if isinstance(text_metadata, dict) else entry,
+                cur_p,
+            )
+            if isinstance(text_metadata, dict):
+                text_metadata["saved_text"] = _saved_text(content, newline)
+    except Exception as exc:
+        if not primary_written:
+            refuse_save()
+            if from_widgets:
+                self.logger.exception(f"Save/Patch failed for '{self.current_file_path}':", exc)
+                legacy.messagebox.showerror("Save Failed", f"Failed to repack or save:\n{exc}")
+            else:
+                self.logger.exception(f"Failed saving document entry '{cur_p}':", exc)
+                if active:
+                    legacy.messagebox.showerror("Subtitle save failed", str(exc), parent=self)
+            return False
+        if getattr(self, "logger", None):
+            self.logger.warning("File I/O", f"Primary save succeeded for '{cur_p}', secondary post-write step raised: {exc}")
+
+    # Post-write bookkeeping isolated from primary write failure (S04-B16).
+    bookkeeping_warnings: List[str] = []
+    if not plain:
+        try:
             _save_box_registry(
                 self, cur_p, entry, self.current_doc if from_widgets else doc, bool(bundle), saved_fp
             )
+        except Exception as reg_exc:
+            bookkeeping_warnings.append(f"registry update failed ({reg_exc})")
 
-        # A live text save updates the current cache entry, which may have been replaced.
-        if not from_widgets or (bundle and isinstance(entry, dict)):
+    # A live text save updates the current cache entry, which may have been replaced.
+    if not from_widgets or (bundle and isinstance(entry, dict)):
+        if isinstance(entry, dict):
             entry["dirty"] = False
-        elif doc_key in self.open_documents:
-            self.open_documents[doc_key]["dirty"] = False
-            if plain:
-                self.open_documents[doc_key]["plain_text"] = content
-        if from_widgets:
-            self.is_dirty = False
-            target = self.current_file_path
-            if not plain:
-                doc = self.current_doc
-        self._record_saved_checkpoint(target, doc, content if plain else "")
-        self.undo_journal.mark_saved(str(self.current_file_path if from_widgets else cur_p))
+    elif doc_key in self.open_documents:
+        self.open_documents[doc_key]["dirty"] = False
+        if plain:
+            self.open_documents[doc_key]["plain_text"] = content
+    if from_widgets:
+        self.is_dirty = False
+        target = self.current_file_path
+        if not plain:
+            doc = self.current_doc
 
-        if from_widgets:
+    try:
+        self._record_saved_checkpoint(target, doc, content if plain else "")
+    except Exception as cp_exc:
+        bookkeeping_warnings.append(f"checkpoint update failed ({cp_exc})")
+        if getattr(self, "logger", None):
+            self.logger.warning("Checkpoint", f"Post-save checkpoint update failed for '{cur_p}': {cp_exc}")
+
+    try:
+        self.undo_journal.mark_saved(str(self.current_file_path if from_widgets else cur_p))
+    except Exception as j_exc:
+        bookkeeping_warnings.append(f"journal mark_saved failed ({j_exc})")
+        if getattr(self, "logger", None):
+            self.logger.warning("Undo", f"Post-save journal mark_saved failed for '{cur_p}': {j_exc}")
+
+    if from_widgets:
+        try:
             self._dirty_state_changed()
-            if bundle:
-                self.lbl_status.config(text=f"[SAVED & PATCHED] {self.current_file_path.name} ({written_size / 1024:.1f} KB) in-place successfully!")
-                self.logger.info("File I/O", f"Patched bundle '{self.current_file_path}' ({written_size} bytes)")
-            elif plain:
-                self.lbl_status.config(text=f"[SAVED] {self.current_file_path.name} saved successfully!")
-                self.logger.info("File I/O", f"Saved plain text file '{self.current_file_path}' (backup in {backup_dir.name if backup_dir else 'none'})")
-                return True
-            else:
-                self.lbl_status.config(text=f"[SAVED] {self.current_file_path.name} saved successfully!")
-                self.logger.info("File I/O", f"Saved v2 script '{self.current_file_path}'")
-            _sync_active_xuat(self, doc_key, entry, backup_dir, pending_uids, native_only, uncertain)
+        except Exception as ui_exc:
+            bookkeeping_warnings.append(f"dirty-state UI sync failed ({ui_exc})")
+            if getattr(self, "logger", None):
+                self.logger.warning("File I/O", f"Post-save dirty-state sync failed for '{cur_p}': {ui_exc}")
+        if bundle:
+            status_text = f"[SAVED & PATCHED] {self.current_file_path.name} ({written_size / 1024:.1f} KB) in-place successfully!"
+            self.logger.info("File I/O", f"Patched bundle '{self.current_file_path}' ({written_size} bytes)")
+        elif plain:
+            status_text = f"[SAVED] {self.current_file_path.name} saved successfully!"
+            self.logger.info("File I/O", f"Saved plain text file '{self.current_file_path}' (backup in {backup_dir.name if backup_dir else 'none'})")
         else:
-            if bundle:
-                self.logger.info("File I/O", f"Saved bundle '{cur_p}' ({written_size} bytes)")
-                if sub:
-                    sub.mark_saved()
-                    self._dirty_state_changed()
-                    if active:
-                        self.set_status(f"Repacked {cur_p.name} · {len(doc.rows)} subtitle cues")
-                    return True
-            elif plain:
-                self.logger.info("File I/O", f"Saved inactive plain text file '{cur_p}'")
-            else:
-                self.logger.info("File I/O", f"Saved inactive v2 script '{cur_p}'")
-            _sync_entry_xuat(self, cur_p, entry, backup_dir, pending_uids)
-        if tier2_notice:
-            notice = f"Saved {cur_p.name}. Tier-2 backup warning — {tier2_notice}"
+            status_text = f"[SAVED] {self.current_file_path.name} saved successfully!"
+            self.logger.info("File I/O", f"Saved v2 script '{self.current_file_path}'")
+        if bookkeeping_warnings:
+            warn_str = "; ".join(bookkeeping_warnings)
+            status_text += f" | Warning: {warn_str}"
             try:
-                self.logger.warning("Tier-2", notice)
-                self.show_toast(notice)
+                if hasattr(self, "show_toast"):
+                    self.show_toast(f"Saved {cur_p.name} with state warning: {warn_str}")
             except Exception:
-                # A notification failure cannot invalidate a verified primary save.
                 pass
-        return True
-    except Exception as exc:
-        refuse_save()
-        if from_widgets:
-            self.logger.exception(f"Save/Patch failed for '{self.current_file_path}':", exc)
-            legacy.messagebox.showerror("Save Failed", f"Failed to repack or save:\n{exc}")
+        try:
+            self.lbl_status.config(text=status_text)
+        except Exception:
+            pass
+        if plain:
+            return True
+        _sync_active_xuat(self, doc_key, entry, backup_dir, pending_uids, native_only, uncertain)
+    else:
+        if bundle:
+            self.logger.info("File I/O", f"Saved bundle '{cur_p}' ({written_size} bytes)")
+            if sub:
+                try:
+                    sub.mark_saved()
+                except Exception as sub_exc:
+                    bookkeeping_warnings.append(f"subtitle mark_saved failed ({sub_exc})")
+                try:
+                    self._dirty_state_changed()
+                except Exception as ui_exc:
+                    bookkeeping_warnings.append(f"dirty-state UI sync failed ({ui_exc})")
+                if active:
+                    msg = f"Repacked {cur_p.name} · {len(doc.rows)} subtitle cues"
+                    if bookkeeping_warnings:
+                        msg += f" | Warning: {'; '.join(bookkeeping_warnings)}"
+                    try:
+                        self.set_status(msg)
+                    except Exception:
+                        pass
+                return True
+        elif plain:
+            self.logger.info("File I/O", f"Saved inactive plain text file '{cur_p}'")
         else:
-            self.logger.exception(f"Failed saving document entry '{cur_p}':", exc)
-            if active:
-                legacy.messagebox.showerror("Subtitle save failed", str(exc), parent=self)
-        return False
+            self.logger.info("File I/O", f"Saved inactive v2 script '{cur_p}'")
+        _sync_entry_xuat(self, cur_p, entry, backup_dir, pending_uids)
+        if bookkeeping_warnings and getattr(self, "logger", None):
+            self.logger.warning(
+                "File I/O",
+                f"Saved '{cur_p.name}', but post-save bookkeeping had warnings: {'; '.join(bookkeeping_warnings)}",
+            )
+
+    if tier2_notice:
+        notice = f"Saved {cur_p.name}. Tier-2 backup warning — {tier2_notice}"
+        try:
+            self.logger.warning("Tier-2", notice)
+            self.show_toast(notice)
+        except Exception:
+            # A notification failure cannot invalidate a verified primary save.
+            pass
+    return True
 
 
 def _active_plain_text(self) -> str:
@@ -925,78 +1190,138 @@ def on_reload(self) -> None:
     self.open_file(path, reload_from_disk=True)
 
 
-def _restore_bundle_atomic(src_bak_path: Union[str, legacy.Path], dst_path: legacy.Path) -> None:
-    """Atomically restore a binary bundle file from a backup snapshot (S9b)."""
+def _restore_bundle_atomic(
+    src_bak_path: Union[str, legacy.Path],
+    dst_path: legacy.Path,
+    *,
+    expected_source_sha256: Optional[str] = None,
+    verify_postimage_sha256: Optional[str] = None,
+) -> None:
+    """Atomically restore a binary bundle file from a backup snapshot with optional identity checks (S9b / S04-B01)."""
     src_p = legacy.Path(src_bak_path)
     if not src_p.is_file():
         raise FileNotFoundError(f"Bundle backup file not found: {src_p}")
+    dst_path = legacy.Path(dst_path)
     dst_path.parent.mkdir(parents=True, exist_ok=True)
     tmp_path = dst_path.with_name(f"{dst_path.name}.{legacy.os.getpid()}_{legacy.time.time_ns()}.tmp")
-    legacy.shutil.copy2(src_p, tmp_path)
-    retries = 5
-    for attempt in range(retries):
-        try:
-            legacy.os.replace(tmp_path, dst_path)
-            break
-        except PermissionError:
-            if attempt == retries - 1:
-                if tmp_path.exists():
-                    try:
-                        tmp_path.unlink()
-                    except Exception:
-                        pass
-                raise
-            legacy.time.sleep(0.05 * (attempt + 1))
-        except Exception:
-            if tmp_path.exists():
+    try:
+        accepted = None
+        if expected_source_sha256 is not None:
+            from core import bundle_io
+            accepted = bundle_io._destination(dst_path, expected_source_sha256)
+        legacy.shutil.copy2(src_p, tmp_path)
+        if accepted is not None:
+            from core import bundle_io
+            bundle_io.replace_file_with_retry(tmp_path, dst_path, accepted)
+        else:
+            retries = 5
+            for attempt in range(retries):
                 try:
-                    tmp_path.unlink()
-                except Exception:
-                    pass
-            raise
+                    legacy.os.replace(tmp_path, dst_path)
+                    break
+                except PermissionError:
+                    if attempt == retries - 1:
+                        raise
+                    legacy.time.sleep(0.05 * (attempt + 1))
+        if verify_postimage_sha256 is not None:
+            post_sha = legacy.compute_file_fingerprint(dst_path).sha256
+            if post_sha != verify_postimage_sha256.lower():
+                raise legacy.ExternalBundleModifiedError(
+                    f"Post-restore verification failed for '{dst_path.name}': external edit raced after replace.",
+                    dst_path,
+                    verify_postimage_sha256,
+                    post_sha,
+                )
+    finally:
+        if tmp_path.exists():
+            try:
+                tmp_path.unlink()
+            except Exception:
+                pass
 
 
 def _sync_open_bundle_after_disk_restore(
     self, open_k: legacy.Path, fp: legacy.Path, active_k: Optional[legacy.Path]
 ) -> Tuple[bool, bool]:
-    """Reload open bundle entry after disk restore; set stale_disk_diverged on failure (MAP-012/013, DEC-21)."""
+    """Reload open bundle entry after disk restore; stage fully before swap (MAP-012/013, DEC-21, S04-B04)."""
     entry = self.open_documents[open_k]
+    b_env = None
+    is_active = active_k is not None and self._norm_meta_path_key(open_k) == self._norm_meta_path_key(active_k)
     try:
-        b_doc, b_env, b_obj, _, _bkind = self._load_supported_bundle(fp)
+        # Stage all replacement objects before mutating entry or disposing old_env.
+        b_doc, b_env, b_obj, _, bkind = self._load_supported_bundle(fp)
         new_fp = self._extract_or_compute_bundle_fingerprint(b_doc, fp)
         old_doc = entry.get("doc")
         old_env = entry.get("env")
         old_jp_map = entry.get("original_jp_by_uid", {})
-        old_jp_uids = old_jp_map.keys() if isinstance(old_jp_map, dict) else ()
+        old_jp_uids = list(old_jp_map.keys()) if isinstance(old_jp_map, dict) else []
         old_locked = set(entry.get("locked_box_uids", set()) or ())
-        if old_doc is not None and hasattr(self, "_snapshot_and_remap_doc_metadata"):
-            old_boxes = getattr(old_doc, "boxes", None) or []
-            new_boxes = getattr(b_doc, "boxes", None) or []
-            allow_mismatch = (not old_locked) and (len(old_boxes) != len(new_boxes))
-            remap_ok, new_locked_uids, new_jp_by_uid, _, remap_err = self._snapshot_and_remap_doc_metadata(
-                old_doc,
-                entry,
-                b_doc,
-                expected_doc=b_doc,
-                allow_unlocked_mismatch=allow_mismatch,
-            )
-            if not remap_ok:
-                raise RuntimeError(f"Metadata remap verification failed: {remap_err}")
+
+        if bkind == "movie_subtitle":
+            if getattr(b_doc, "rows", None) is None:
+                raise RuntimeError("Restored subtitle bundle has no cue rows.")
+            if old_locked:
+                raise RuntimeError("Bundle kind changed to movie_subtitle while locked story boxes exist.")
+            new_sub = legacy.SubtitleSession(b_doc)
+            new_doc = None
+            new_locked_uids: Set[int] = set()
+            new_jp_by_uid: Dict[int, str] = {}
+            new_boxes_count = 0
+            new_orig_meta: Dict[str, Any] = {}
+            new_raw_snap = None
         else:
-            new_locked_uids = set(old_locked)
-            new_jp_by_uid = (
-                {legacy._get_box_uid(b): b.clean_text for b in b_doc.boxes if legacy._get_box_uid(b) is not None}
-                if b_doc and b_doc.boxes
+            new_sub = None
+            new_doc = b_doc
+            old_was_sub = entry.get("subtitle") is not None
+            old_is_ls = bool(old_doc is not None and self._is_lipsync_doc(old_doc))
+            new_is_ls = bool(self._is_lipsync_doc(b_doc))
+            same_owner_kind = (not old_was_sub) and (old_doc is not None) and (old_is_ls == new_is_ls)
+            if same_owner_kind and hasattr(self, "_snapshot_and_remap_doc_metadata"):
+                old_boxes = getattr(old_doc, "boxes", None) or []
+                new_boxes = getattr(b_doc, "boxes", None) or []
+                allow_mismatch = (not old_locked) and (len(old_boxes) != len(new_boxes))
+                remap_ok, new_locked_uids, new_jp_by_uid, _, remap_err = self._snapshot_and_remap_doc_metadata(
+                    old_doc,
+                    entry,
+                    b_doc,
+                    expected_doc=b_doc,
+                    allow_unlocked_mismatch=allow_mismatch,
+                )
+                if not remap_ok:
+                    raise RuntimeError(f"Metadata remap verification failed: {remap_err}")
+            else:
+                if old_locked and (old_was_sub or (old_doc is not None and old_is_ls != new_is_ls)):
+                    raise RuntimeError("Bundle kind changed across ADV/LipSync/Subtitle boundary with locked boxes.")
+                new_locked_uids = set(old_locked) if same_owner_kind else set()
+                new_jp_by_uid = (
+                    {
+                        legacy._get_box_uid(b): b.clean_text
+                        for i, b in enumerate(b_doc.boxes)
+                        if legacy._get_box_uid(b) is not None and not legacy.is_artificial_box(b_doc, i)
+                    }
+                    if b_doc and getattr(b_doc, "boxes", None)
+                    else {}
+                )
+            new_boxes_count = len(b_doc.boxes)
+            new_orig_meta = (
+                dict(b_doc.get_metadata() or {})
+                if callable(getattr(b_doc, "get_metadata", None))
                 else {}
             )
+            from core.raw_text_snapshot import capture_raw_text_snapshot
+            new_raw_snap = capture_raw_text_snapshot(b_doc)
+
+        # Commit swap after full staging succeeds.
         if hasattr(self, "_prune_document_caches"):
             self._prune_document_caches(open_k, old_doc, extra_uids=old_jp_uids)
         if old_env is not None and old_env is not b_env:
             legacy.dispose_unity_env(old_env)
-        if hasattr(self, "sync_manager") and self.sync_manager is not None:
+        if new_sub is None and hasattr(self, "sync_manager") and self.sync_manager is not None:
             for b_uid, jp_txt in new_jp_by_uid.items():
                 self.sync_manager.register_jp_key(b_uid, jp_txt)
-        entry["doc"] = b_doc
+
+        entry["subtitle"] = new_sub
+        entry["doc"] = new_doc
         entry["env"] = b_env
         entry["obj"] = b_obj
         entry["dirty"] = False
@@ -1004,22 +1329,41 @@ def _sync_open_bundle_after_disk_restore(
         self._invalidate_glossary_lifetime(entry.get("glossary_lifetime_id"))
         entry["glossary_lifetime_id"] = self._new_doc_lifetime_id()
         entry["source_fingerprint"] = new_fp
-        from ui.kernels import tier2_kernel
-        tier2_kernel.attach(self, open_k, entry)
-        entry["boxes_count"] = len(b_doc.boxes)
+        entry["boxes_count"] = new_boxes_count
         entry["locked_box_uids"] = set(new_locked_uids)
         entry["original_jp_by_uid"] = dict(new_jp_by_uid)
         entry["modified_box_uids"] = set()
-        if b_doc.boxes:
+        entry["original_metadata"] = dict(new_orig_meta)
+        if new_raw_snap is not None:
+            entry["raw_text_snapshot"] = new_raw_snap
+        else:
+            entry.pop("raw_text_snapshot", None)
+        if hasattr(self, "_norm_meta_path_key") and hasattr(self, "_original_metadata_by_path"):
+            meta_key = self._norm_meta_path_key(open_k)
+            if meta_key:
+                if new_orig_meta:
+                    self._original_metadata_by_path[meta_key] = dict(new_orig_meta)
+                else:
+                    self._original_metadata_by_path.pop(meta_key, None)
+
+        if new_sub is None and isinstance(b_doc, legacy.StoryDocument):
+            from ui.kernels import tier2_kernel
+            tier2_kernel.attach(self, open_k, entry)
+        else:
+            entry.pop("tier2", None)
+            entry.pop("_tier2_lineage_cache", None)
+
+        if new_sub is None and b_doc.boxes:
             entry["current_box_idx"] = max(0, min(int(entry.get("current_box_idx", 0)), len(b_doc.boxes) - 1))
         else:
             entry["current_box_idx"] = 0
             entry["is_box0_active"] = False
         self._record_saved_checkpoint(open_k, b_doc)
-        is_active = active_k is not None and self._norm_meta_path_key(open_k) == self._norm_meta_path_key(active_k)
+
         if is_active:
             self._active_doc_lifetime_id = str(entry.get("glossary_lifetime_id") or "")
-            self.current_doc = b_doc
+            self.subtitle_session = new_sub
+            self.current_doc = new_doc
             self.current_unity_env = b_env
             self.current_text_obj = b_obj
             self.is_bundle_file = True
@@ -1030,15 +1374,26 @@ def _sync_open_bundle_after_disk_restore(
             self._modified_box_uids = set()
             self._modified_boxes = set()
             self.current_box_idx = entry["current_box_idx"]
-            self.is_box0_active = bool(entry.get("is_box0_active", False) and b_doc.has_metadata())
-            if hasattr(self, "_resync_box_indices_from_uids"):
+            self.is_box0_active = bool(
+                new_sub is None
+                and entry.get("is_box0_active", False)
+                and b_doc is not None
+                and b_doc.has_metadata()
+            )
+            if hasattr(self, "_clear_widget_owners"):
+                self._clear_widget_owners()
+            if new_sub is None and hasattr(self, "_resync_box_indices_from_uids"):
                 self._resync_box_indices_from_uids()
             return True, True
         return True, False
     except Exception as ex_load:
+        if b_env is not None and b_env is not entry.get("env"):
+            try:
+                legacy.dispose_unity_env(b_env)
+            except Exception:
+                pass
         entry["stale_disk_diverged"] = True
         entry["dirty"] = True
-        is_active = active_k is not None and self._norm_meta_path_key(open_k) == self._norm_meta_path_key(active_k)
         if is_active:
             self.is_dirty = True
         if getattr(self, "logger", None):
@@ -1089,6 +1444,7 @@ def _sync_open_text_after_disk_restore(
             entry["plain_text"] = ""
             entry["dirty"] = False
             entry["stale_disk_diverged"] = False
+            self._refresh_entry_source_fingerprint(entry, fp)
             self._invalidate_glossary_lifetime(entry.get("glossary_lifetime_id"))
             entry["glossary_lifetime_id"] = self._new_doc_lifetime_id()
             entry["boxes_count"] = len(v2_doc.boxes)
@@ -1120,6 +1476,7 @@ def _sync_open_text_after_disk_restore(
     entry["plain_text"] = text_to_set
     entry["dirty"] = False
     entry["stale_disk_diverged"] = False
+    self._refresh_entry_source_fingerprint(entry, fp)
     self._invalidate_glossary_lifetime(entry.get("glossary_lifetime_id"))
     entry["glossary_lifetime_id"] = self._new_doc_lifetime_id()
     self._record_saved_checkpoint(open_k, None, plain_text=text_to_set)
@@ -1163,8 +1520,13 @@ def on_save_project(self, save_as: bool = False) -> bool:
 
 
 def workspace_session(self, ws_path):
-    """Project identity is the persisted session, independent of unsaved story text."""
+    """Project identity is the persisted session, independent of unsaved story text (S04-B19)."""
     ws_dir = ws_path.parent
+    cur_norm = (
+        self._norm_meta_path_key(self.current_file_path)
+        if getattr(self, "current_file_path", None) and hasattr(self, "_norm_meta_path_key")
+        else ""
+    )
 
     file_entries: List[legacy.WorkspaceFileEntry] = []
     for raw_p, entry in self.open_documents.items():
@@ -1173,7 +1535,12 @@ def workspace_session(self, ws_path):
         doc = entry.get("doc") if isinstance(entry, dict) else None
         locked_uids = set(entry.get("locked_box_uids", set())) if isinstance(entry, dict) else set()
         orig_jp_by_uid = dict(entry.get("original_jp_by_uid", {})) if isinstance(entry, dict) else {}
-        if raw_p == self.current_file_path:
+        is_same_active = (
+            bool(cur_norm and hasattr(self, "_norm_meta_path_key") and self._norm_meta_path_key(raw_p) == cur_norm)
+            if cur_norm
+            else (raw_p == self.current_file_path)
+        )
+        if is_same_active:
             locked_uids = set(getattr(self, "_locked_box_uids", locked_uids))
             orig_jp_by_uid = getattr(self, "_original_jp_by_uid", orig_jp_by_uid)
         sub = entry.get("subtitle")
@@ -1207,10 +1574,11 @@ def workspace_session(self, ws_path):
 
 def save_project(self, workspace_path: Union[str, legacy.Path]) -> bool:
     """Save .misora v1 workspace session (strictly refs + state + stable locks ONLY)."""
+    if not _resolve_dirty_raw_mode_before_save(self, action_label="Save Project"):
+        return False
     if not self._flush_active_widget():
         return False
     self._save_active_document_state()
-    self._exit_raw_edit_mode(refresh=False)
     if hasattr(self, "_cancel_mtl_box_requests"):
         self._cancel_mtl_box_requests()
     if hasattr(self, "_cancel_mtl_all_batch"):
