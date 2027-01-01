@@ -4,99 +4,122 @@
 > **Navigation aid only:** declarations do not prove runtime reachability, call relationships, test coverage, safety, or dead code.
 > Domain grouping is heuristic, not semantic classification.
 
-- Indexed Source Revision: `6ec7f0ab5e1ea1d9d7e9cc518c96e659440fe4e6`
-- Indexed Python files: 137
+- Indexed Source Revision: `8f558366a001239522eaa4a06686f6210f402729`
+- Indexed Python files: 161
 - Parser: Python `ast` (stdlib); UTF-8 decoding is strict.
 
 ## Source fingerprints
 
 | File | SHA-256 | AST declarations |
 |---|---|---:|
-| `__init__.py` | `69719273e07fb5302f06a7fd762cb6c1f88dde45b9a05a962883365de3f657c9` | 0 |
+| `__init__.py` | `237410a6cfa11b2692647aa43cf78866d8ff18da545cab5a263c9f12a87cecff` | 0 |
 | `assets/__init__.py` | `de5ad5cb29babb13990158ea9c65b008fa277e0dfed9a2f00df0a3027930140c` | 0 |
-| `assets/icon.py` | `d4e25382e76a92cabc25129bdcabe5c696998d7713931f7577a83fddf3629d4e` | 9 |
+| `assets/icon.py` | `8641ce33ad1b52bb46ad5319e7b564eb1085ff807216fb679e5ec780df4c9f0e` | 9 |
 | `assets/preview_frames.py` | `b55f36432bd84babd3e1f1c932189e9292044247bdd27e8183787b46cece6e87` | 14 |
 | `assets/splash.py` | `64800c3afdc0ad2e938c049ee157a2f1d65394f12cd438f6c53e558663789f27` | 8 |
-| `core/__init__.py` | `a1f589dbe14843c938f7858eb9d71d83ce6502c2a08dae0e10bc3afbafccbc7b` | 0 |
-| `core/adv_commands.py` | `cbf79d6e612908293310663b8666c2a0e899a2823d5e47140b7d6e8efcbad69b` | 11 |
-| `core/adv_edits.py` | `bcda6eba1dbf2a2d93b6d67a2b614dad362d53220ab06ae5840f12dcd027aea0` | 43 |
+| `core/__init__.py` | `a6f356080dfd883929a3bf24f064fa024c949b338aeee5702a922093ba82b771` | 0 |
+| `core/adv_commands.py` | `40fc843434f43edc28471970b2cff117dc743e278d7777b555157ed339f7d9bd` | 11 |
+| `core/adv_edits.py` | `bc3f71a1d49f657d7a8001a8c57dbd566596684c808786edb83685f881f2285f` | 43 |
 | `core/ai_prompt_presets.py` | `1127725bc44355d908826cc7eeccd0bbbe508281f5adafcb42afa736ef51cdf3` | 12 |
 | `core/boot_guard.py` | `21e74ba48d83b00826ff227c2a3fd6c2cb277db8afd8da19fbb82a4e569724ee` | 17 |
 | `core/bundle_import.py` | `dfb82ba1c6545ebbab7049bbfeae3d4bdd9d1bca1fef02f082bc62c702aac8ad` | 4 |
-| `core/bundle_integrity.py` | `12a4b718872c465fcbc7b3c78ba888f1af5c754fd92c1f2f4cf6e3d160c548ce` | 28 |
-| `core/bundle_io.py` | `75f3b0d3fec683fc2b7d2f40dcc79557fa7929ec216af3388d7574e7206f2a6a` | 20 |
-| `core/continuation_box.py` | `ecdee3774b86e8ce35553c82b35c217ef992f3e9afc534ee1e24b0bb33c8eaa0` | 13 |
+| `core/bundle_integrity.py` | `f0d8c166d9c23d16d23da6cbe6e49728fca7d2c1bcfd5b7f5bfceb56735bcd68` | 30 |
+| `core/bundle_io.py` | `8b902abee70828b0d3fb666d8303ef00ff89f6cdfa23ec35b59a3f25c599cf3a` | 25 |
+| `core/continuation_box.py` | `a9a929ed54d808df675e58b26af7f29a71f3efb3a578d8eb44958ca4deb3ebb7` | 18 |
 | `core/font_manager.py` | `bbf899669cea67735faedfc319a7905192a5f87e24e5a3069bdb31db7f4d9965` | 10 |
-| `core/inject_workflow.py` | `3d44d121056545c7b3b766207b2cbfa23a7a87a7aa58ad00a1d809f61eba1106` | 15 |
-| `core/installed_bundles.py` | `8dc9bf5b4ea2b0c191a1a1c66fd3a24c772e49aa75e69834ce58e33b0f711b11` | 26 |
-| `core/lipsync_others.py` | `f33456d4091c202d815c5419c6b1db2692c8b7edea115d92e21e2b9671a47599` | 54 |
-| `core/logger.py` | `9a694e9e67d0699d18be4d791a7fe712fe4cacf1ed2e92ceef289cd02e44b114` | 22 |
-| `core/monobehaviour_io.py` | `07497442b501f64596eb95df5bd6beab6b699fae24f687f88475512da70ac5a8` | 12 |
-| `core/mtl_engine.py` | `2c85437fa3b1b45aea071eb08e39b46b44de1d28422f9c6910ababdd4ded9905` | 25 |
-| `core/ngui_tags.py` | `4202c4baa1da59c1ab55395298e0b8d3f29a87f79a55cf92b8eb468f90545871` | 8 |
+| `core/glossary_v4/__init__.py` | `56739fba3c69d94e59a47c764baea2a529f74373e627df1f4083ee80f75f1438` | 0 |
+| `core/glossary_v4/catalog.py` | `1e5b6c96859000695a4a01b638516fb49c32e208ae46aefd9747e40c3d90aa44` | 20 |
+| `core/glossary_v4/desktop.py` | `c1cb2d2497e358bede9c87c1174556293ef8a7e6c65895bd5dd4d7d821324366` | 37 |
+| `core/glossary_v4/desktop_story.py` | `9aec4bcf71c642bf94979616ff982d49172e3347c6ddcd010aae5d23d6d11550` | 7 |
+| `core/glossary_v4/masking.py` | `b21e8cfde7ca00543abdb80b7a42c67c9c7c9c4f3f3d7fc0c22cf18f5f6af150` | 23 |
+| `core/glossary_v4/unit_name_composer.py` | `9cfd537eb45a49a6f0f12edbb7ac61a14544f67492c623cb9406eaa93829fbf3` | 5 |
+| `core/glossary_v4/units.py` | `2bf3dc648b3d4382fc3d539fe0a0cb1e9f7c5ff0cf1d4b268fa5a836ef1ac289` | 6 |
+| `core/glossary_v4/validation.py` | `cfc823df489ad54a294c8bcbfa3710e50c88d276632bbf12869b4d2fe67dc3f3` | 12 |
+| `core/glossary_v4/worker.py` | `5b2feaa282b9606331d50fe867c0ee623d68b532dab232105c4d33564e96c75f` | 13 |
+| `core/inject_workflow.py` | `abdaa4907b41ecd1b48185303138d92212972caee98b50f844f8c66332c68345` | 15 |
+| `core/installed_bundles.py` | `a5a116ccb66aae3ee4ea5c7d665b41d6803ac1c67f0e6e21d609a38d5097fd43` | 26 |
+| `core/lipsync_others.py` | `142fa452924b3c66937ce3dd95481c52c602a5093b2b816d58ecafd45dbdd137` | 54 |
+| `core/logger.py` | `b85a90873658420afc6aa7a4b7f79a004707b7dbfd187e3239b67774c983ade4` | 23 |
+| `core/mecab/__init__.py` | `ea6387830556e7733ca3f425eef5a2fadc55ba2df66ed630686ddbc50cbd1dee` | 0 |
+| `core/mecab/config.py` | `e265d0f8952dd01ad4b00fba9ee02945dd056dfb77f3bf2dd623cf4f358c9ab2` | 9 |
+| `core/mecab/formatter.py` | `500af6deeadac5e284e8a51ee99ada8d4df294be2506cd08c3a951b1ab1a2b72` | 19 |
+| `core/mecab/python_backend.py` | `a921a0d1c32400ec8ebf9fdea0cb99f48fa5b300c80a2a549402a6ee2e59c920` | 6 |
+| `core/mecab/runtime.py` | `832e82647a7d0d1d6b66e0be6c5f48373671e0437a721e3e98ef876fc9b5a092` | 26 |
+| `core/mecab/supervisor.py` | `88cc079780529342611d0b4ba9d0b0321525e284684d3706b65e2e2909e8db57` | 37 |
+| `core/monobehaviour_io.py` | `c8449073caabee8ae472e94fa1f3f346c3e169c95798ddac39a7f04ca671009f` | 11 |
+| `core/mtl_engine.py` | `1cb3d58801be20902c586e787e40c9946cda279ca3880a7b708bda1f1b2520a6` | 26 |
+| `core/mtl_plugins/__init__.py` | `43c1e87c3d3eba1d19aa9fe7230cc0cee7a95fec71f674383d6507139ea4659c` | 12 |
+| `core/mtl_plugins/atlas_plugin.py` | `a98ad48f8590e2906aa11aceeedbce328180b1a1fd6a2d8ef196358aaa39b274` | 3 |
+| `core/mtl_plugins/atlas_supervisor.py` | `f0579c198a788f9cf391d6c36113032bd7f712fa1bf32a94691cb14652878e9a` | 32 |
+| `core/mtl_plugins/atlas_worker.py` | `b57de7b133e117681bd8b07480f1bb471c23edce5b484d3f183d69e5d7141aa9` | 8 |
+| `core/mtl_plugins/custom_cli_plugin.py` | `cc31245a3d7d2452500b6e8134702f172f356609391cfa0b3cc3daeae76c1b3b` | 8 |
+| `core/mtl_plugins/custom_http_plugin.py` | `3cd4d8269ed43dd6dc1f8057dbb5103a81b2dac4e3abffe1c3591d67c14cd0dd` | 1 |
+| `core/mtl_plugins/http_transport.py` | `9f029bc0ac62a347a78d61dc175701209c2f003effdb409f31aad505c9030b27` | 10 |
+| `core/mtl_plugins/sugoi_plugin.py` | `53e6c8b8658739dca9dee1b860e5e60a8d329928ea83d0f1191281ad1cf21814` | 5 |
+| `core/ngui_tags.py` | `a40beb9914035f455ca637464a373b8250865104efc7b00763b969703b8dd12c` | 8 |
 | `core/raw_text_snapshot.py` | `812208a28f372ae6f1cf42ac6717143eab314ae3e75a8b225791d89a8aaef6d3` | 17 |
 | `core/ruler_tiers.py` | `37ea51806eda9d50e0f4df2a67450f171af1d5128031316fe66cf53e8d90cb88` | 12 |
 | `core/script_codec.py` | `dc6cdeae675c4776d967255873724e366eb7ca7693272d4184f5e6c5cdeed6c9` | 16 |
-| `core/search_engine.py` | `5446f3bf87d2c543af784ed067a07314cc09ff87d663acefcd1cec8d3a7f66ef` | 49 |
-| `core/security.py` | `7b6f7f7b6a0315104797b9e437679cb790265c940e87e4c7d9fafcac93e4e670` | 4 |
-| `core/setup_wizard.py` | `d33346a5dfb30ab63ca4ce2d513542f6decbc1b04d3a2e9a1c543b78015e1fa3` | 15 |
-| `core/story_apply.py` | `e9c76f4c0a1f512c4e5f0d5ad5139e481a9cb51eddfc7510bae1dc8850682716` | 15 |
-| `core/story_ast.py` | `f8e2409fa3f652e18439365af06e89469f9bb09b8145cb2ad73945f3b0dc5e04` | 44 |
+| `core/search_engine.py` | `386c4a62e940a50ebfe0d5755d20fca3722dd21c01aefaaacc38ab52b9eb0871` | 49 |
+| `core/security.py` | `d1aa0bc501320b6c38942f37a75d5ba2ba1f43b2d26e23458b9a9fbca55df10c` | 4 |
+| `core/setup_wizard.py` | `b92896c05282a5361a05dc3091951098d9db978a896349cfe55158ac2409506d` | 15 |
+| `core/story_apply.py` | `a0f2fe820a600a98e0fd818dc58e7b4b31cca208c709ce2f391b048086e9eb42` | 20 |
+| `core/story_ast.py` | `10e8fc770cf82a70a621ae088522d09eb25fa4cbe8a6470ff57d7213e713ef9d` | 45 |
 | `core/story_bundle.py` | `c7076dce2dee239fe2ed91dd840b34c6d3347a95c9dfcb0b2aea6a35528a79a8` | 6 |
-| `core/story_config.py` | `11d4a788126a18c1d15ceaddddc2a5f9afa2659b3e431ca6deac02b5e50c0c46` | 41 |
-| `core/story_dashboard.py` | `7685b4d1b1398b15f176054e51e07e9d1f9517348cd3303873ee60ea8ab5f0c0` | 31 |
-| `core/story_dispatch.py` | `c52327b6e3f991b2411fb558cc01014392b517e414879f41684ff2c27f7418c9` | 40 |
+| `core/story_config.py` | `1a004dadaab628c14f2e95c9e539dc5a2ca9cd8e2f2de2406f0647a97c7247b5` | 41 |
+| `core/story_dashboard.py` | `04518ba549e39553ef4cb2cee6140a37d0060ac1aff3a0e9eabe03b945ba32c2` | 31 |
+| `core/story_dispatch.py` | `d6ecf24c8b57f82ee1f10ff13c669021747dba990e3f542458f9828b3c69723e` | 40 |
 | `core/story_family.py` | `b458cde35c84ca11b3e9ba9fa2b93cdaa8bfed44621f75617b66f1c64e888aab` | 9 |
-| `core/story_files.py` | `d3d9ff392f071e69b7c5032a4dd1bf7167b9e598aa2eb9ac6b66956c0b78107f` | 13 |
-| `core/story_holds.py` | `357b9e54edf6a0632cf459380f2d4aefffc0a360dc567286fad0276a2f143126` | 8 |
+| `core/story_files.py` | `433f01e0769438012b5258c10d3445d42d55932baf55e8b8c0994011f55285db` | 13 |
+| `core/story_holds.py` | `9e43d79583b52829a090b021493583092e75ae2505c2c58c2654aa0896e5ccdb` | 8 |
 | `core/story_kyouka.py` | `10bd7f237c3e6dadb17c8d8d3b57eed392d78aa50c41f1594c3030fb5dd6b4a8` | 27 |
-| `core/story_launcher.py` | `77236820829f3562deb7678692171b33365f89a2464830f8350689c4884d88f3` | 56 |
-| `core/story_packet.py` | `b41c940468bf92936394edf43080c2b041a067310be0a4e808f642e49d2ae88a` | 14 |
-| `core/story_parallel.py` | `135c22a25f3493fc2fedc632296c3c253c3374607469bd82dbc7c55324b3d17e` | 10 |
+| `core/story_launcher.py` | `98df1c22fb76983a3368c757f038c8d791cde1dbfc42beaea635976491ba275e` | 56 |
+| `core/story_packet.py` | `2bb2b945736fefa8ef054dc675fb10cdcd9d81af3a8298d612753cdc6d3601d7` | 14 |
+| `core/story_parallel.py` | `666b7837aa79cc8953202b7c7dc96548672f22cfcff02359ffc6628b73ffbe79` | 10 |
 | `core/story_progress.py` | `c7b5336ccc2388b8c16af01d91bdcbb30e7bf6df35964112100009a0993a1a19` | 27 |
-| `core/story_qc.py` | `33cbff19ae948cedb62c8cc46fe8338a22c74efb53c5dc113f7f4774b6416055` | 14 |
-| `core/story_reset.py` | `f5f322c7142320bd9d0f945f2232394af483da43ad29077c2413e1e017d267f8` | 18 |
+| `core/story_qc.py` | `598e45cc4ec506c2337e1b6bc954e85d4356c5997e85299920559287b486feea` | 15 |
+| `core/story_reset.py` | `e4310dcc7bc5cbeffff2e5fb64990bdf65759d4f78494d43f651b002cf1fcc3e` | 18 |
 | `core/story_resilience.py` | `ac15fc5cfe258e5757dd06e8d26318954316c70baafbb0e1249840fe7c7c71e2` | 13 |
-| `core/story_web.py` | `d5cdc212105887d55f805ad257f5be082bf3a553a31cdb29ca557836abfd391b` | 55 |
-| `core/story_worker.py` | `db6b30b5d61619233972a10c648b933f8e9fd0f12bb71ee5bf94678d130214fb` | 60 |
-| `core/story_workflow.py` | `d3380305d6c31b36b730bf4b10f0d616fa3c4a89a35e7be39dbd69e3c2357eb8` | 52 |
+| `core/story_web.py` | `cba58260a2510a4bd851daeadc87e51ff65e00afc21c9b0fb150096abac97c24` | 57 |
+| `core/story_worker.py` | `b6795dbfa7e5cb3527f808f1e9d060f6f49f550a97d91fbb90e34b5bb7edd059` | 60 |
+| `core/story_workflow.py` | `c367200eaaa822be4a3f0821bab58b452502bea976ba753e2a9935f7441cf6a8` | 51 |
 | `core/subtitle_codec.py` | `3abce28f670500fc6c460293488e790278f785cc6bc5e3a23146f3fd5fb4b13a` | 9 |
-| `core/subtitle_doc.py` | `e0968c07adf08ec64093c3bd665921d8df4aa189c3465145920d28c8de729c15` | 37 |
+| `core/subtitle_doc.py` | `f35d4e09ee22c4aea4ea7b942224b64380a0608a5f152f55c6d4e04d55dfd97e` | 37 |
 | `core/subtitle_io.py` | `39610739a19919c89b5aa4aa477d4c4f6971c811a0d3f539993064a376a44153` | 9 |
 | `core/subtitle_scripts.py` | `ed2d304abd661425d098a51d33447c6f9e8e3be28faf2f6e3ff48f0d0ad83560` | 8 |
 | `core/subtitle_session.py` | `6501a1ad2f7d4a76308cdcb9a29c3ffab242a990297c6c1319a7b5f68d906baf` | 9 |
-| `core/text_encoding.py` | `40bfd3b7e5e09e11f81bdbab84f7fd1519df1537421ff1d797cdfff490e35d9b` | 7 |
+| `core/text_encoding.py` | `edfc1058ccb2ff2a3a98be5442bfeeff17121cead7ebf50c3a48a48782c0307a` | 14 |
 | `core/tier2_backup.py` | `3d391afc3fa2d90a39d3fe361e067dd486bb5f69a74a9b50f1455c55373bab69` | 37 |
 | `core/translation_inspector.py` | `a65971dd837f67c8c08a5b1a4322a3733cb76bd99da0a5b749d1afe14aa476a8` | 18 |
-| `core/undo_journal.py` | `06ef3cd5b59a8b2e34ed2d432f3d18833ca07957264a809da582985e8eb6e21c` | 42 |
-| `core/win32_process.py` | `abb79db420ef21ebfd9fe770d51749b68305b87804fa01693fd4289ec7690e49` | 4 |
+| `core/undo_journal.py` | `951076e3f3673c279a7104ea3de8ba0a2fd1edd903f4985c3ea21380a83dc9b1` | 46 |
+| `core/win32_process.py` | `5a9e2e44dc9c8d2f6c70a99a66349c5eebd6f2d25c901e1830aa121f29894527` | 5 |
 | `core/win_chrome.py` | `a985af686cf54f65ef9fc144056ff6d2e007cf4a0392f4a68a6e4458a797fa03` | 4 |
 | `core/win_clipboard.py` | `bcd2615400839fb50d3665d821248ff25cada58fe8d3cd0c1538610004ed9adc` | 5 |
-| `core/word_wrap.py` | `07dc366a168018149b394db7c9d13a9594f4939d4cfa327f505df3531d7a0f6b` | 25 |
+| `core/word_wrap.py` | `d2977c0b625b84ad2a07d619b2ad3c0cac7cd75fa4b8f080dff6b64a90f7d26e` | 28 |
 | `core/workspace.py` | `cf79fa9a505f46656c009f9afe7d793bba0fef19d473b9ba86ee997ef98e3086` | 18 |
 | `core/xuat_cleanup.py` | `d919820e4ef1310fd3b240623ed2afb5fa877a1f9d75a5b65e8d27d733052466` | 37 |
-| `core/xuat_index.py` | `74e589eb39270f557574d9bdbb0b4e9b6d973c7c833b6f936c30bfdc1c1c9f90` | 81 |
-| `core/xunity_sync.py` | `ac42cd67b088118235fc1b5afedad4311087bdbc2040b9d04b693c80a3e91024` | 23 |
-| `misora.py` | `42e7e4927971e9f894b25a18195fe2db30cd80dba33b7ef44f6ef84075f19f6d` | 351 |
+| `core/xuat_index.py` | `25a47e4c55cacbf9ef74d548fc250e4a3c912373f2e16c5b631d5aec58275fca` | 81 |
+| `core/xunity_sync.py` | `427d655fae8d8bb6a8c45c6b4cf78af49a0d8bdd32fb16d193f779f867da79a0` | 28 |
+| `misora.py` | `b302a870ba96828822ea2710ce2514fbb9536a77cabf83fd490251d1fc3c10e2` | 353 |
 | `ui/__init__.py` | `22d4c90c126150a5a02688802e071118300328f71f236fdc118f7f051ebf456e` | 0 |
 | `ui/adv_inspector.py` | `da8834b6ea3ea069699f0094107c7f0b8b6ad4b9b02a92f26599192c0c172c56` | 17 |
 | `ui/ai_prompt_panel.py` | `1a71854608e341b0847a270292174702876b81499497f36cc95e6aa345f9a235` | 36 |
-| `ui/dark_menubar.py` | `d0f523b0cc43820fb1358a9d9c57779b9a4684cccdecf6512c4c81251b62b013` | 19 |
+| `ui/dark_menubar.py` | `eddce83cb99047af6567f8993a7fb042dd3a270deda9255d080387f672eaece0` | 19 |
 | `ui/dialogs/__init__.py` | `59582a96c1dafffebd4ba6bf0f473ef391470135c3eeb54291a6309d6187bc0c` | 0 |
-| `ui/dialogs/bundle_audit_common.py` | `dc76c2b39f7a3ab14965099b8a38656fa28dbbe0f5b9ffdbff6a54660d63dc26` | 30 |
-| `ui/dialogs/bundle_integrity_dialog.py` | `554ce8698c99adbf15ec2963c872d6b82174f305e2490638edfd04daf5652a81` | 5 |
-| `ui/dialogs/common.py` | `0aa6dd72f71043e14b5e7677a40462276e1b9a93de8f95cd4b4e2fc92b50fe11` | 29 |
-| `ui/dialogs/continuation_warning.py` | `ef8f75471a02446b4a191ea7a6afb6ac04b84965c6c5be9fd6caa004e8d25a3b` | 8 |
-| `ui/dialogs/debug_console.py` | `1085c8d84ab0248c124db13383a982c2c9b5127a4fc60a02a8111a09b3c535c6` | 36 |
+| `ui/dialogs/bundle_audit_common.py` | `df0753fb6ad20eba9889a65a688dda6f9e301a8488927d7bf478879df02e68b3` | 30 |
+| `ui/dialogs/bundle_integrity_dialog.py` | `9449488c36e0d12d9907f59215c02928e0b408d32e9956e50a6f0caf75f2121d` | 5 |
+| `ui/dialogs/common.py` | `d5edee96403c0301750ef89d965cb4da2fcf68b69363d07ee04cdfa53969c3b0` | 29 |
+| `ui/dialogs/continuation_warning.py` | `24019192d6f3ea32680c5f09aa23dc34a31af84c33d39a1c5ed403e0d190654c` | 8 |
+| `ui/dialogs/debug_console.py` | `9025db2d44b042d67e6ff811a7dad3a7cac0d192e606f70b0b3183c5f519d304` | 38 |
 | `ui/dialogs/glossary_preview.py` | `7bd6d17a00ba881b28988ce26387a8aa94da1c44abf185ef7028a5d0286ec8df` | 8 |
 | `ui/dialogs/inject_dialog.py` | `3639d3dbaf7f18934fbbbfaee6da7e4775ef401ebf7965a4e8af07dafe256f62` | 14 |
 | `ui/dialogs/mtl.py` | `048a8230989b71a887186a7dc7a2f4f76efe43484eea885037862cdc1e9275be` | 0 |
-| `ui/dialogs/mtl_assistant_dialog.py` | `ae33d9c113e5ce9286a3eef2b2a575573479b6bdbb9f26e2b7eaa3950c625770` | 37 |
-| `ui/dialogs/mtl_batch_dialog.py` | `cd7684e56e79023c0fd189a4f5939b9d29ccf4bf490149f546509132dceb7571` | 10 |
+| `ui/dialogs/mtl_assistant_dialog.py` | `18f2c13b165bffc749edd4609d7bfcce7c4791ea394bb5350f159d7968dc3ac6` | 38 |
+| `ui/dialogs/mtl_batch_dialog.py` | `e58c3c21699f005f21a4708045be23a5fc619859b0c8216aba9319c5f40c594d` | 10 |
 | `ui/dialogs/mtl_settings_dialog.py` | `3517d7720e763bcc497263f0466601cc19d6d94a7647d65ef0c14ded5840d30c` | 34 |
-| `ui/dialogs/options_modal.py` | `42143b626bdc11e4a086ce117bf51f49be7239f494fa74b004803d664d37b255` | 98 |
+| `ui/dialogs/options_modal.py` | `0b11de43f0fd6412fefe6a4de4a8de26c6d1cf40007a3ebced697fbf45d7ccc7` | 98 |
 | `ui/dialogs/options_tabs/__init__.py` | `1ba439f89442611c69d8ee94ad7208e20023055f5d810e1d0d73cc16a1f4eeee` | 0 |
-| `ui/dialogs/options_tabs/ai_log_tab.py` | `35b1b52e5b92b1d869619299f31eeb3714c751a78cfc20557ebe77104e63dcdc` | 10 |
+| `ui/dialogs/options_tabs/ai_log_tab.py` | `03eab32116680b3bfaf462828b4a6eafe5633752a3ff9087cf25e6d71d181e7b` | 10 |
 | `ui/dialogs/options_tabs/appearance_tab.py` | `0cb6cc3f636aade7e4514d92396cbb6d9c61cc8146888ac6eba16341ce02dcc2` | 18 |
 | `ui/dialogs/options_tabs/mecab_glossary_tab.py` | `35731ac897570242eb1be94dd612266872c8db3db616baf71c601ab5ceddfb00` | 21 |
 | `ui/dialogs/options_tabs/mtl_xuat_tab.py` | `faeac552cffaa6f2c7291d5f65f8cd0c79f82fae6b9307fb2c2dfffef83b8551` | 24 |
@@ -107,62 +130,63 @@
 | `ui/dialogs/xuat_cleanup_dialog.py` | `b913aa42dcec9215244aa846235bd47e1ba185c4922f16fb936fedcf1de7412a` | 30 |
 | `ui/dialogs/xuat_import_dialog.py` | `607a16b7f64fc946d5f7f9d06ff8fa6ee38f5c3c858ca2925457f35d3d371e70` | 31 |
 | `ui/dialogs/xuat_snapshots.py` | `5503b246f2ea60858c483b9db73b66275a1b30d87845053ef139b86e1e95f9f1` | 13 |
-| `ui/dialogue_ruler.py` | `8ca9360054fb533fc9e3f4090214e4c022000cb389d1507ac61f1b1637fd4c23` | 2 |
-| `ui/dual_view.py` | `99383281fccdca7c9e8382aa78a3b99395fe3f92c2b0a049bf3bd5c9abebe57b` | 34 |
+| `ui/dialogue_ruler.py` | `0ac043469a40ae95ecc38bdd42d16583b571efb0cda0778e2e12b21a5a8670dc` | 2 |
+| `ui/dual_view.py` | `9f3bba6d809f4dea2cc065e5354aea9d1b05cdbf98b8aa88fb937de0e8d77df4` | 34 |
 | `ui/geometry.py` | `b2917e4719e85b8ef536cf3f9d8b24a7e9c5a72265f846a2bd6b17b6978095af` | 6 |
 | `ui/kernels/__init__.py` | `13580982d91411fe78b78ba83dd57ae1bd0a6eeae1cd9c24a517be4b3e0fb6f9` | 0 |
-| `ui/kernels/adv_host_kernel.py` | `f450a6a66f191a99614442af31d00b7a01505778ad2792260c18545c3671f680` | 53 |
-| `ui/kernels/box_clipboard_raw_kernel.py` | `fbe7f1678a9d33ff38175a449f13ee01e95cc0f7b79c658ab6ada6aab42075dd` | 22 |
-| `ui/kernels/box_edit_kernel.py` | `ee45f49eddcc24b956593a9ae45eb38e9f84c3e86c9d95e0626f44f710f733c4` | 13 |
-| `ui/kernels/bundle_tools_kernel.py` | `245b0337bc938f9cfcd675543a9cfccca3c7c82e1199a06706667c51451620cd` | 17 |
-| `ui/kernels/document_io_kernel.py` | `801e5a1cd05a644fc910e8a7df942b78a3270e9f236aa3fda295e712eb078176` | 38 |
-| `ui/kernels/glossary_host_kernel.py` | `96ea1b267c0c768453c8ca6478f8c53ad8a1fd7394bb6d9bbcb6e7df99b12117` | 23 |
-| `ui/kernels/lifecycle_prefs_kernel.py` | `4e191ff1c59054a7ef413413e82b4d37b829f2c06e92af07c5690918c3badf8c` | 47 |
-| `ui/kernels/mtl_host_kernel.py` | `bebb516397e6dd78b13348ff438c8b3177cf63b6456afad77a308de0e6c3402d` | 20 |
-| `ui/kernels/persistence_kernel.py` | `d215a56612f3e2434f9a8f0a5d23158810441ae9c2fa6e3cc0558716b08afc14` | 37 |
-| `ui/kernels/replace_kernel.py` | `1262e5c6a718f9d8fd62b3f410d426ab46582949e5c5524cceb53396281efbb0` | 19 |
-| `ui/kernels/theme_style_kernel.py` | `d519826f80ba6bfb790b55265e42c2a8cb189b69f5cf211515914980a1be2329` | 41 |
+| `ui/kernels/adv_host_kernel.py` | `97a8710542c69e9532db8585c20d069bab5f581371b446e246d171dc23c9efe3` | 53 |
+| `ui/kernels/box_clipboard_raw_kernel.py` | `ac1d39166eef63cfba2e605e67bafd904ccede8f4ddf942db97bf59eeb059dac` | 22 |
+| `ui/kernels/box_edit_kernel.py` | `5771a3418a171927a91bbd706f3494aaa604233f5c5784bbb18c80a1d6c0ea55` | 13 |
+| `ui/kernels/bundle_tools_kernel.py` | `3fb3175ccbf97462c858917c90a0b21aa25c06a763e4bbd15a3dee42910732b0` | 17 |
+| `ui/kernels/document_io_kernel.py` | `7582ccc81e51b20e2e30fa340b5305eb45c6e502ddbfce36336a98f873a49b3f` | 40 |
+| `ui/kernels/glossary_host_kernel.py` | `3988e35aefd52b5cbb02a177e3e74a9f71ea3fce01d5509ff3c5ee763dd3505d` | 23 |
+| `ui/kernels/lifecycle_prefs_kernel.py` | `96ae9955e4bc39a4ebad8e356971b953690f057855b9dee6b2f1bf4e65e6d546` | 47 |
+| `ui/kernels/mtl_host_kernel.py` | `79b59b193af576c318b0521fe249067b10668e0d2dd9201e20a76524e0f92414` | 20 |
+| `ui/kernels/persistence_kernel.py` | `19962d9573c6c190a3a1a39e55bda86b96d9d79d34772209accec8493b30a035` | 38 |
+| `ui/kernels/replace_kernel.py` | `a3c857b83b55b7e822fc85a07bdcbe66a1d2c85a488082958ebe3f60d00a8cb3` | 20 |
+| `ui/kernels/theme_style_kernel.py` | `a5382e6f3b02dc3190a26d1d5402a9d329445a2c0ff9b3f14ec5e64b1fe8f259` | 41 |
 | `ui/kernels/tier2_kernel.py` | `08f8fde311d00b7e38297aaaabfcf712980d13af9705f396dc47f5a02ac040a9` | 21 |
-| `ui/kernels/undo_kernel.py` | `dcb5fb0f42197b10e951ac1ed4aa68b2d01a204dd3d78932baa6d69dc3ce4000` | 19 |
-| `ui/kernels/word_wrap_kernel.py` | `6d44c2dcbe71d10308a3b38c485a4f76d86f94f08c157bcb404a5ae0a4d91cd9` | 4 |
-| `ui/kernels/xuat_host_kernel.py` | `24c86de448a5c9fafd131d53d803c27399b3634dfbfcb034bb9831d6dbe3e667` | 16 |
+| `ui/kernels/undo_kernel.py` | `b915e90cbe577adea16de74a00b7ee9bc4f361a9299bfe98dbae12b0bed66829` | 30 |
+| `ui/kernels/word_wrap_kernel.py` | `bfe02bb75d8790170da27d33498b74115b7330f1fc4c2d80dd56885908990752` | 4 |
+| `ui/kernels/xuat_host_kernel.py` | `260f05810d6ebe7e1c567964138d4b2b16d3e6d3cb098f3e9cd8224f25f7f265` | 16 |
 | `ui/legacy_seam.py` | `4f2944e626176b0867b6d1d95cfcdafe32f86401851fa6ad1b1294c16f590eaa` | 6 |
-| `ui/live_preview.py` | `220ab8884f1dfed3652dcff4d6849a4ce59fe845ff1f16c9e49693d6b93a14fa` | 31 |
+| `ui/live_preview.py` | `56f67508ae66e263f1fe7b1862a8b49693a576651dc3c18f92112ddebbf46a35` | 32 |
 | `ui/mixins/__init__.py` | `ec2ec3563cf570aa4cc4543fc9927f6ac8e753a80ce6c595fc32acdffa4abeec` | 0 |
-| `ui/mixins/all_script_view.py` | `2666f6489510c47c09b3a36d586f9e67ada55972e9500fb46266702ed630f80d` | 74 |
-| `ui/mixins/bottom_dock.py` | `21c4f52eafc14487f33de2db194d5290770b05468e53a8996cfeb66af6f4f083` | 19 |
+| `ui/mixins/all_script_view.py` | `b0abdc91eb33e1f3a6f82455fb6bcdc5967cf352dbb6a3d5bdc07c83b9b94584` | 75 |
+| `ui/mixins/bottom_dock.py` | `8f22bf229566c10b0f77987a47621beea22de1aa4564b14f5b59ae8ca9511fc1` | 19 |
 | `ui/mixins/chrome.py` | `25ba90745ac8db5a6a5f4218c38c0fc1d55a1fa5e4d648466a1f5bc402301551` | 25 |
-| `ui/mixins/mtl_drawer.py` | `7d0caff653e08bf80b56f9941c676435ebe9e769a1dab4a3ab77db469d5b0186` | 37 |
-| `ui/mixins/panels.py` | `b76d979902f5a21d5ec23cb46740cf3c179a6486a8555683b72828631a3beca8` | 14 |
+| `ui/mixins/mtl_drawer.py` | `7c8ef59c18d6ece3b58386b71488bfc6832efc7b5be7383f0b572537300de0b3` | 37 |
+| `ui/mixins/panels.py` | `3b201645d61ddd99c8a43e8167ca775fc7bc07f3abd6728ab387be01ce9d1b25` | 14 |
 | `ui/mixins/search_replace.py` | `fda00e8f4189420cc9a1d02b564bc2d9fcd4e549522cd590667355262f74b3a6` | 23 |
 | `ui/mixins/shell_integration.py` | `f75abfc7a674c7d33acb6b4d3655792ed812385e7e32a522553e46314c7ab12f` | 28 |
-| `ui/mixins/side_drawer.py` | `e1a4982dabf20a773e208dbdfe5ca2487ba2b0b0e95e0a5e9bd65819a4ce70af` | 14 |
-| `ui/mixins/speaker_autocomplete.py` | `265e1e0891edb1f1646d1c8afef3cc419ddacf1b6b54939af048e458ffeac8b3` | 22 |
-| `ui/mtl_drawer_helpers.py` | `8de462fb4a9cbf6f5490ef670417fa9bd4139af5557e2b88fae7db2a0dadd896` | 24 |
-| `ui/pa01_layout.py` | `f4a8c964d63a989a98ad40fb94a872063c048056a1417673976faa6a665dfc7d` | 34 |
-| `ui/preview_ruby.py` | `b55e2e9fca03e33690167d64c4f492bd57c57246cbc4a7beb259cedf7c57b025` | 8 |
-| `ui/replace_prescan_dialog.py` | `10357a130e85d060815667fcbacbba638562aa255731304a6f860034de5fbea7` | 5 |
+| `ui/mixins/side_drawer.py` | `26a1e757e1cd27b2ecc273e5df0899a4d3ebc08d5655db1d3bfc13ce73dbad27` | 14 |
+| `ui/mixins/speaker_autocomplete.py` | `a58d44fbe768a90df8fd80514166583ee738805bdaf39768cacf20c8b5a9472e` | 22 |
+| `ui/modal_grab.py` | `c6a36ebf433b2a24cf8027babeeb8444a459e65d2bf40eaec52199c072b192c5` | 1 |
+| `ui/mtl_drawer_helpers.py` | `cdadc725a5c371860c631501df0616b027b0b99046587bedf7d16810868accde` | 24 |
+| `ui/pa01_layout.py` | `51c37c014b39199ae1f17a86d2511790702d56cfc266a882e90dee6312d25794` | 34 |
+| `ui/preview_ruby.py` | `1c613de481baf5a88a85f06731f11b5b76657d703df7a943d7e4df77e5249869` | 8 |
+| `ui/replace_prescan_dialog.py` | `241a985aa8c31157378a039319508858fc7eadc4a298b01bf21991fee489285e` | 5 |
 | `ui/ruby_layout.py` | `2861b7fb06265f6554e79349b9e2defb550d2e986e9c6d8efe3d9fa9b596aba6` | 8 |
-| `ui/ruby_view.py` | `653c8350765da91cf5919ae8601a4c0f58a9ac08e76e1b6c0415f80a8bbaccba` | 28 |
-| `ui/subtitle_editor.py` | `67fa671b5ec1c8d57975c8e7b86c725f9382cff61054ff968f3cc62da4d5b062` | 49 |
-| `ui/theme_utils.py` | `0e186f436634b429b5bc70989313c6db52161c1637f6f334b754a6044a30f5e8` | 12 |
-| `ui/tier2_restore_dialog.py` | `278f52fd8d2e371799298e8c237b1daa8c1b820e2bd290ccc525a36b2b39fd51` | 7 |
+| `ui/ruby_view.py` | `6ff1fe9badbfb71eebb01b61056e7c6ef8eae80b50edf1a70bf2dea2b0184c74` | 28 |
+| `ui/subtitle_editor.py` | `b2f6f06030c0e14e893ee80eb0373b290e0056092c29140a0e02d36a3b7ec168` | 49 |
+| `ui/theme_utils.py` | `5406542d7b1e2f547a51a5d75e1aa8a7d1e38203c09bc57a3ead1089e313f7cf` | 12 |
+| `ui/tier2_restore_dialog.py` | `db50026db5c92c586d3993d93c79f555b64d155dfff5fb6c3834ea308762196d` | 7 |
 | `ui/widgets.py` | `3dc20859e599113a6054ae70b26528e5caf63f2b3b824f5e14debba31a30f8b8` | 50 |
-| `ui/xuat_cache.py` | `1d26dc3295177a5620963282ef93315a4fd4100c71a813897667a817b0b90ee3` | 53 |
+| `ui/xuat_cache.py` | `71e766985ea416d2f30e8a249c63af3a41476d747d90f798102770e3526af270` | 59 |
 
 ## Symbols
 
 | Domain (heuristic) | File | Line | Kind | Symbol | Signature |
 |---|---|---:|---|---|---|
 | UI / Tk | `assets/icon.py` | 39 | function | `_create_fallback_icon` | `size: int=32` |
-| UI / Tk | `assets/icon.py` | 74 | function | `apply_window_icon` | `window: tk.Tk` |
-| UI / Tk | `assets/icon.py` | 117 | function | `get_dpi_scale` | `master: Optional[tk.Misc]=None` |
-| UI / Tk | `assets/icon.py` | 137 | function | `scale_icon_size` | `size: Tuple[int, int], master: Optional[tk.Misc]=None` |
-| UI / Tk | `assets/icon.py` | 143 | function | `get_icon` | `name: str, size: Tuple[int, int]=(20, 20), master: Optional[tk.Widget]=None, dpi_aware: bool=False` |
-| UI / Tk | `assets/icon.py` | 207 | function | `get_pa01_icon` | `name: str, is_light: bool=True, size: Tuple[int, int]=(16, 16), master: Optional[tk.Widget]=None, dpi_aware: bool=True` |
-| UI / Tk | `assets/icon.py` | 219 | function | `muted_chevron` | `master: tk.Widget, icon, foreground: str, background: str` |
-| UI / Tk | `assets/icon.py` | 230 | function | `prune_icon_cache` | `root_widget: Optional[tk.Widget]=None` |
-| UI / Tk | `assets/icon.py` | 258 | function | `clear_icon_cache` | `` |
+| UI / Tk | `assets/icon.py` | 75 | function | `apply_window_icon` | `window: tk.Tk` |
+| UI / Tk | `assets/icon.py` | 118 | function | `get_dpi_scale` | `master: Optional[tk.Misc]=None` |
+| UI / Tk | `assets/icon.py` | 138 | function | `scale_icon_size` | `size: Tuple[int, int], master: Optional[tk.Misc]=None` |
+| UI / Tk | `assets/icon.py` | 144 | function | `get_icon` | `name: str, size: Tuple[int, int]=(20, 20), master: Optional[tk.Widget]=None, dpi_aware: bool=False` |
+| UI / Tk | `assets/icon.py` | 208 | function | `get_pa01_icon` | `name: str, is_light: bool=True, size: Tuple[int, int]=(16, 16), master: Optional[tk.Widget]=None, dpi_aware: bool=True` |
+| UI / Tk | `assets/icon.py` | 220 | function | `muted_chevron` | `master: tk.Widget, icon, foreground: str, background: str` |
+| UI / Tk | `assets/icon.py` | 231 | function | `prune_icon_cache` | `root_widget: Optional[tk.Widget]=None` |
+| UI / Tk | `assets/icon.py` | 259 | function | `clear_icon_cache` | `` |
 | UI / Tk | `assets/preview_frames.py` | 19 | function | `_hex_to_rgba` | `hex_color: str, alpha: int=255` |
 | UI / Tk | `assets/preview_frames.py` | 28 | function | `_resolve_root` | `master: Optional[tk.Widget]` |
 | UI / Tk | `assets/preview_frames.py` | 40 | function | `_cache_get` | `key: Tuple[Any, ...], root: Optional[tk.Misc]` |
@@ -218,27 +242,27 @@
 | Other / unclassified | `core/adv_edits.py` | 154 | function | `_ownership` | `doc, bundle` |
 | Other / unclassified | `core/adv_edits.py` | 189 | function | `_simulate` | `doc, target, argument, bundle` |
 | Other / unclassified | `core/adv_edits.py` | 209 | function | `assess_existing_adv_edit` | `doc, index, command, *, locked=(), clean=True, trusted=True, bundle=True` |
-| Other / unclassified | `core/adv_edits.py` | 281 | function | `replay_matches` | `doc, delta, reverse` |
-| Other / unclassified | `core/adv_edits.py` | 310 | function | `plan_existing_adv_edit` | `doc, index, command, value, *, token=(), **facts` |
-| Other / unclassified | `core/adv_edits.py` | 326 | function | `_continuation_near` | `doc, index` |
-| AST / serialization | `core/adv_edits.py` | 331 | function | `_validate_records` | `doc` |
-| Other / unclassified | `core/adv_edits.py` | 343 | function | `_local_gaps` | `doc, index, command` |
-| Other / unclassified | `core/adv_edits.py` | 404 | function | `_override_specs` | `doc, target, argument, *, preview` |
-| Other / unclassified | `core/adv_edits.py` | 423 | function | `_splice` | `records, specs` |
-| Other / unclassified | `core/adv_edits.py` | 430 | function | `_detached` | `records, removed` |
-| Other / unclassified | `core/adv_edits.py` | 438 | function | `_semantic` | `setting, command, edited` |
-| Other / unclassified | `core/adv_edits.py` | 447 | function | `_prove_override` | `doc, trial, target, specs` |
-| Other / unclassified | `core/adv_edits.py` | 475 | function | `_simulate_local_override` | `doc, target, argument, *, preview=True` |
-| Other / unclassified | `core/adv_edits.py` | 481 | function | `_local_candidate` | `doc, index, command, *, locked=(), clean=True, trusted=True, bundle=True` |
-| Other / unclassified | `core/adv_edits.py` | 527 | function | `assess_local_adv_override` | `doc, index, command, *, locked=(), clean=True, trusted=True, bundle=True` |
-| Other / unclassified | `core/adv_edits.py` | 538 | function | `plan_local_adv_override` | `doc, index, command, value, *, token=(), **facts` |
-| Other / unclassified | `core/adv_edits.py` | 551 | function | `assess_adv_scopes` | `doc, index, command, **facts` |
-| Other / unclassified | `core/adv_edits.py` | 573 | function | `prepare_local_override` | `doc, proposal` |
-| Bundle / persistence | `core/adv_edits.py` | 586 | function | `valid_native_payload` | `delta` |
-| Other / unclassified | `core/adv_edits.py` | 637 | function | `_same_structure` | `live, expected, protected, removed` |
-| Other / unclassified | `core/adv_edits.py` | 655 | function | `replay_local_override_matches` | `doc, delta, reverse` |
-| AST / serialization | `core/adv_edits.py` | 684 | function | `local_override_records` | `doc, specs, reverse=False` |
-| Other / unclassified | `core/adv_edits.py` | 696 | function | `local_result_matches` | `doc, delta, reverse, original_shape` |
+| Other / unclassified | `core/adv_edits.py` | 283 | function | `replay_matches` | `doc, delta, reverse` |
+| Other / unclassified | `core/adv_edits.py` | 312 | function | `plan_existing_adv_edit` | `doc, index, command, value, *, token=(), **facts` |
+| Other / unclassified | `core/adv_edits.py` | 328 | function | `_continuation_near` | `doc, index` |
+| AST / serialization | `core/adv_edits.py` | 333 | function | `_validate_records` | `doc` |
+| Other / unclassified | `core/adv_edits.py` | 345 | function | `_local_gaps` | `doc, index, command` |
+| Other / unclassified | `core/adv_edits.py` | 406 | function | `_override_specs` | `doc, target, argument, *, preview` |
+| Other / unclassified | `core/adv_edits.py` | 425 | function | `_splice` | `records, specs` |
+| Other / unclassified | `core/adv_edits.py` | 432 | function | `_detached` | `records, removed` |
+| Other / unclassified | `core/adv_edits.py` | 440 | function | `_semantic` | `setting, command, edited` |
+| Other / unclassified | `core/adv_edits.py` | 449 | function | `_prove_override` | `doc, trial, target, specs` |
+| Other / unclassified | `core/adv_edits.py` | 477 | function | `_simulate_local_override` | `doc, target, argument, *, preview=True` |
+| Other / unclassified | `core/adv_edits.py` | 483 | function | `_local_candidate` | `doc, index, command, *, locked=(), clean=True, trusted=True, bundle=True` |
+| Other / unclassified | `core/adv_edits.py` | 531 | function | `assess_local_adv_override` | `doc, index, command, *, locked=(), clean=True, trusted=True, bundle=True` |
+| Other / unclassified | `core/adv_edits.py` | 542 | function | `plan_local_adv_override` | `doc, index, command, value, *, token=(), **facts` |
+| Other / unclassified | `core/adv_edits.py` | 555 | function | `assess_adv_scopes` | `doc, index, command, **facts` |
+| Other / unclassified | `core/adv_edits.py` | 577 | function | `prepare_local_override` | `doc, proposal` |
+| Bundle / persistence | `core/adv_edits.py` | 590 | function | `valid_native_payload` | `delta` |
+| Other / unclassified | `core/adv_edits.py` | 641 | function | `_same_structure` | `live, expected, protected, removed` |
+| Other / unclassified | `core/adv_edits.py` | 659 | function | `replay_local_override_matches` | `doc, delta, reverse` |
+| AST / serialization | `core/adv_edits.py` | 688 | function | `local_override_records` | `doc, specs, reverse=False` |
+| Other / unclassified | `core/adv_edits.py` | 700 | function | `local_result_matches` | `doc, delta, reverse, original_shape` |
 | Other / unclassified | `core/ai_prompt_presets.py` | 48 | function | `_normalize_newlines` | `text: str` |
 | Other / unclassified | `core/ai_prompt_presets.py` | 52 | function | `_cap_slot_text` | `text: str` |
 | Other / unclassified | `core/ai_prompt_presets.py` | 58 | function | `default_preset_store` | `` |
@@ -274,65 +298,77 @@
 | Bundle / persistence | `core/bundle_import.py` | 104 | function | `extract_bundle_import_payload` | `bundle_path: Union[str, Path]` |
 | Bundle / persistence | `core/bundle_integrity.py` | 24 | class | `Backup` | `` |
 | Bundle / persistence | `core/bundle_integrity.py` | 33 | class | `Health` | `` |
-| Bundle / persistence | `core/bundle_integrity.py` | 50 | method | `Health.cdn_missing` | `self` |
-| Bundle / persistence | `core/bundle_integrity.py` | 54 | method | `Health.has_health_issues` | `self` |
-| Bundle / persistence | `core/bundle_integrity.py` | 65 | method | `Health.can_revert_wrap` | `self` |
-| Bundle / persistence | `core/bundle_integrity.py` | 80 | function | `_norm_break_count` | `text: str` |
-| Bundle / persistence | `core/bundle_integrity.py` | 86 | function | `_clean_illegal_breaks_only` | `text: str` |
-| Bundle / persistence | `core/bundle_integrity.py` | 101 | function | `_adv_health_metrics` | `view, original` |
-| Bundle / persistence | `core/bundle_integrity.py` | 157 | function | `_health_issue_reason` | `wrapped_slots: int, overflow_boxes: int, continuation_boxes: int, illegal_break_slots: int, stripped_break_slots: int, empty_continuations: int` |
-| Bundle / persistence | `core/bundle_integrity.py` | 181 | function | `_backup_index` | `audit` |
-| Bundle / persistence | `core/bundle_integrity.py` | 208 | function | `_verified` | `audit, item, index, original, current, inspection=None` |
-| Bundle / persistence | `core/bundle_integrity.py` | 228 | function | `verified_backups` | `audit, result` |
-| Bundle / persistence | `core/bundle_integrity.py` | 235 | function | `inspection_backups` | `audit, results` |
-| Bundle / persistence | `core/bundle_integrity.py` | 257 | function | `check_integrity` | `audit: Audit, **selection` |
-| Bundle / persistence | `core/bundle_integrity.py` | 342 | function | `_guard` | `audit, result, original=None` |
-| Bundle / persistence | `core/bundle_integrity.py` | 362 | function | `_tag` | `` |
-| Bundle / persistence | `core/bundle_integrity.py` | 366 | function | `_owned_receipt` | `audit, result, backup` |
-| Bundle / persistence | `core/bundle_integrity.py` | 402 | function | `_retire` | `claim, backup` |
-| Bundle / persistence | `core/bundle_integrity.py` | 413 | function | `_backup` | `audit, result, data` |
-| Bundle / persistence | `core/bundle_integrity.py` | 421 | function | `auto_rename` | `audit, result` |
-| Bundle / persistence | `core/bundle_integrity.py` | 437 | function | `quarantine` | `audit, result, *, original=None` |
-| Bundle / persistence | `core/bundle_integrity.py` | 464 | function | `_literals` | `audit, wanted` |
-| Bundle / persistence | `core/bundle_integrity.py` | 497 | function | `_translations` | `audit, original, keys` |
-| Bundle / persistence | `core/bundle_integrity.py` | 514 | function | `_save` | `loaded, doc, family, scratch, sha` |
-| Bundle / persistence | `core/bundle_integrity.py` | 523 | function | `preview_fill` | `audit, result` |
-| Bundle / persistence | `core/bundle_integrity.py` | 531 | function | `_rebuild` | `audit, result, original, scratch, fill, preview=None` |
-| Bundle / persistence | `core/bundle_integrity.py` | 583 | function | `recover` | `audit, result, *, backup=None, fill=False, preview=None` |
-| Bundle / persistence | `core/bundle_integrity.py` | 627 | function | `revert_autowrap` | `audit, result, *, merge_continuations: bool=True, flatten_all: bool=False, fix_illegal_breaks: bool=True` |
-| Bundle / persistence | `core/bundle_io.py` | 32 | function | `get_unitypy` | `` |
-| Bundle / persistence | `core/bundle_io.py` | 59 | class | `BundleIOError` | `` |
-| Bundle / persistence | `core/bundle_io.py` | 63 | class | `NoTextAssetBundleError` | `` |
-| Bundle / persistence | `core/bundle_io.py` | 72 | function | `acquire_save_slot` | `` |
-| Bundle / persistence | `core/bundle_io.py` | 90 | function | `read_bundle_bytes_with_fingerprint` | `path: Union[str, Path]` |
-| Bundle / persistence | `core/bundle_io.py` | 113 | function | `_backup_bundle` | `out_path: Path, backup_dir: Path` |
-| Bundle / persistence | `core/bundle_io.py` | 139 | function | `_rollback_error` | `env: Any, save_error: Exception, rollback_error: Exception` |
-| Bundle / persistence | `core/bundle_io.py` | 147 | function | `replace_file_with_retry` | `tmp_path: Path, out_path: Path, source_fingerprint: Optional[Tuple[int, int]]` |
-| Bundle / persistence | `core/bundle_io.py` | 176 | class | `FileFingerprint` | `` |
-| Bundle / persistence | `core/bundle_io.py` | 184 | class | `ExternalBundleModifiedError` | `` |
-| Bundle / persistence | `core/bundle_io.py` | 187 | method | `ExternalBundleModifiedError.__init__` | `self, message: str, path: Optional[Union[str, Path]]=None, expected_sha256: Optional[str]=None, actual_sha256: Optional[str]=None` |
-| Bundle / persistence | `core/bundle_io.py` | 200 | function | `compute_file_fingerprint` | `path: Union[str, Path]` |
-| Bundle / persistence | `core/bundle_io.py` | 227 | function | `dispose_unity_env` | `env: Any` |
-| Bundle / persistence | `core/bundle_io.py` | 266 | function | `_script_attr_of` | `asset_data: Any` |
-| Bundle / persistence | `core/bundle_io.py` | 275 | function | `extract_raw_story_bytes` | `text_asset_obj: Any` |
-| Bundle / persistence | `core/bundle_io.py` | 284 | function | `load_bundle_story_with_fingerprint` | `path: Union[str, Path]` |
-| Bundle / persistence | `core/bundle_io.py` | 363 | function | `load_bundle_story` | `path: Union[str, Path]` |
-| Bundle / persistence | `core/bundle_io.py` | 374 | function | `_obj_key` | `o: Any` |
-| Bundle / persistence | `core/bundle_io.py` | 382 | function | `_get_raw_bytes` | `o: Any` |
-| Bundle / persistence | `core/bundle_io.py` | 420 | function | `save_bundle_story` | `env: Any, text_asset_obj: Any, doc: StoryDocument, out_path: Union[str, Path], backup_dir: Optional[Path]=None, expected_source_sha256: Optional[str]=None` |
-| AST / serialization | `core/continuation_box.py` | 42 | function | `is_continuation_record` | `record: Any` |
-| AST / serialization | `core/continuation_box.py` | 47 | function | `is_artificial_box` | `doc: Any, box_idx: int` |
-| AST / serialization | `core/continuation_box.py` | 59 | function | `scan_continuation_hazards` | `doc: Any, source_box_idx: int` |
-| AST / serialization | `core/continuation_box.py` | 99 | function | `insert_continuation_box` | `doc: StoryDocument, source_box_idx: int, *, is_box0: bool=False` |
-| AST / serialization | `core/continuation_box.py` | 254 | function | `delete_artificial_box` | `doc: StoryDocument, box_idx: int, *, is_box0: bool=False` |
-| AST / serialization | `core/continuation_box.py` | 371 | function | `_canonical_arg_text` | `text: str, *, is_bundle: bool` |
-| AST / serialization | `core/continuation_box.py` | 378 | function | `_sha256_text` | `text: str` |
-| AST / serialization | `core/continuation_box.py` | 382 | function | `build_artificial_box_descriptors` | `doc: StoryDocument, *, is_bundle: bool=True` |
-| AST / serialization | `core/continuation_box.py` | 440 | function | `_load_registry_payload` | `registry_path: Path` |
-| AST / serialization | `core/continuation_box.py` | 457 | function | `save_artificial_box_registry_entry` | `registry_path: Path, file_sha256: str, doc: StoryDocument, *, source_path: str='', is_bundle: bool=True` |
-| AST / serialization | `core/continuation_box.py` | 498 | function | `restore_artificial_box_tags` | `registry_path: Path, file_sha256: str, doc: StoryDocument, *, is_bundle: Optional[bool]=None` |
-| AST / serialization | `core/continuation_box.py` | 602 | function | `_normalize_merge_breaks` | `text: str, break_char: str` |
-| AST / serialization | `core/continuation_box.py` | 611 | function | `merge_artificial_continuation_boxes` | `doc: StoryDocument, *, target_box_indices: Optional[Set[int]]=None, locked_box_indices: Optional[Set[int]]=None` |
+| Bundle / persistence | `core/bundle_integrity.py` | 51 | method | `Health.cdn_missing` | `self` |
+| Bundle / persistence | `core/bundle_integrity.py` | 55 | method | `Health.has_health_issues` | `self` |
+| Bundle / persistence | `core/bundle_integrity.py` | 67 | method | `Health.can_revert_wrap` | `self` |
+| Bundle / persistence | `core/bundle_integrity.py` | 83 | function | `_norm_break_count` | `text: str` |
+| Bundle / persistence | `core/bundle_integrity.py` | 89 | function | `_clean_illegal_breaks_only` | `text: str` |
+| AST / serialization | `core/bundle_integrity.py` | 104 | function | `_dialogue_boxes` | `slots` |
+| Bundle / persistence | `core/bundle_integrity.py` | 113 | function | `_glued_pairs` | `segs, originals, text, brk='\n'` |
+| Bundle / persistence | `core/bundle_integrity.py` | 128 | function | `_adv_health_metrics` | `view, original` |
+| Bundle / persistence | `core/bundle_integrity.py` | 180 | function | `_health_issue_reason` | `wrapped_slots: int, overflow_boxes: int, continuation_boxes: int, illegal_break_slots: int, stripped_break_slots: int, empty_continuations: int, glued_multiseg_boxes: int` |
+| Bundle / persistence | `core/bundle_integrity.py` | 207 | function | `_backup_index` | `audit` |
+| Bundle / persistence | `core/bundle_integrity.py` | 234 | function | `_verified` | `audit, item, index, original, current, inspection=None` |
+| Bundle / persistence | `core/bundle_integrity.py` | 254 | function | `verified_backups` | `audit, result` |
+| Bundle / persistence | `core/bundle_integrity.py` | 261 | function | `inspection_backups` | `audit, results` |
+| Bundle / persistence | `core/bundle_integrity.py` | 283 | function | `check_integrity` | `audit: Audit, **selection` |
+| Bundle / persistence | `core/bundle_integrity.py` | 357 | function | `_guard` | `audit, result, original=None` |
+| Bundle / persistence | `core/bundle_integrity.py` | 377 | function | `_tag` | `` |
+| Bundle / persistence | `core/bundle_integrity.py` | 381 | function | `_owned_receipt` | `audit, result, backup` |
+| Bundle / persistence | `core/bundle_integrity.py` | 417 | function | `_retire` | `claim, backup` |
+| Bundle / persistence | `core/bundle_integrity.py` | 428 | function | `_backup` | `audit, result, data` |
+| Bundle / persistence | `core/bundle_integrity.py` | 436 | function | `auto_rename` | `audit, result` |
+| Bundle / persistence | `core/bundle_integrity.py` | 452 | function | `quarantine` | `audit, result, *, original=None` |
+| Bundle / persistence | `core/bundle_integrity.py` | 479 | function | `_literals` | `audit, wanted` |
+| Bundle / persistence | `core/bundle_integrity.py` | 512 | function | `_translations` | `audit, original, keys` |
+| Bundle / persistence | `core/bundle_integrity.py` | 532 | function | `_save` | `loaded, doc, family, scratch, sha` |
+| Bundle / persistence | `core/bundle_integrity.py` | 541 | function | `preview_fill` | `audit, result` |
+| Bundle / persistence | `core/bundle_integrity.py` | 549 | function | `_rebuild` | `audit, result, original, scratch, fill, preview=None` |
+| Bundle / persistence | `core/bundle_integrity.py` | 601 | function | `recover` | `audit, result, *, backup=None, fill=False, preview=None` |
+| Bundle / persistence | `core/bundle_integrity.py` | 645 | function | `revert_autowrap` | `audit, result, *, merge_continuations: bool=True, flatten_all: bool=False, fix_illegal_breaks: bool=True` |
+| Bundle / persistence | `core/bundle_io.py` | 33 | function | `get_unitypy` | `` |
+| Bundle / persistence | `core/bundle_io.py` | 60 | class | `BundleIOError` | `` |
+| Bundle / persistence | `core/bundle_io.py` | 64 | class | `NoTextAssetBundleError` | `` |
+| Bundle / persistence | `core/bundle_io.py` | 73 | function | `acquire_save_slot` | `` |
+| Bundle / persistence | `core/bundle_io.py` | 91 | function | `read_bundle_bytes_with_fingerprint` | `path: Union[str, Path]` |
+| Bundle / persistence | `core/bundle_io.py` | 114 | class | `_Destination` | `` |
+| Bundle / persistence | `core/bundle_io.py` | 120 | function | `_destination` | `path: Path, expected_sha: Optional[str]=None` |
+| Bundle / persistence | `core/bundle_io.py` | 152 | function | `_verify_destination` | `path: Path, accepted: _Destination` |
+| Bundle / persistence | `core/bundle_io.py` | 161 | function | `_staging_path` | `directory: Path` |
+| Bundle / persistence | `core/bundle_io.py` | 167 | function | `_backup_bundle` | `out_path: Path, backup_dir: Path, accepted: _Destination` |
+| Bundle / persistence | `core/bundle_io.py` | 201 | function | `_rollback_error` | `env: Any, save_error: Exception, rollback_error: Exception` |
+| Bundle / persistence | `core/bundle_io.py` | 209 | function | `replace_file_with_retry` | `tmp_path: Path, out_path: Path, source_fingerprint: _Destination` |
+| Bundle / persistence | `core/bundle_io.py` | 231 | class | `FileFingerprint` | `` |
+| Bundle / persistence | `core/bundle_io.py` | 239 | class | `ExternalBundleModifiedError` | `` |
+| Bundle / persistence | `core/bundle_io.py` | 242 | method | `ExternalBundleModifiedError.__init__` | `self, message: str, path: Optional[Union[str, Path]]=None, expected_sha256: Optional[str]=None, actual_sha256: Optional[str]=None` |
+| Bundle / persistence | `core/bundle_io.py` | 255 | function | `compute_file_fingerprint` | `path: Union[str, Path]` |
+| Bundle / persistence | `core/bundle_io.py` | 282 | function | `dispose_unity_env` | `env: Any` |
+| Bundle / persistence | `core/bundle_io.py` | 321 | function | `_script_attr_of` | `asset_data: Any` |
+| Bundle / persistence | `core/bundle_io.py` | 330 | function | `extract_raw_story_bytes` | `text_asset_obj: Any` |
+| Bundle / persistence | `core/bundle_io.py` | 339 | function | `load_bundle_story_with_fingerprint` | `path: Union[str, Path]` |
+| Bundle / persistence | `core/bundle_io.py` | 418 | function | `load_bundle_story` | `path: Union[str, Path]` |
+| Bundle / persistence | `core/bundle_io.py` | 429 | function | `_obj_key` | `o: Any` |
+| Bundle / persistence | `core/bundle_io.py` | 437 | function | `_object_index` | `objects: Any` |
+| Bundle / persistence | `core/bundle_io.py` | 447 | function | `_get_raw_bytes` | `o: Any` |
+| Bundle / persistence | `core/bundle_io.py` | 485 | function | `save_bundle_story` | `env: Any, text_asset_obj: Any, doc: StoryDocument, out_path: Union[str, Path], backup_dir: Optional[Path]=None, expected_source_sha256: Optional[str]=None` |
+| AST / serialization | `core/continuation_box.py` | 44 | function | `is_continuation_record` | `record: Any` |
+| AST / serialization | `core/continuation_box.py` | 49 | function | `is_artificial_box` | `doc: Any, box_idx: int` |
+| AST / serialization | `core/continuation_box.py` | 61 | function | `scan_continuation_hazards` | `doc: Any, source_box_idx: int` |
+| AST / serialization | `core/continuation_box.py` | 101 | function | `_atomic_structure` | `change` |
+| AST / serialization | `core/continuation_box.py` | 127 | function | `_active_positions` | `doc` |
+| AST / serialization | `core/continuation_box.py` | 135 | function | `_staging_only` | `records` |
+| AST / serialization | `core/continuation_box.py` | 140 | function | `_continuation_lead` | `active, positions, parent, rec` |
+| AST / serialization | `core/continuation_box.py` | 154 | function | `_verified_roots` | `doc` |
+| AST / serialization | `core/continuation_box.py` | 191 | function | `insert_continuation_box` | `doc: StoryDocument, source_box_idx: int, *, is_box0: bool=False` |
+| AST / serialization | `core/continuation_box.py` | 367 | function | `delete_artificial_box` | `doc: StoryDocument, box_idx: int, *, is_box0: bool=False` |
+| AST / serialization | `core/continuation_box.py` | 425 | function | `_canonical_arg_text` | `text: str, *, is_bundle: bool` |
+| AST / serialization | `core/continuation_box.py` | 432 | function | `_sha256_text` | `text: str` |
+| AST / serialization | `core/continuation_box.py` | 436 | function | `build_artificial_box_descriptors` | `doc: StoryDocument, *, is_bundle: bool=True` |
+| AST / serialization | `core/continuation_box.py` | 497 | function | `_load_registry_payload` | `registry_path: Path` |
+| AST / serialization | `core/continuation_box.py` | 514 | function | `save_artificial_box_registry_entry` | `registry_path: Path, file_sha256: str, doc: StoryDocument, *, source_path: str='', is_bundle: bool=True` |
+| AST / serialization | `core/continuation_box.py` | 555 | function | `restore_artificial_box_tags` | `registry_path: Path, file_sha256: str, doc: StoryDocument, *, is_bundle: Optional[bool]=None` |
+| AST / serialization | `core/continuation_box.py` | 688 | function | `_normalize_merge_breaks` | `text: str, break_char: str` |
+| AST / serialization | `core/continuation_box.py` | 698 | function | `merge_artificial_continuation_boxes` | `doc: StoryDocument, *, target_box_indices: Optional[Set[int]]=None, locked_box_indices: Optional[Set[int]]=None` |
 | Other / unclassified | `core/font_manager.py` | 26 | function | `_read_sfnt_family_name` | `path: Path` |
 | Other / unclassified | `core/font_manager.py` | 82 | class | `FontManager` | `` |
 | Other / unclassified | `core/font_manager.py` | 85 | method | `FontManager.__init__` | `self, fonts_dir: Optional[Path]=None, logger: Optional[Any]=None` |
@@ -343,6 +379,129 @@
 | Other / unclassified | `core/font_manager.py` | 171 | method | `FontManager.resolve_font_parts` | `self, selection: Optional[str], available_families: Optional[Iterable[str]]=None` |
 | Other / unclassified | `core/font_manager.py` | 223 | method | `FontManager.resolve_font_family` | `self, selection: Optional[str], available_families: Optional[Iterable[str]]=None` |
 | Other / unclassified | `core/font_manager.py` | 232 | method | `FontManager.migrate_legacy_font` | `self, saved_value: Optional[str]` |
+| Other / unclassified | `core/glossary_v4/catalog.py` | 21 | function | `_unique` | `pairs` |
+| Other / unclassified | `core/glossary_v4/catalog.py` | 30 | function | `_invalid` | `value` |
+| Other / unclassified | `core/glossary_v4/catalog.py` | 35 | function | `decode` | `text: str` |
+| Other / unclassified | `core/glossary_v4/catalog.py` | 43 | function | `_freeze` | `value` |
+| Other / unclassified | `core/glossary_v4/catalog.py` | 52 | class | `Snapshot` | `` |
+| Other / unclassified | `core/glossary_v4/catalog.py` | 62 | method | `Snapshot.entry_count` | `self` |
+| Other / unclassified | `core/glossary_v4/catalog.py` | 65 | method | `Snapshot.domain` | `self, name: Domain` |
+| Other / unclassified | `core/glossary_v4/catalog.py` | 68 | method | `Snapshot.entry` | `self, entry_id: int` |
+| Other / unclassified | `core/glossary_v4/catalog.py` | 73 | method | `Snapshot.character` | `self, entry_id: int` |
+| Other / unclassified | `core/glossary_v4/catalog.py` | 79 | method | `Snapshot.voice` | `self, entry_id: int` |
+| Other / unclassified | `core/glossary_v4/catalog.py` | 82 | method | `Snapshot.unit` | `self, unit_id: int` |
+| Bundle / persistence | `core/glossary_v4/catalog.py` | 88 | function | `load` | `root: str \| Path` |
+| Other / unclassified | `core/glossary_v4/catalog.py` | 95 | function | `_checked_lstat` | `path: Path` |
+| AST / serialization | `core/glossary_v4/catalog.py` | 103 | function | `_reject_reparse_ancestors` | `path: Path` |
+| Other / unclassified | `core/glossary_v4/catalog.py` | 112 | function | `_finalize_snapshot` | `digest_hex: str, manifest: dict, result: dict` |
+| Other / unclassified | `core/glossary_v4/catalog.py` | 144 | function | `_read_raw_domain_files` | `root: Path` |
+| Bundle / persistence | `core/glossary_v4/catalog.py` | 180 | function | `_load` | `root: Path` |
+| Bundle / persistence | `core/glossary_v4/catalog.py` | 191 | function | `export_snapshot_bundle` | `root: str \| Path` |
+| Bundle / persistence | `core/glossary_v4/catalog.py` | 210 | function | `load_snapshot_bundle` | `path: str \| Path, *, expected_digest: str \| None=None` |
+| Other / unclassified | `core/glossary_v4/catalog.py` | 257 | function | `unit_links` | `units, characters` |
+| Other / unclassified | `core/glossary_v4/desktop.py` | 31 | function | `_directory` | `value: str` |
+| Bundle / persistence | `core/glossary_v4/desktop.py` | 41 | function | `load_directory` | `value: str` |
+| Other / unclassified | `core/glossary_v4/desktop.py` | 52 | class | `GlossaryConfig` | `` |
+| Other / unclassified | `core/glossary_v4/desktop.py` | 58 | method | `GlossaryConfig.from_dict` | `cls, data: object` |
+| Other / unclassified | `core/glossary_v4/desktop.py` | 73 | method | `GlossaryConfig.to_dict` | `self` |
+| Other / unclassified | `core/glossary_v4/desktop.py` | 76 | method | `GlossaryConfig.validate` | `self` |
+| Other / unclassified | `core/glossary_v4/desktop.py` | 83 | method | `GlossaryConfig.is_armed` | `self` |
+| Other / unclassified | `core/glossary_v4/desktop.py` | 86 | method | `GlossaryConfig.runtime_state` | `self, last_load_status: str='unchecked'` |
+| Other / unclassified | `core/glossary_v4/desktop.py` | 95 | class | `ExportTarget` | `` |
+| Other / unclassified | `core/glossary_v4/desktop.py` | 105 | class | `Generation` | `` |
+| Other / unclassified | `core/glossary_v4/desktop.py` | 115 | method | `Generation.matches` | `self, live: Mapping[int, LiveTargetSnapshot]` |
+| Other / unclassified | `core/glossary_v4/desktop.py` | 119 | class | `GlossarySessionStore` | `` |
+| Other / unclassified | `core/glossary_v4/desktop.py` | 122 | method | `GlossarySessionStore.__init__` | `self` |
+| Other / unclassified | `core/glossary_v4/desktop.py` | 126 | method | `GlossarySessionStore.get_generation` | `self, lifetime: str` |
+| Other / unclassified | `core/glossary_v4/desktop.py` | 129 | method | `GlossarySessionStore.has_outstanding_sessions` | `self` |
+| Undo / document lifecycle | `core/glossary_v4/desktop.py` | 132 | method | `GlossarySessionStore.invalidate_document` | `self, lifetime: str` |
+| Other / unclassified | `core/glossary_v4/desktop.py` | 135 | method | `GlossarySessionStore.clear_all` | `self` |
+| Other / unclassified | `core/glossary_v4/desktop.py` | 139 | method | `GlossarySessionStore.engine_for` | `self, snapshot: Snapshot` |
+| Other / unclassified | `core/glossary_v4/desktop.py` | 145 | method | `GlossarySessionStore.check_capacity` | `self, generation: Generation` |
+| Other / unclassified | `core/glossary_v4/desktop.py` | 154 | method | `GlossarySessionStore.publish_generation` | `self, generation: Generation` |
+| Other / unclassified | `core/glossary_v4/desktop.py` | 158 | method | `GlossarySessionStore.consume_targets` | `self, lifetime: str, nonce: str, uids: set[int]` |
+| Other / unclassified | `core/glossary_v4/desktop.py` | 171 | class | `ExportPlan` | `` |
+| Other / unclassified | `core/glossary_v4/desktop.py` | 178 | function | `has_glossary_envelope` | `text: str` |
+| AST / serialization | `core/glossary_v4/desktop.py` | 182 | function | `_sparse_blocks` | `body: str` |
+| Other / unclassified | `core/glossary_v4/desktop.py` | 200 | function | `_response_blocks` | `text: str, generation: Generation` |
+| Other / unclassified | `core/glossary_v4/desktop.py` | 216 | function | `_protected` | `text: str` |
+| Other / unclassified | `core/glossary_v4/desktop.py` | 224 | function | `_prompt` | `targets: Mapping[int, ExportTarget]` |
+| Other / unclassified | `core/glossary_v4/desktop.py` | 257 | function | `prepare_story_glossary_export` | `doc: StoryDocument, snapshot: Snapshot, *, document_lifetime_id: str, store: GlossarySessionStore, locked_indices: set[int], header_text: str` |
+| Other / unclassified | `core/glossary_v4/desktop.py` | 314 | class | `Candidate` | `` |
+| Other / unclassified | `core/glossary_v4/desktop.py` | 320 | method | `Candidate.is_noop` | `self` |
+| Other / unclassified | `core/glossary_v4/desktop.py` | 325 | class | `ResponseVerificationResult` | `` |
+| Other / unclassified | `core/glossary_v4/desktop.py` | 333 | method | `ResponseVerificationResult.ok` | `self` |
+| UI / Tk | `core/glossary_v4/desktop.py` | 337 | method | `ResponseVerificationResult.requires_review` | `self` |
+| Other / unclassified | `core/glossary_v4/desktop.py` | 341 | method | `ResponseVerificationResult.changed_candidates` | `self` |
+| Other / unclassified | `core/glossary_v4/desktop.py` | 345 | method | `ResponseVerificationResult.noop_candidates` | `self` |
+| Other / unclassified | `core/glossary_v4/desktop.py` | 349 | function | `_restore` | `generation: Generation, target: ExportTarget, text: str, wrap_fn: Callable[[str], str] \| None` |
+| Other / unclassified | `core/glossary_v4/desktop.py` | 371 | function | `verify_and_restore_response` | `text: str, *, generation: Generation, live_targets_by_uid: Mapping[int, LiveTargetSnapshot], wrap_fn: Callable[[str], str] \| None=None` |
+| Other / unclassified | `core/glossary_v4/desktop_story.py` | 19 | function | `scan_xu003_text` | `text: str, *, location: str='Text'` |
+| Other / unclassified | `core/glossary_v4/desktop_story.py` | 28 | function | `scan_story_doc_xu003` | `doc, *, serialized_v2_text: str \| None=None` |
+| XUAT / text IO | `core/glossary_v4/desktop_story.py` | 45 | function | `scan_xuat_batch_targets_xu003` | `items: Iterable[tuple[str, str, str]]` |
+| Other / unclassified | `core/glossary_v4/desktop_story.py` | 53 | function | `format_xu003_summary` | `findings: Sequence[str]` |
+| Other / unclassified | `core/glossary_v4/desktop_story.py` | 59 | class | `LiveTargetSnapshot` | `` |
+| Other / unclassified | `core/glossary_v4/desktop_story.py` | 71 | function | `build_live_target_snapshots` | `doc: StoryDocument, *, locked_indices: set[int]` |
+| NGUI / CSIF | `core/glossary_v4/desktop_story.py` | 102 | function | `stage_glossary_candidates` | `doc: StoryDocument, candidates: Sequence[Candidate], *, locked_indices: set[int], after_target_hook: Callable \| None=None` |
+| Other / unclassified | `core/glossary_v4/masking.py` | 101 | class | `LedgerItem` | `` |
+| Other / unclassified | `core/glossary_v4/masking.py` | 114 | class | `SubstituteOutput` | `` |
+| Other / unclassified | `core/glossary_v4/masking.py` | 123 | class | `IntegrityReport` | `` |
+| Other / unclassified | `core/glossary_v4/masking.py` | 133 | function | `_find_all_intervals` | `text: str, needle: str` |
+| Other / unclassified | `core/glossary_v4/masking.py` | 147 | function | `_overlaps_any` | `start: int, end: int, intervals: Sequence[Tuple[int, int]]` |
+| UI / Tk | `core/glossary_v4/masking.py` | 154 | function | `_build_shadow_view` | `raw_text: str` |
+| Other / unclassified | `core/glossary_v4/masking.py` | 176 | function | `_shadow_exclude_intervals` | `raw_text: str, shadow_text: str, shadow_to_raw: List[int], excludes: Sequence[str]` |
+| Other / unclassified | `core/glossary_v4/masking.py` | 194 | function | `_compile_avoid_re` | `term: str, *, case_sensitive: bool=False` |
+| Other / unclassified | `core/glossary_v4/masking.py` | 202 | function | `_avoid_pattern_for_entry` | `term: str, entry: Dict[str, Any]` |
+| Other / unclassified | `core/glossary_v4/masking.py` | 212 | class | `GlossaryPlaceholderEngine` | `` |
+| Other / unclassified | `core/glossary_v4/masking.py` | 215 | method | `GlossaryPlaceholderEngine.__init__` | `self, snapshot: Snapshot, *, protected_span_re: re.Pattern[str] \| None=None, structural_re: re.Pattern[str]=STRUCTURAL_PROTECTED_RE` |
+| Other / unclassified | `core/glossary_v4/masking.py` | 260 | method | `GlossaryPlaceholderEngine.resolve_canonical` | `self, entry: Dict[str, Any]` |
+| NGUI / CSIF | `core/glossary_v4/masking.py` | 265 | method | `GlossaryPlaceholderEngine.derive_tag` | `self, entry: Dict[str, Any]` |
+| Other / unclassified | `core/glossary_v4/masking.py` | 278 | method | `GlossaryPlaceholderEngine.token_id_for` | `self, entry: Dict[str, Any]` |
+| Other / unclassified | `core/glossary_v4/masking.py` | 289 | method | `GlossaryPlaceholderEngine._effective_boundary` | `self, entry: Dict[str, Any], surface: str` |
+| Other / unclassified | `core/glossary_v4/masking.py` | 296 | method | `GlossaryPlaceholderEngine._allow_honorific_slot` | `self, entry: Dict[str, Any]` |
+| Other / unclassified | `core/glossary_v4/masking.py` | 301 | method | `GlossaryPlaceholderEngine._context_allows` | `self, entry: Dict[str, Any], context: str` |
+| Other / unclassified | `core/glossary_v4/masking.py` | 305 | method | `GlossaryPlaceholderEngine._is_stuttered` | `self, jp_text: str, start: int, surface: str` |
+| Other / unclassified | `core/glossary_v4/masking.py` | 319 | method | `GlossaryPlaceholderEngine._check_katakana_boundary` | `self, jp_text: str, start: int, end: int` |
+| Other / unclassified | `core/glossary_v4/masking.py` | 331 | method | `GlossaryPlaceholderEngine.substitute` | `self, jp_text: str, *, context: str='dialogue', active_entity_ids: Optional[Set[int]]=None, active_entry_ids: Optional[Set[int]]=None, is_regex_line: bool=False` |
+| Other / unclassified | `core/glossary_v4/masking.py` | 551 | method | `GlossaryPlaceholderEngine.verify_and_restore` | `self, en_text: str, ledger: Sequence[LedgerItem], *, context: str='dialogue', speaker_id: Optional[int]=None, active_unmasked_terms: Optional[Sequence[Dict[str, str]]]=None, stutter_skips: Optional[Sequence[Tuple[str, str]]]=None` |
+| Other / unclassified | `core/glossary_v4/masking.py` | 797 | method | `GlossaryPlaceholderEngine._has_avoid_error` | `self, normalized: str, audit_ids: Sequence[int]` |
+| Other / unclassified | `core/glossary_v4/masking.py` | 808 | method | `GlossaryPlaceholderEngine._auto_fix_avoid_restored` | `self, restored: str, audit_ids: Sequence[int]` |
+| Other / unclassified | `core/glossary_v4/unit_name_composer.py` | 13 | function | `normalize_jp_key` | `value: str` |
+| Other / unclassified | `core/glossary_v4/unit_name_composer.py` | 20 | function | `normalize_variant_jp` | `value: str` |
+| Other / unclassified | `core/glossary_v4/unit_name_composer.py` | 25 | class | `UnitNameComposer` | `` |
+| Other / unclassified | `core/glossary_v4/unit_name_composer.py` | 26 | method | `UnitNameComposer.__init__` | `self, snapshot: Snapshot` |
+| Other / unclassified | `core/glossary_v4/unit_name_composer.py` | 40 | method | `UnitNameComposer.compose` | `self, jp_unit_name: str, unit_id: Optional[int]=None` |
+| Other / unclassified | `core/glossary_v4/units.py` | 12 | function | `parts` | `name` |
+| Other / unclassified | `core/glossary_v4/units.py` | 22 | function | `labels` | `row` |
+| Other / unclassified | `core/glossary_v4/units.py` | 26 | function | `comment_sources` | `conn, units, chars` |
+| Other / unclassified | `core/glossary_v4/units.py` | 108 | function | `resolve` | `db: str \| Path \| None, root: Snapshot \| str \| Path, *, no_db: bool=False` |
+| Other / unclassified | `core/glossary_v4/units.py` | 122 | function | `_resolve` | `conn, glossary` |
+| Other / unclassified | `core/glossary_v4/units.py` | 280 | function | `changes` | `previous, current` |
+| Other / unclassified | `core/glossary_v4/validation.py` | 76 | function | `validate_supported_rule_declarations` | `data: Any` |
+| Other / unclassified | `core/glossary_v4/validation.py` | 116 | function | `validate_candidate_conflicts` | `entries` |
+| Other / unclassified | `core/glossary_v4/validation.py` | 150 | function | `_is_entry_id` | `value: Any` |
+| Search | `core/glossary_v4/validation.py` | 154 | function | `validate_replacement_chains` | `by_id: Dict[int, Dict[str, Any]]` |
+| Other / unclassified | `core/glossary_v4/validation.py` | 195 | function | `validate_display_conflicts` | `entries` |
+| Other / unclassified | `core/glossary_v4/validation.py` | 213 | function | `_require` | `ok, label` |
+| Other / unclassified | `core/glossary_v4/validation.py` | 218 | function | `_text` | `value` |
+| Other / unclassified | `core/glossary_v4/validation.py` | 222 | function | `_strings` | `values` |
+| Other / unclassified | `core/glossary_v4/validation.py` | 226 | function | `_bounded` | `value, depth=0` |
+| Other / unclassified | `core/glossary_v4/validation.py` | 242 | function | `_rules` | `rules, hon` |
+| Other / unclassified | `core/glossary_v4/validation.py` | 284 | function | `_entry` | `row, index, voices` |
+| Other / unclassified | `core/glossary_v4/validation.py` | 337 | function | `validate` | `files` |
+| Other / unclassified | `core/glossary_v4/worker.py` | 40 | function | `_protected_spans_match` | `spans_re, source: str, restored: str` |
+| Bundle / persistence | `core/glossary_v4/worker.py` | 76 | function | `_cached_engine_bundle` | `root: Snapshot, adapter: str` |
+| Other / unclassified | `core/glossary_v4/worker.py` | 106 | function | `_cached_engine` | `root: Snapshot, adapter: str` |
+| Other / unclassified | `core/glossary_v4/worker.py` | 110 | function | `state_digest` | `text: str` |
+| Other / unclassified | `core/glossary_v4/worker.py` | 115 | class | `Assignment` | `` |
+| Other / unclassified | `core/glossary_v4/worker.py` | 116 | method | `Assignment.__init__` | `self, root: Snapshot, snapshot: dict \| None=None, *, adapter: str=ADAPTER, copy_snapshot: bool=True` |
+| Other / unclassified | `core/glossary_v4/worker.py` | 134 | method | `Assignment._evidence` | `self` |
+| Other / unclassified | `core/glossary_v4/worker.py` | 144 | method | `Assignment.dump_state` | `self` |
+| Other / unclassified | `core/glossary_v4/worker.py` | 159 | method | `Assignment.from_state` | `cls, root: Snapshot, text: str, *, expected_digest: str` |
+| Bundle / persistence | `core/glossary_v4/worker.py` | 178 | method | `Assignment.payload` | `self` |
+| Other / unclassified | `core/glossary_v4/worker.py` | 183 | method | `Assignment.add` | `self, line_id: str \| int, source: str, *, speaker: int \| None=None, unit: int \| None=None, comment_target: int \| None=None, confirmed_mentions: Iterable[int]=(), context: str='dialogue', review_reason: str \| None=None` |
+| Other / unclassified | `core/glossary_v4/worker.py` | 285 | method | `Assignment.finish` | `self, line_id: str \| int, key: str, value: str` |
+| Other / unclassified | `core/glossary_v4/worker.py` | 322 | method | `Assignment.fix_name` | `self, line_id: str \| int, source: str, value: str` |
 | Other / unclassified | `core/inject_workflow.py` | 30 | class | `InjectDestinationInfo` | `` |
 | Other / unclassified | `core/inject_workflow.py` | 38 | class | `OpenDocDescriptor` | `` |
 | Other / unclassified | `core/inject_workflow.py` | 48 | method | `OpenDocDescriptor.type_label` | `self` |
@@ -372,18 +531,18 @@
 | Bundle / persistence | `core/installed_bundles.py` | 102 | function | `_number` | `value` |
 | Bundle / persistence | `core/installed_bundles.py` | 106 | function | `_adv` | `doc` |
 | Bundle / persistence | `core/installed_bundles.py` | 143 | function | `_mono` | `doc, family` |
-| Bundle / persistence | `core/installed_bundles.py` | 167 | function | `hazards` | `text` |
-| Bundle / persistence | `core/installed_bundles.py` | 196 | function | `opened` | `path, family, sid` |
-| Bundle / persistence | `core/installed_bundles.py` | 211 | function | `describe` | `loaded, family, sid, registry=None` |
-| Bundle / persistence | `core/installed_bundles.py` | 246 | function | `inspect_file` | `item, path, registry=None, *, source=None, expected=None` |
-| Bundle / persistence | `core/installed_bundles.py` | 261 | class | `Audit` | `` |
-| Bundle / persistence | `core/installed_bundles.py` | 264 | method | `Audit.__init__` | `self, paths, *, config_path=None, backup_dir=None, progress=print, cancel_event=None, workers=None, resources=None, item_timeout=_resilience.DEFAULT_AUDIT_ITEM_TIMEOUT` |
-| Bundle / persistence | `core/installed_bundles.py` | 294 | method | `Audit.cancelled` | `self` |
-| Bundle / persistence | `core/installed_bundles.py` | 297 | method | `Audit._inventory` | `self, family` |
-| Bundle / persistence | `core/installed_bundles.py` | 317 | method | `Audit.source` | `self, family, sid, inventory=None` |
-| Bundle / persistence | `core/installed_bundles.py` | 325 | method | `Audit.pristine` | `self, item` |
-| Bundle / persistence | `core/installed_bundles.py` | 336 | method | `Audit.candidates` | `self, *, families=None, ids=None, sync_cdn=False, scope=None` |
-| Bundle / persistence | `core/installed_bundles.py` | 390 | method | `Audit.parallel` | `self, items, inspect, *, summary=lambda row: row, timeout_factory=None` |
+| Bundle / persistence | `core/installed_bundles.py` | 168 | function | `hazards` | `text` |
+| Bundle / persistence | `core/installed_bundles.py` | 206 | function | `opened` | `path, family, sid` |
+| Bundle / persistence | `core/installed_bundles.py` | 221 | function | `describe` | `loaded, family, sid, registry=None` |
+| Bundle / persistence | `core/installed_bundles.py` | 256 | function | `inspect_file` | `item, path, registry=None, *, source=None, expected=None` |
+| Bundle / persistence | `core/installed_bundles.py` | 277 | class | `Audit` | `` |
+| Bundle / persistence | `core/installed_bundles.py` | 280 | method | `Audit.__init__` | `self, paths, *, config_path=None, backup_dir=None, progress=print, cancel_event=None, workers=None, resources=None, item_timeout=_resilience.DEFAULT_AUDIT_ITEM_TIMEOUT` |
+| Bundle / persistence | `core/installed_bundles.py` | 310 | method | `Audit.cancelled` | `self` |
+| Bundle / persistence | `core/installed_bundles.py` | 313 | method | `Audit._inventory` | `self, family` |
+| Bundle / persistence | `core/installed_bundles.py` | 333 | method | `Audit.source` | `self, family, sid, inventory=None` |
+| Bundle / persistence | `core/installed_bundles.py` | 341 | method | `Audit.pristine` | `self, item` |
+| Bundle / persistence | `core/installed_bundles.py` | 352 | method | `Audit.candidates` | `self, *, families=None, ids=None, sync_cdn=False, scope=None` |
+| Bundle / persistence | `core/installed_bundles.py` | 406 | method | `Audit.parallel` | `self, items, inspect, *, summary=lambda row: row, timeout_factory=None` |
 | Bundle / persistence | `core/lipsync_others.py` | 78 | class | `UnsupportedLipSyncBundleError` | `` |
 | Bundle / persistence | `core/lipsync_others.py` | 82 | class | `DummyLipSyncBundleError` | `` |
 | Bundle / persistence | `core/lipsync_others.py` | 86 | class | `EmptyLipSyncBundleError` | `` |
@@ -430,81 +589,258 @@
 | AST / serialization | `core/lipsync_others.py` | 479 | method | `LipSyncOthersDocument.replace_box` | `self, box_index: int, snapshot: Union[BoxSnapshot, Mapping[str, Any]]` |
 | Undo / document lifecycle | `core/lipsync_others.py` | 488 | method | `LipSyncOthersDocument.snapshot_state` | `self` |
 | Undo / document lifecycle | `core/lipsync_others.py` | 491 | method | `LipSyncOthersDocument.restore_state` | `self, state: Sequence[Tuple[int, str]]` |
-| Undo / document lifecycle | `core/lipsync_others.py` | 501 | method | `LipSyncOthersDocument.to_typetree` | `self` |
-| Bundle / persistence | `core/lipsync_others.py` | 512 | method | `LipSyncOthersDocument.mark_saved_baseline` | `self, saved_tree: Mapping[str, Any]` |
-| Undo / document lifecycle | `core/lipsync_others.py` | 518 | method | `LipSyncOthersDocument.to_checkpoint_text` | `self` |
-| UI / Tk | `core/lipsync_others.py` | 526 | method | `LipSyncOthersDocument.render_raw_view_lines` | `self, active_box_idx: Optional[int]=None` |
-| Bundle / persistence | `core/lipsync_others.py` | 561 | function | `load_bundle_lipsync_with_fingerprint` | `path: Union[str, Path], *, require_japanese: bool=False, allow_empty: bool=False` |
-| Bundle / persistence | `core/lipsync_others.py` | 600 | function | `load_bundle_lipsync` | `path: Union[str, Path], *, require_japanese: bool=False, allow_empty: bool=False` |
-| Bundle / persistence | `core/lipsync_others.py` | 612 | function | `inspect_lipsync_bundle` | `path: Union[str, Path], *, require_japanese: bool=True` |
-| Bundle / persistence | `core/lipsync_others.py` | 652 | function | `save_bundle_lipsync` | `env: Any, mb_obj: Any, doc: LipSyncOthersDocument, out_path: Union[str, Path], *, backup_dir: Optional[Path]=None, expected_source_sha256: Optional[str]=None` |
+| Undo / document lifecycle | `core/lipsync_others.py` | 503 | method | `LipSyncOthersDocument.to_typetree` | `self` |
+| Bundle / persistence | `core/lipsync_others.py` | 514 | method | `LipSyncOthersDocument.mark_saved_baseline` | `self, saved_tree: Mapping[str, Any]` |
+| Undo / document lifecycle | `core/lipsync_others.py` | 520 | method | `LipSyncOthersDocument.to_checkpoint_text` | `self` |
+| UI / Tk | `core/lipsync_others.py` | 528 | method | `LipSyncOthersDocument.render_raw_view_lines` | `self, active_box_idx: Optional[int]=None` |
+| Bundle / persistence | `core/lipsync_others.py` | 563 | function | `load_bundle_lipsync_with_fingerprint` | `path: Union[str, Path], *, require_japanese: bool=False, allow_empty: bool=False` |
+| Bundle / persistence | `core/lipsync_others.py` | 602 | function | `load_bundle_lipsync` | `path: Union[str, Path], *, require_japanese: bool=False, allow_empty: bool=False` |
+| Bundle / persistence | `core/lipsync_others.py` | 614 | function | `inspect_lipsync_bundle` | `path: Union[str, Path], *, require_japanese: bool=True` |
+| Bundle / persistence | `core/lipsync_others.py` | 654 | function | `save_bundle_lipsync` | `env: Any, mb_obj: Any, doc: LipSyncOthersDocument, out_path: Union[str, Path], *, backup_dir: Optional[Path]=None, expected_source_sha256: Optional[str]=None` |
 | Other / unclassified | `core/logger.py` | 40 | class | `LogEntry` | `` |
 | Other / unclassified | `core/logger.py` | 46 | method | `LogEntry.format_line` | `self` |
 | Other / unclassified | `core/logger.py` | 50 | class | `MisoraLogger` | `` |
 | Other / unclassified | `core/logger.py` | 56 | method | `MisoraLogger.__init__` | `self, log_file_path: Path` |
 | Other / unclassified | `core/logger.py` | 77 | method | `MisoraLogger._start_writer_thread_if_needed` | `self` |
 | Other / unclassified | `core/logger.py` | 89 | method | `MisoraLogger._file_writer_loop` | `self` |
-| Other / unclassified | `core/logger.py` | 109 | method | `MisoraLogger.flush` | `self, timeout: float=1.0` |
-| Other / unclassified | `core/logger.py` | 122 | method | `MisoraLogger.close` | `self, timeout: float=2.0` |
-| Other / unclassified | `core/logger.py` | 194 | method | `MisoraLogger.configure` | `self, *, level_name: Optional[str]=None, log_to_file: Optional[bool]=None, categories: Optional[Dict[str, bool]]=None, log_file_path: Optional[Path]=None` |
-| Other / unclassified | `core/logger.py` | 219 | method | `MisoraLogger.get_config_snapshot` | `self` |
-| Other / unclassified | `core/logger.py` | 227 | method | `MisoraLogger.is_category_enabled` | `self, category: str` |
-| Other / unclassified | `core/logger.py` | 232 | method | `MisoraLogger.log` | `self, level: str, category: str, message: str` |
-| Other / unclassified | `core/logger.py` | 274 | method | `MisoraLogger._write_entry_to_file` | `self, entry: LogEntry` |
-| Other / unclassified | `core/logger.py` | 298 | method | `MisoraLogger.debug` | `self, category: str, message: str` |
-| Other / unclassified | `core/logger.py` | 301 | method | `MisoraLogger.info` | `self, category: str, message: str` |
-| Other / unclassified | `core/logger.py` | 304 | method | `MisoraLogger.warning` | `self, category: str, message: str` |
-| Other / unclassified | `core/logger.py` | 307 | method | `MisoraLogger.error` | `self, category: str, message: str` |
-| Other / unclassified | `core/logger.py` | 310 | method | `MisoraLogger.exception` | `self, message: str, exc: Optional[BaseException]=None` |
-| Other / unclassified | `core/logger.py` | 318 | method | `MisoraLogger.drain_ui_entries` | `self` |
-| Other / unclassified | `core/logger.py` | 327 | method | `MisoraLogger.get_history` | `self` |
-| Other / unclassified | `core/logger.py` | 331 | method | `MisoraLogger.clear_history` | `self` |
-| Other / unclassified | `core/logger.py` | 336 | method | `MisoraLogger.clear_log_file` | `self` |
-| Other / unclassified | `core/monobehaviour_io.py` | 42 | class | `MonoBehaviourNotFoundError` | `` |
-| Other / unclassified | `core/monobehaviour_io.py` | 49 | function | `_node_attr` | `node: Any, *names: str` |
-| Other / unclassified | `core/monobehaviour_io.py` | 61 | function | `_top_level_field_names` | `node: Any` |
-| Other / unclassified | `core/monobehaviour_io.py` | 94 | function | `has_embedded_game_typetree` | `obj: Any` |
-| Other / unclassified | `core/monobehaviour_io.py` | 106 | function | `read_monobehaviour_header_safe` | `obj: Any` |
-| Other / unclassified | `core/monobehaviour_io.py` | 117 | function | `read_monoscript_metadata` | `mb_obj: Any, *, head: Any=None` |
-| Other / unclassified | `core/monobehaviour_io.py` | 154 | function | `validate_finite_typetree` | `value: Any, *, path: str='$'` |
-| Bundle / persistence | `core/monobehaviour_io.py` | 176 | function | `load_unity_env_with_fingerprint` | `path: Union[str, Path]` |
-| Other / unclassified | `core/monobehaviour_io.py` | 194 | function | `find_unique_monobehaviour` | `env: Any, *, namespace: str, class_name: str, bundle_name: str=''` |
-| Other / unclassified | `core/monobehaviour_io.py` | 243 | function | `_rollback_target` | `mb_obj: Any, orig_raw: bytes, original_tree: Optional[Dict[str, Any]]` |
-| Other / unclassified | `core/monobehaviour_io.py` | 257 | function | `_find_check_target` | `env_check: Any, target_key: Any, target_path_id: Any` |
-| Bundle / persistence | `core/monobehaviour_io.py` | 267 | function | `save_monobehaviour_typetree` | `env: Any, mb_obj: Any, patched_tree: Dict[str, Any], out_path: Union[str, Path], *, original_tree: Optional[Dict[str, Any]]=None, expected_script: Optional[Tuple[str, str]]=None, verify_tree_fn: Optional[VerifyTreeFn]=None, backup_dir: Optional[Path]=None, expected_source_sha256: Optional[str]=None, verify_raw_noop: bool=False` |
-| MTL / network | `core/mtl_engine.py` | 50 | function | `_engine_ids` | `value: Any` |
-| MTL / network | `core/mtl_engine.py` | 56 | function | `normalize_display_names` | `names: Any` |
-| MTL / network | `core/mtl_engine.py` | 72 | function | `_url_origin` | `url: str` |
-| MTL / network | `core/mtl_engine.py` | 83 | class | `_SafeRedirectHandler` | `` |
-| MTL / network | `core/mtl_engine.py` | 86 | method | `_SafeRedirectHandler.__init__` | `self, validator: Optional[Callable[[urllib.request.Request, str], None]]=None` |
-| MTL / network | `core/mtl_engine.py` | 90 | method | `_SafeRedirectHandler.redirect_request` | `self, req, fp, code, msg, headers, newurl` |
-| MTL / network | `core/mtl_engine.py` | 115 | function | `_open_url_safe` | `req: urllib.request.Request, *, timeout: float, ssl_ctx: ssl.SSLContext, validator: Optional[Callable[[urllib.request.Request, str], None]]=None` |
-| MTL / network | `core/mtl_engine.py` | 132 | function | `_call_with_supported_kwargs` | `fn: Callable[..., Any], *args: Any, **kwargs: Any` |
-| MTL / network | `core/mtl_engine.py` | 144 | function | `_get_app_version` | `` |
-| MTL / network | `core/mtl_engine.py` | 165 | function | `_get_shared_ssl_context` | `` |
-| MTL / network | `core/mtl_engine.py` | 175 | function | `_validate_llm_endpoint_url` | `base_url: str, api_key: str` |
-| MTL / network | `core/mtl_engine.py` | 212 | class | `MTLConfig` | `` |
-| MTL / network | `core/mtl_engine.py` | 249 | method | `MTLConfig.__setattr__` | `self, name, value` |
-| MTL / network | `core/mtl_engine.py` | 256 | method | `MTLConfig.to_dict` | `self, secure: bool=False` |
-| MTL / network | `core/mtl_engine.py` | 308 | method | `MTLConfig.from_dict` | `cls, data: Dict[str, Any]` |
-| MTL / network | `core/mtl_engine.py` | 360 | class | `MTLEngine` | `` |
-| MTL / network | `core/mtl_engine.py` | 366 | method | `MTLEngine.__init__` | `self, config: Optional[MTLConfig]=None, *, plugin_runtime: Optional[OfflinePluginRuntime]=None` |
-| MTL / network | `core/mtl_engine.py` | 377 | method | `MTLEngine.translate` | `self, text: str, config: Optional[MTLConfig]=None, xuat_cache: Optional[Any]=None, *, cancel_event: Optional[threading.Event]=None, plugin_runtime: Optional[OfflinePluginRuntime]=None` |
-| MTL / network | `core/mtl_engine.py` | 457 | method | `MTLEngine._translate_google` | `self, text: str, cfg: MTLConfig` |
-| MTL / network | `core/mtl_engine.py` | 497 | method | `MTLEngine._translate_deepl` | `self, text: str, cfg: MTLConfig` |
-| MTL / network | `core/mtl_engine.py` | 536 | method | `MTLEngine._translate_local` | `self, text: str, cfg: MTLConfig` |
-| MTL / network | `core/mtl_engine.py` | 547 | method | `MTLEngine._translate_llm` | `self, text: str, cfg: MTLConfig` |
-| MTL / network | `core/mtl_engine.py` | 589 | method | `MTLEngine._test_deepl_usage` | `self, cfg: MTLConfig` |
-| MTL / network | `core/mtl_engine.py` | 617 | method | `MTLEngine.test_connection` | `self, config: Optional[MTLConfig]=None, xuat_cache: Optional[Any]=None, *, cancel_event: Optional[threading.Event]=None, plugin_runtime: Optional[OfflinePluginRuntime]=None` |
-| MTL / network | `core/mtl_engine.py` | 687 | function | `translate_async` | `text: str, config: MTLConfig, on_success: Optional[Callable[[str], None]]=None, on_error: Optional[Callable[[str], None]]=None, xuat_cache: Optional[Dict[str, str]]=None, *, out_queue: Optional[queue.Queue]=None, metadata: Optional[Any]=None, cancel_event: Optional[threading.Event]=None, plugin_runtime: Optional[OfflinePluginRuntime]=None, on_cancel: Optional[Callable[[], None]]=None` |
-| NGUI / CSIF | `core/ngui_tags.py` | 68 | function | `normalize_gradient_syntax` | `text: str` |
-| NGUI / CSIF | `core/ngui_tags.py` | 79 | function | `strip_tags` | `text: str` |
-| NGUI / CSIF | `core/ngui_tags.py` | 94 | function | `get_rendered_length` | `text: str` |
-| NGUI / CSIF | `core/ngui_tags.py` | 104 | function | `measure_line_lengths` | `text: str` |
-| NGUI / CSIF | `core/ngui_tags.py` | 121 | class | `TagMasker` | `` |
-| NGUI / CSIF | `core/ngui_tags.py` | 144 | method | `TagMasker.mask` | `cls, text: str` |
-| NGUI / CSIF | `core/ngui_tags.py` | 169 | method | `TagMasker._validate_pairs` | `cls, order: List[str], tag_map: Mapping[str, str]` |
-| NGUI / CSIF | `core/ngui_tags.py` | 199 | method | `TagMasker.unmask` | `cls, text: str, tag_map: Mapping[str, str], *, strict: bool=False` |
+| AST / serialization | `core/logger.py` | 110 | method | `MisoraLogger._record_drop` | `self` |
+| Other / unclassified | `core/logger.py` | 114 | method | `MisoraLogger.flush` | `self, timeout: float=1.0` |
+| Other / unclassified | `core/logger.py` | 127 | method | `MisoraLogger.close` | `self, timeout: float=2.0` |
+| Other / unclassified | `core/logger.py` | 154 | method | `MisoraLogger.configure` | `self, *, level_name: Optional[str]=None, log_to_file: Optional[bool]=None, categories: Optional[Dict[str, bool]]=None, log_file_path: Optional[Path]=None` |
+| Other / unclassified | `core/logger.py` | 179 | method | `MisoraLogger.get_config_snapshot` | `self` |
+| Other / unclassified | `core/logger.py` | 187 | method | `MisoraLogger.is_category_enabled` | `self, category: str` |
+| Other / unclassified | `core/logger.py` | 192 | method | `MisoraLogger.log` | `self, level: str, category: str, message: str` |
+| Other / unclassified | `core/logger.py` | 236 | method | `MisoraLogger._write_entry_to_file` | `self, entry: LogEntry` |
+| Other / unclassified | `core/logger.py` | 261 | method | `MisoraLogger.debug` | `self, category: str, message: str` |
+| Other / unclassified | `core/logger.py` | 264 | method | `MisoraLogger.info` | `self, category: str, message: str` |
+| Other / unclassified | `core/logger.py` | 267 | method | `MisoraLogger.warning` | `self, category: str, message: str` |
+| Other / unclassified | `core/logger.py` | 270 | method | `MisoraLogger.error` | `self, category: str, message: str` |
+| Other / unclassified | `core/logger.py` | 273 | method | `MisoraLogger.exception` | `self, message: str, exc: Optional[BaseException]=None` |
+| Other / unclassified | `core/logger.py` | 281 | method | `MisoraLogger.drain_ui_entries` | `self` |
+| Other / unclassified | `core/logger.py` | 290 | method | `MisoraLogger.get_history` | `self` |
+| Other / unclassified | `core/logger.py` | 294 | method | `MisoraLogger.clear_history` | `self` |
+| Other / unclassified | `core/logger.py` | 299 | method | `MisoraLogger.clear_log_file` | `self` |
+| Other / unclassified | `core/mecab/config.py` | 51 | function | `canonical_mecab_identity` | `exe_path: str, dic_dir: str=''` |
+| Other / unclassified | `core/mecab/config.py` | 69 | class | `MecabConfig` | `` |
+| Other / unclassified | `core/mecab/config.py` | 83 | method | `MecabConfig.current_identity` | `self` |
+| Other / unclassified | `core/mecab/config.py` | 87 | method | `MecabConfig.is_exe_trusted` | `self` |
+| Other / unclassified | `core/mecab/config.py` | 92 | method | `MecabConfig.config_signature` | `self` |
+| Other / unclassified | `core/mecab/config.py` | 105 | method | `MecabConfig.from_dict` | `cls, data: Any` |
+| Other / unclassified | `core/mecab/config.py` | 154 | method | `MecabConfig.to_dict` | `self` |
+| Other / unclassified | `core/mecab/config.py` | 174 | class | `MecabToken` | `` |
+| Other / unclassified | `core/mecab/config.py` | 186 | class | `MecabResult` | `` |
+| Other / unclassified | `core/mecab/formatter.py` | 86 | function | `_is_ws_or_ctrl` | `ch: str` |
+| Other / unclassified | `core/mecab/formatter.py` | 90 | function | `_split_line_ws_and_plain` | `segment: str, out: List[Tuple[str, str]]` |
+| Other / unclassified | `core/mecab/formatter.py` | 105 | function | `_emit_with_eol_split` | `chunk: str, kind: str, out: List[Tuple[str, str]]` |
+| Other / unclassified | `core/mecab/formatter.py` | 127 | function | `split_protected_spans` | `text: str` |
+| Other / unclassified | `core/mecab/formatter.py` | 150 | function | `split_cp932_encodable` | `text: str` |
+| Other / unclassified | `core/mecab/formatter.py` | 154 | function | `split_encodable` | `text: str, charset: str` |
+| Other / unclassified | `core/mecab/formatter.py` | 187 | function | `chunk_plain_run` | `text: str, charset: str='utf-8', max_bytes: int=MAX_CHUNK_BYTES` |
+| AST / serialization | `core/mecab/formatter.py` | 229 | function | `parse_feature_csv` | `feature_str: str` |
+| Other / unclassified | `core/mecab/formatter.py` | 239 | function | `extract_reading_from_features` | `features: Sequence[str], *, named_kana: Optional[str]=None` |
+| Other / unclassified | `core/mecab/formatter.py` | 276 | function | `align_surface_tokens` | `plain_chunk: str, raw_tokens: Sequence[Tuple[str, str]]` |
+| Other / unclassified | `core/mecab/formatter.py` | 312 | function | `katakana_to_hiragana` | `text: str` |
+| Other / unclassified | `core/mecab/formatter.py` | 326 | function | `hiragana_to_katakana` | `text: str` |
+| Other / unclassified | `core/mecab/formatter.py` | 340 | function | `_to_hira_units` | `text: str` |
+| Other / unclassified | `core/mecab/formatter.py` | 358 | function | `kana_to_hepburn` | `text: str` |
+| Other / unclassified | `core/mecab/formatter.py` | 416 | function | `convert_reading` | `reading: str, target: str` |
+| Other / unclassified | `core/mecab/formatter.py` | 430 | function | `split_okurigana_token` | `surface: str, reading: str, reading_target: str` |
+| Other / unclassified | `core/mecab/formatter.py` | 482 | function | `_format_word` | `surface: str, reading: str, target: str, scope: str` |
+| Other / unclassified | `core/mecab/formatter.py` | 494 | function | `format_inline_tokens` | `tokens: Sequence[MecabToken], reading_target: str=''` |
+| Other / unclassified | `core/mecab/formatter.py` | 506 | function | `format_mecab_text` | `text: str, tokenize_line_fn: Callable[[str], Sequence[Tuple[str, str]]], *, reading_target: str='hiragana', wakati: bool=False, ruby_scope: str='kanji_only', charset: str='utf-8', backend_used: str=''` |
+| Other / unclassified | `core/mecab/python_backend.py` | 18 | function | `detect_python_backend` | `` |
+| Other / unclassified | `core/mecab/python_backend.py` | 33 | class | `PythonMecabBackend` | `` |
+| Other / unclassified | `core/mecab/python_backend.py` | 36 | method | `PythonMecabBackend.__init__` | `self` |
+| NGUI / CSIF | `core/mecab/python_backend.py` | 42 | method | `PythonMecabBackend._ensure_tagger_locked` | `self` |
+| Other / unclassified | `core/mecab/python_backend.py` | 76 | method | `PythonMecabBackend.tokenize_line` | `self, line: str` |
+| Other / unclassified | `core/mecab/python_backend.py` | 121 | method | `PythonMecabBackend.shutdown` | `self` |
+| Other / unclassified | `core/mecab/runtime.py` | 32 | class | `_SpawnHoldActiveError` | `` |
+| Other / unclassified | `core/mecab/runtime.py` | 36 | class | `MecabRuntime` | `` |
+| Other / unclassified | `core/mecab/runtime.py` | 39 | method | `MecabRuntime.__init__` | `self, config: Optional[MecabConfig]=None, *, supervisor: Optional[MecabSupervisor]=None, python_backend: Optional[PythonMecabBackend]=None, cache_size: int=MAX_LRU_CACHE_SIZE` |
+| Other / unclassified | `core/mecab/runtime.py` | 84 | method | `MecabRuntime.config` | `self` |
+| Other / unclassified | `core/mecab/runtime.py` | 89 | method | `MecabRuntime.config_epoch` | `self` |
+| Other / unclassified | `core/mecab/runtime.py` | 94 | method | `MecabRuntime.dispatch_epoch` | `self` |
+| Other / unclassified | `core/mecab/runtime.py` | 99 | method | `MecabRuntime.config_signature` | `self` |
+| Other / unclassified | `core/mecab/runtime.py` | 103 | method | `MecabRuntime.sync_from_config` | `self, cfg: Optional[MecabConfig]` |
+| Other / unclassified | `core/mecab/runtime.py` | 141 | method | `MecabRuntime.set_spawn_hold` | `self, token: object, held: bool` |
+| Other / unclassified | `core/mecab/runtime.py` | 157 | method | `MecabRuntime.require_exe_consent` | `self, expected_identity: Optional[str]=None` |
+| Other / unclassified | `core/mecab/runtime.py` | 177 | method | `MecabRuntime._detect_python_backend_locked` | `self` |
+| Other / unclassified | `core/mecab/runtime.py` | 183 | method | `MecabRuntime._resolve_backend_locked` | `self` |
+| Other / unclassified | `core/mecab/runtime.py` | 214 | method | `MecabRuntime._cache_key_for_locked` | `self, text: str, resolved_backend: str, reading_target: str, *, wakati: Optional[bool]=None, ruby_scope: Optional[str]=None, exe_identity: str='', probed_dic: str='', probed_charset: str=''` |
+| Other / unclassified | `core/mecab/runtime.py` | 240 | method | `MecabRuntime.get_cached` | `self, text: str` |
+| Other / unclassified | `core/mecab/runtime.py` | 269 | method | `MecabRuntime._put_cached_locked` | `self, key: Tuple[Any, ...], result: MecabResult` |
+| AST / serialization | `core/mecab/runtime.py` | 275 | method | `MecabRuntime._record_probe_metadata_locked` | `self, exe_ident: str, meta: MecabProbeMetadata` |
+| Other / unclassified | `core/mecab/runtime.py` | 287 | method | `MecabRuntime._check_job_active` | `self, cancel_event: Optional[threading.Event], expected_stop_epoch: Optional[int]` |
+| Other / unclassified | `core/mecab/runtime.py` | 300 | method | `MecabRuntime._tokenize_sync_internal` | `self, text: str, *, cancel_event: Optional[threading.Event]=None, expected_stop_epoch: Optional[int]=None` |
+| Other / unclassified | `core/mecab/runtime.py` | 431 | method | `MecabRuntime._ensure_worker_started_locked` | `self` |
+| Other / unclassified | `core/mecab/runtime.py` | 440 | method | `MecabRuntime.request_async` | `self, slot_key: str, text: str, callback: Callable[[MecabResult], None]` |
+| Other / unclassified | `core/mecab/runtime.py` | 462 | method | `MecabRuntime._worker_loop` | `self` |
+| Other / unclassified | `core/mecab/runtime.py` | 551 | method | `MecabRuntime.has_pending_work` | `self` |
+| Other / unclassified | `core/mecab/runtime.py` | 556 | method | `MecabRuntime.drain_completed` | `self` |
+| Other / unclassified | `core/mecab/runtime.py` | 566 | method | `MecabRuntime.stop_worker` | `self, reason: str=''` |
+| Other / unclassified | `core/mecab/runtime.py` | 577 | method | `MecabRuntime.test_configuration` | `self, cancel_event: Optional[threading.Event]=None` |
+| Other / unclassified | `core/mecab/runtime.py` | 609 | method | `MecabRuntime.shutdown` | `self` |
+| Other / unclassified | `core/mecab/supervisor.py` | 61 | class | `RequestCancelledError` | `` |
+| Other / unclassified | `core/mecab/supervisor.py` | 66 | class | `MecabProbeMetadata` | `` |
+| Other / unclassified | `core/mecab/supervisor.py` | 74 | function | `normalize_mecab_charset` | `raw_charset: str` |
+| Other / unclassified | `core/mecab/supervisor.py` | 86 | function | `_split_raw_path_parts` | `raw_str: str` |
+| Other / unclassified | `core/mecab/supervisor.py` | 103 | function | `_validate_win32_local_drive_path` | `raw_str: str, label: str` |
+| AST / serialization | `core/mecab/supervisor.py` | 116 | function | `validate_raw_user_path_no_reparse` | `raw_path: str \| Path, label: str` |
+| AST / serialization | `core/mecab/supervisor.py` | 148 | function | `validate_resolved_path_with_dotdot_no_reparse` | `raw_path: str \| Path, label: str` |
+| AST / serialization | `core/mecab/supervisor.py` | 201 | function | `inspect_pe_binary` | `path: Path, *, expect_dll: bool, require_cui: bool` |
+| Other / unclassified | `core/mecab/supervisor.py` | 209 | function | `validate_mecab_paths` | `exe_path: str, dic_dir: str=''` |
+| AST / serialization | `core/mecab/supervisor.py` | 260 | function | `parse_probe_output` | `raw_lines: List[bytes], exit_code: Optional[int], stderr_tail: str=''` |
+| Other / unclassified | `core/mecab/supervisor.py` | 335 | class | `_WorkerHandle` | `` |
+| Other / unclassified | `core/mecab/supervisor.py` | 342 | method | `_WorkerHandle.__init__` | `self, *, generation: int, identity: str, stdin_file: Optional[Any], stdout_file: Any, stderr_file: Optional[Any], kill_fn: Callable[[], None], wait_exit_fn: Optional[Callable[..., Optional[int]]]=None, charset: str='utf-8', effective_dic_identity: str='', name_prefix: str='MisoraMecab'` |
+| Other / unclassified | `core/mecab/supervisor.py` | 387 | method | `_WorkerHandle._read_stdout_loop` | `self` |
+| Other / unclassified | `core/mecab/supervisor.py` | 427 | method | `_WorkerHandle._read_stderr_loop` | `self` |
+| Other / unclassified | `core/mecab/supervisor.py` | 450 | method | `_WorkerHandle.get_stderr_tail` | `self` |
+| Other / unclassified | `core/mecab/supervisor.py` | 455 | method | `_WorkerHandle.close_stdin` | `self` |
+| Other / unclassified | `core/mecab/supervisor.py` | 464 | method | `_WorkerHandle.wait_exit` | `self, timeout_sec: float, cancel_event: Optional[threading.Event]=None` |
+| Other / unclassified | `core/mecab/supervisor.py` | 476 | method | `_WorkerHandle.terminate` | `self, *, join_timeout: float=0.0` |
+| Other / unclassified | `core/mecab/supervisor.py` | 495 | function | `_spawn_win32_process` | `generation: int, exe_p: Path, argv: List[str], identity: str, *, charset: str='utf-8', effective_dic_identity: str='', close_stdin_immediately: bool=False, name_prefix: str='MisoraMecab'` |
+| Other / unclassified | `core/mecab/supervisor.py` | 554 | function | `_spawn_win32_mecab_worker` | `generation: int, exe_p: Path, dic_p: Optional[Path], rc_arg: str, identity: str, probe_meta: MecabProbeMetadata` |
+| Other / unclassified | `core/mecab/supervisor.py` | 578 | function | `_spawn_win32_mecab_probe` | `generation: int, exe_p: Path, dic_p: Optional[Path], rc_arg: str, identity: str` |
+| Other / unclassified | `core/mecab/supervisor.py` | 599 | class | `MecabSupervisor` | `` |
+| Other / unclassified | `core/mecab/supervisor.py` | 602 | method | `MecabSupervisor.__init__` | `self, *, idle_timeout_sec: float=DEFAULT_IDLE_TIMEOUT_SEC, spawner: Optional[Callable[..., _WorkerHandle]]=None, prober: Optional[Callable[..., MecabProbeMetadata]]=None` |
+| Other / unclassified | `core/mecab/supervisor.py` | 622 | method | `MecabSupervisor._cancel_idle_timer_locked` | `self` |
+| Other / unclassified | `core/mecab/supervisor.py` | 632 | method | `MecabSupervisor._arm_idle_timer_locked` | `self` |
+| Other / unclassified | `core/mecab/supervisor.py` | 643 | method | `MecabSupervisor._on_idle_timeout` | `self, gen: int, seq: int` |
+| Other / unclassified | `core/mecab/supervisor.py` | 654 | method | `MecabSupervisor._detach_active_locked` | `self` |
+| Other / unclassified | `core/mecab/supervisor.py` | 663 | method | `MecabSupervisor.stop_worker` | `self, reason: str=''` |
+| Other / unclassified | `core/mecab/supervisor.py` | 673 | method | `MecabSupervisor.shutdown` | `self` |
+| Other / unclassified | `core/mecab/supervisor.py` | 684 | method | `MecabSupervisor._acquire_slot` | `self, cancel_event: Optional[threading.Event], deadline: float` |
+| Other / unclassified | `core/mecab/supervisor.py` | 709 | method | `MecabSupervisor._release_slot` | `self` |
+| Other / unclassified | `core/mecab/supervisor.py` | 715 | method | `MecabSupervisor._run_probe_locked_slot` | `self, exe_path: str, dic_dir: str, *, consent_checker: Callable[[], None], cancel_event: Optional[threading.Event], timeout_sec: float=DEFAULT_PROBE_TIMEOUT_SEC` |
+| XUAT / text IO | `core/mecab/supervisor.py` | 799 | method | `MecabSupervisor.probe_dictionary_metadata` | `self, exe_path: str, dic_dir: str='', *, consent_checker: Callable[[], None], cancel_event: Optional[threading.Event]=None, timeout_sec: float=DEFAULT_PROBE_TIMEOUT_SEC` |
+| Other / unclassified | `core/mecab/supervisor.py` | 823 | method | `MecabSupervisor._ensure_worker_in_slot` | `self, exe_path: str, dic_dir: str, *, consent_checker: Callable[[], None], cancel_event: Optional[threading.Event], deadline: float` |
+| Other / unclassified | `core/mecab/supervisor.py` | 889 | method | `MecabSupervisor.ensure_worker_ready` | `self, exe_path: str, dic_dir: str='', *, consent_checker: Callable[[], None], cancel_event: Optional[threading.Event]=None, timeout_sec: float=DEFAULT_COLD_TIMEOUT_SEC` |
+| Other / unclassified | `core/mecab/supervisor.py` | 917 | method | `MecabSupervisor._evict_worker` | `self, worker: _WorkerHandle` |
+| Other / unclassified | `core/mecab/supervisor.py` | 924 | method | `MecabSupervisor.tokenize_line` | `self, line: str, exe_path: str, dic_dir: str='', *, consent_checker: Callable[[], None], cancel_event: Optional[threading.Event]=None, timeout_sec: Optional[float]=None` |
+| Other / unclassified | `core/monobehaviour_io.py` | 39 | class | `MonoBehaviourNotFoundError` | `` |
+| Other / unclassified | `core/monobehaviour_io.py` | 46 | function | `_node_attr` | `node: Any, *names: str` |
+| Other / unclassified | `core/monobehaviour_io.py` | 58 | function | `_top_level_field_names` | `node: Any` |
+| Other / unclassified | `core/monobehaviour_io.py` | 91 | function | `has_embedded_game_typetree` | `obj: Any` |
+| Other / unclassified | `core/monobehaviour_io.py` | 103 | function | `read_monobehaviour_header_safe` | `obj: Any` |
+| Other / unclassified | `core/monobehaviour_io.py` | 114 | function | `read_monoscript_metadata` | `mb_obj: Any, *, head: Any=None` |
+| Other / unclassified | `core/monobehaviour_io.py` | 151 | function | `validate_finite_typetree` | `value: Any, *, path: str='$'` |
+| Bundle / persistence | `core/monobehaviour_io.py` | 173 | function | `load_unity_env_with_fingerprint` | `path: Union[str, Path]` |
+| Other / unclassified | `core/monobehaviour_io.py` | 191 | function | `find_unique_monobehaviour` | `env: Any, *, namespace: str, class_name: str, bundle_name: str=''` |
+| Other / unclassified | `core/monobehaviour_io.py` | 240 | function | `_rollback_target` | `mb_obj: Any, orig_raw: bytes, original_tree: Optional[Dict[str, Any]]` |
+| Bundle / persistence | `core/monobehaviour_io.py` | 254 | function | `save_monobehaviour_typetree` | `env: Any, mb_obj: Any, patched_tree: Dict[str, Any], out_path: Union[str, Path], *, original_tree: Optional[Dict[str, Any]]=None, expected_script: Optional[Tuple[str, str]]=None, verify_tree_fn: Optional[VerifyTreeFn]=None, backup_dir: Optional[Path]=None, expected_source_sha256: Optional[str]=None, verify_raw_noop: bool=False` |
+| MTL / network | `core/mtl_engine.py` | 52 | function | `_engine_ids` | `value: Any` |
+| MTL / network | `core/mtl_engine.py` | 58 | function | `normalize_display_names` | `names: Any` |
+| MTL / network | `core/mtl_engine.py` | 74 | function | `_url_origin` | `url: str` |
+| MTL / network | `core/mtl_engine.py` | 85 | class | `_SafeRedirectHandler` | `` |
+| MTL / network | `core/mtl_engine.py` | 88 | method | `_SafeRedirectHandler.__init__` | `self, validator: Optional[Callable[[urllib.request.Request, str], None]]=None` |
+| MTL / network | `core/mtl_engine.py` | 92 | method | `_SafeRedirectHandler.redirect_request` | `self, req, fp, code, msg, headers, newurl` |
+| MTL / network | `core/mtl_engine.py` | 117 | function | `_open_url_safe` | `req: urllib.request.Request, *, timeout: float, ssl_ctx: ssl.SSLContext, validator: Optional[Callable[[urllib.request.Request, str], None]]=None` |
+| MTL / network | `core/mtl_engine.py` | 134 | function | `_call_with_supported_kwargs` | `fn: Callable[..., Any], *args: Any, **kwargs: Any` |
+| MTL / network | `core/mtl_engine.py` | 146 | function | `_get_app_version` | `` |
+| MTL / network | `core/mtl_engine.py` | 167 | function | `_get_shared_ssl_context` | `` |
+| MTL / network | `core/mtl_engine.py` | 177 | function | `_require_resolved` | `key: str` |
+| MTL / network | `core/mtl_engine.py` | 182 | function | `_validate_llm_endpoint_url` | `base_url: str, api_key: str` |
+| MTL / network | `core/mtl_engine.py` | 225 | class | `MTLConfig` | `` |
+| MTL / network | `core/mtl_engine.py` | 262 | method | `MTLConfig.__setattr__` | `self, name, value` |
+| MTL / network | `core/mtl_engine.py` | 269 | method | `MTLConfig.to_dict` | `self, secure: bool=False` |
+| MTL / network | `core/mtl_engine.py` | 321 | method | `MTLConfig.from_dict` | `cls, data: Dict[str, Any]` |
+| MTL / network | `core/mtl_engine.py` | 376 | class | `MTLEngine` | `` |
+| MTL / network | `core/mtl_engine.py` | 382 | method | `MTLEngine.__init__` | `self, config: Optional[MTLConfig]=None, *, plugin_runtime: Optional[OfflinePluginRuntime]=None` |
+| MTL / network | `core/mtl_engine.py` | 393 | method | `MTLEngine.translate` | `self, text: str, config: Optional[MTLConfig]=None, xuat_cache: Optional[Any]=None, *, cancel_event: Optional[threading.Event]=None, plugin_runtime: Optional[OfflinePluginRuntime]=None` |
+| MTL / network | `core/mtl_engine.py` | 476 | method | `MTLEngine._translate_google` | `self, text: str, cfg: MTLConfig` |
+| MTL / network | `core/mtl_engine.py` | 516 | method | `MTLEngine._translate_deepl` | `self, text: str, cfg: MTLConfig` |
+| MTL / network | `core/mtl_engine.py` | 556 | method | `MTLEngine._translate_local` | `self, text: str, cfg: MTLConfig` |
+| MTL / network | `core/mtl_engine.py` | 567 | method | `MTLEngine._translate_llm` | `self, text: str, cfg: MTLConfig` |
+| MTL / network | `core/mtl_engine.py` | 609 | method | `MTLEngine._test_deepl_usage` | `self, cfg: MTLConfig` |
+| MTL / network | `core/mtl_engine.py` | 639 | method | `MTLEngine.test_connection` | `self, config: Optional[MTLConfig]=None, xuat_cache: Optional[Any]=None, *, cancel_event: Optional[threading.Event]=None, plugin_runtime: Optional[OfflinePluginRuntime]=None` |
+| MTL / network | `core/mtl_engine.py` | 709 | function | `translate_async` | `text: str, config: MTLConfig, on_success: Optional[Callable[[str], None]]=None, on_error: Optional[Callable[[str], None]]=None, xuat_cache: Optional[Dict[str, str]]=None, *, out_queue: Optional[queue.Queue]=None, metadata: Optional[Any]=None, cancel_event: Optional[threading.Event]=None, plugin_runtime: Optional[OfflinePluginRuntime]=None, on_cancel: Optional[Callable[[], None]]=None` |
+| MTL / network | `core/mtl_plugins/__init__.py` | 36 | function | `credential_name` | `name: str` |
+| MTL / network | `core/mtl_plugins/__init__.py` | 43 | function | `checked_seconds` | `value: float, *, allow_zero: bool=False` |
+| MTL / network | `core/mtl_plugins/__init__.py` | 51 | function | `scrub_secrets` | `text: str, known_secrets: Iterable[str]=()` |
+| MTL / network | `core/mtl_plugins/__init__.py` | 72 | function | `canonical_atlas_identity` | `python32_path: str, dll_dir: str` |
+| MTL / network | `core/mtl_plugins/__init__.py` | 83 | function | `canonical_cli_identity` | `exe, args, protocol` |
+| MTL / network | `core/mtl_plugins/__init__.py` | 88 | function | `_trusted_cli` | `cfg` |
+| MTL / network | `core/mtl_plugins/__init__.py` | 97 | class | `OfflinePluginRuntime` | `` |
+| MTL / network | `core/mtl_plugins/__init__.py` | 100 | method | `OfflinePluginRuntime.__init__` | `self, config: Optional[Any]=None, *, atlas_supervisor: Optional[Any]=None` |
+| MTL / network | `core/mtl_plugins/__init__.py` | 117 | method | `OfflinePluginRuntime.sync_from_config` | `self, cfg: Any` |
+| MTL / network | `core/mtl_plugins/__init__.py` | 153 | method | `OfflinePluginRuntime.require_consent` | `self, engine_id: str, cfg: Any` |
+| MTL / network | `core/mtl_plugins/__init__.py` | 217 | method | `OfflinePluginRuntime.shutdown` | `self` |
+| MTL / network | `core/mtl_plugins/__init__.py` | 231 | function | `get_offline_plugin` | `engine_id: str` |
+| MTL / network | `core/mtl_plugins/atlas_plugin.py` | 34 | function | `_normalize_cp932_input` | `text: str` |
+| MTL / network | `core/mtl_plugins/atlas_plugin.py` | 48 | function | `_has_translatable_letters` | `text: str` |
+| MTL / network | `core/mtl_plugins/atlas_plugin.py` | 52 | function | `translate` | `text: str, cfg: Any, *, plugin_runtime: Optional[OfflinePluginRuntime], cancel_event: Optional[threading.Event]=None, expected_markers: Optional[Tuple[str, ...]]=None` |
+| MTL / network | `core/mtl_plugins/atlas_supervisor.py` | 48 | class | `RequestCancelledError` | `` |
+| MTL / network | `core/mtl_plugins/atlas_supervisor.py` | 52 | class | `_AtlasApplicationError` | `` |
+| AST / serialization | `core/mtl_plugins/atlas_supervisor.py` | 56 | function | `validate_no_reparse_points` | `path: Path, label: str` |
+| MTL / network | `core/mtl_plugins/atlas_supervisor.py` | 68 | function | `inspect_pe32_x86` | `path: Path, *, expect_dll: bool, require_cui: bool=False` |
+| MTL / network | `core/mtl_plugins/atlas_supervisor.py` | 76 | function | `validate_atlas_paths` | `python32_path: str, dll_dir: str` |
+| MTL / network | `core/mtl_plugins/atlas_supervisor.py` | 102 | class | `_WorkerHandle` | `` |
+| MTL / network | `core/mtl_plugins/atlas_supervisor.py` | 105 | method | `_WorkerHandle.__init__` | `self, *, generation: int, identity: str, stdin_file: Any, stdout_file: Any, stderr_file: Optional[Any], kill_fn: Callable[[], None]` |
+| MTL / network | `core/mtl_plugins/atlas_supervisor.py` | 142 | method | `_WorkerHandle._read_stdout_loop` | `self` |
+| MTL / network | `core/mtl_plugins/atlas_supervisor.py` | 161 | method | `_WorkerHandle._read_stderr_loop` | `self` |
+| MTL / network | `core/mtl_plugins/atlas_supervisor.py` | 184 | method | `_WorkerHandle.get_stderr_tail` | `self` |
+| MTL / network | `core/mtl_plugins/atlas_supervisor.py` | 188 | method | `_WorkerHandle.terminate` | `self` |
+| MTL / network | `core/mtl_plugins/atlas_supervisor.py` | 209 | function | `_spawn_win32_atlas_worker` | `generation: int, python32_path: str, dll_dir: str, worker_script: Path` |
+| MTL / network | `core/mtl_plugins/atlas_supervisor.py` | 240 | class | `AtlasSupervisor` | `` |
+| MTL / network | `core/mtl_plugins/atlas_supervisor.py` | 243 | method | `AtlasSupervisor.__init__` | `self, *, idle_timeout_sec: float=DEFAULT_IDLE_TIMEOUT_SEC, worker_script: Optional[Path]=None, spawner: Optional[Callable[[int, str, str, Path], _WorkerHandle]]=None` |
+| MTL / network | `core/mtl_plugins/atlas_supervisor.py` | 263 | method | `AtlasSupervisor._cancel_idle_timer_locked` | `self` |
+| MTL / network | `core/mtl_plugins/atlas_supervisor.py` | 273 | method | `AtlasSupervisor._arm_idle_timer_locked` | `self` |
+| MTL / network | `core/mtl_plugins/atlas_supervisor.py` | 284 | method | `AtlasSupervisor._on_idle_timeout` | `self, gen: int, seq: int` |
+| MTL / network | `core/mtl_plugins/atlas_supervisor.py` | 295 | method | `AtlasSupervisor._terminate_worker_locked` | `self` |
+| MTL / network | `core/mtl_plugins/atlas_supervisor.py` | 302 | method | `AtlasSupervisor.stop_worker` | `self, reason: str=''` |
+| MTL / network | `core/mtl_plugins/atlas_supervisor.py` | 310 | method | `AtlasSupervisor.shutdown` | `self` |
+| MTL / network | `core/mtl_plugins/atlas_supervisor.py` | 319 | method | `AtlasSupervisor._acquire_slot` | `self, cancel_event: Optional[threading.Event], deadline: float` |
+| MTL / network | `core/mtl_plugins/atlas_supervisor.py` | 344 | method | `AtlasSupervisor._release_slot` | `self` |
+| MTL / network | `core/mtl_plugins/atlas_supervisor.py` | 350 | method | `AtlasSupervisor._send_and_wait` | `self, worker: _WorkerHandle, op: str, payload: Dict[str, Any], *, deadline: float, cancel_event: Optional[threading.Event]` |
+| MTL / network | `core/mtl_plugins/atlas_supervisor.py` | 400 | method | `AtlasSupervisor.translate_span` | `self, text: str, *, python32_path: str, dll_dir: str, timeout_sec: float=12.0, cancel_event: Optional[threading.Event]=None, consent_checker: Optional[Callable[[], None]]=None` |
+| MTL / network | `core/mtl_plugins/atlas_supervisor.py` | 522 | function | `_strip_outer_quotes` | `raw_path: str` |
+| MTL / network | `core/mtl_plugins/atlas_supervisor.py` | 529 | function | `_is_safe_local_abs_path` | `raw: str` |
+| MTL / network | `core/mtl_plugins/atlas_supervisor.py` | 545 | function | `_precheck_inline_path` | `path: Path, label: str` |
+| AST / serialization | `core/mtl_plugins/atlas_supervisor.py` | 565 | function | `_is_dir_reparse_safe` | `path: Path` |
+| MTL / network | `core/mtl_plugins/atlas_supervisor.py` | 581 | function | `normalize_atlas_python_path` | `raw_path: str` |
+| MTL / network | `core/mtl_plugins/atlas_supervisor.py` | 599 | function | `validate_atlas_draft_inline` | `python32_path: str, dll_dir: str` |
+| MTL / network | `core/mtl_plugins/atlas_supervisor.py` | 638 | function | `_norm_dedup_key` | `path_str: str` |
+| MTL / network | `core/mtl_plugins/atlas_supervisor.py` | 642 | function | `detect_atlas_candidates` | `*, py_launcher_timeout: float=2.0` |
+| MTL / network | `core/mtl_plugins/atlas_worker.py` | 34 | function | `_configure_kernel32` | `` |
+| MTL / network | `core/mtl_plugins/atlas_worker.py` | 47 | function | `_isolate_protocol_pipes` | `kernel32: ctypes.WinDLL` |
+| MTL / network | `core/mtl_plugins/atlas_worker.py` | 61 | function | `_write_frame` | `proto_out: BinaryIO, payload: Dict[str, Any]` |
+| MTL / network | `core/mtl_plugins/atlas_worker.py` | 81 | class | `_AtlasEngineSession` | `` |
+| MTL / network | `core/mtl_plugins/atlas_worker.py` | 84 | method | `_AtlasEngineSession.__init__` | `self, dll_dir: Path, kernel32: ctypes.WinDLL` |
+| MTL / network | `core/mtl_plugins/atlas_worker.py` | 143 | method | `_AtlasEngineSession.translate` | `self, text: str` |
+| MTL / network | `core/mtl_plugins/atlas_worker.py` | 175 | method | `_AtlasEngineSession.close` | `self` |
+| MTL / network | `core/mtl_plugins/atlas_worker.py` | 193 | function | `main` | `` |
+| AST / serialization | `core/mtl_plugins/custom_cli_plugin.py` | 25 | function | `parse_arguments` | `value` |
+| MTL / network | `core/mtl_plugins/custom_cli_plugin.py` | 39 | function | `canonical_cli_identity` | `exe, args, protocol` |
+| MTL / network | `core/mtl_plugins/custom_cli_plugin.py` | 53 | function | `config_identity` | `cfg` |
+| MTL / network | `core/mtl_plugins/custom_cli_plugin.py` | 59 | function | `validate_executable` | `exe` |
+| MTL / network | `core/mtl_plugins/custom_cli_plugin.py` | 80 | function | `_spawn` | `path, args` |
+| MTL / network | `core/mtl_plugins/custom_cli_plugin.py` | 107 | function | `_exchange` | `path, args, payload, timeout, check` |
+| MTL / network | `core/mtl_plugins/custom_cli_plugin.py` | 171 | function | `_response` | `pairs` |
+| MTL / network | `core/mtl_plugins/custom_cli_plugin.py` | 177 | function | `translate` | `text, cfg, *, plugin_runtime=None, cancel_event=None, expected_markers=None, **_` |
+| MTL / network | `core/mtl_plugins/custom_http_plugin.py` | 24 | function | `translate` | `text: str, cfg: Any, *, plugin_runtime: Optional[OfflinePluginRuntime], ssl_ctx: Optional[ssl.SSLContext]=None, cancel_event: Optional[threading.Event]=None` |
+| MTL / network | `core/mtl_plugins/http_transport.py` | 34 | class | `OfflineHTTPError` | `` |
+| MTL / network | `core/mtl_plugins/http_transport.py` | 37 | method | `OfflineHTTPError.__init__` | `self, status_code: int, message: str` |
+| MTL / network | `core/mtl_plugins/http_transport.py` | 42 | function | `_get_ssl_context` | `ssl_ctx: Optional[ssl.SSLContext]=None` |
+| MTL / network | `core/mtl_plugins/http_transport.py` | 53 | class | `_RejectRedirectHandler` | `` |
+| MTL / network | `core/mtl_plugins/http_transport.py` | 57 | method | `_RejectRedirectHandler._close_fp` | `fp: Any` |
+| MTL / network | `core/mtl_plugins/http_transport.py` | 64 | method | `_RejectRedirectHandler.http_error_302` | `self, req, fp, code, msg, headers` |
+| MTL / network | `core/mtl_plugins/http_transport.py` | 70 | method | `_RejectRedirectHandler.redirect_request` | `self, req, fp, code, msg, headers, newurl` |
+| MTL / network | `core/mtl_plugins/http_transport.py` | 75 | function | `_set_response_socket_timeout` | `resp: Any, timeout_sec: float` |
+| MTL / network | `core/mtl_plugins/http_transport.py` | 93 | function | `validate_offline_loopback_url` | `raw_url: str` |
+| MTL / network | `core/mtl_plugins/http_transport.py` | 175 | function | `post_offline_raw` | `url: str, body: bytes, *, headers: Optional[Dict[str, str]]=None, timeout_sec: float=12.0, deadline: Optional[float]=None, ssl_ctx: Optional[ssl.SSLContext]=None, cancel_event: Optional[threading.Event]=None, consent_checker: Optional[Callable[[], None]]=None, max_response_bytes: int=MAX_OFFLINE_RESPONSE_BYTES, known_secrets: Iterable[str]=()` |
+| MTL / network | `core/mtl_plugins/sugoi_plugin.py` | 29 | function | `_looks_like_html` | `text: str` |
+| MTL / network | `core/mtl_plugins/sugoi_plugin.py` | 34 | function | `_has_json_error` | `data: dict` |
+| MTL / network | `core/mtl_plugins/sugoi_plugin.py` | 38 | function | `_validate_output_text` | `text: str, *, context: str` |
+| AST / serialization | `core/mtl_plugins/sugoi_plugin.py` | 46 | function | `_parse_sugoi_response` | `raw_bytes: bytes` |
+| MTL / network | `core/mtl_plugins/sugoi_plugin.py` | 93 | function | `translate` | `text: str, cfg: Any, *, plugin_runtime: Optional[OfflinePluginRuntime], ssl_ctx: Optional[ssl.SSLContext]=None, cancel_event: Optional[threading.Event]=None` |
+| NGUI / CSIF | `core/ngui_tags.py` | 69 | function | `normalize_gradient_syntax` | `text: str` |
+| NGUI / CSIF | `core/ngui_tags.py` | 80 | function | `strip_tags` | `text: str` |
+| NGUI / CSIF | `core/ngui_tags.py` | 95 | function | `get_rendered_length` | `text: str` |
+| NGUI / CSIF | `core/ngui_tags.py` | 105 | function | `measure_line_lengths` | `text: str` |
+| NGUI / CSIF | `core/ngui_tags.py` | 122 | class | `TagMasker` | `` |
+| NGUI / CSIF | `core/ngui_tags.py` | 146 | method | `TagMasker.mask` | `cls, text: str` |
+| NGUI / CSIF | `core/ngui_tags.py` | 170 | method | `TagMasker._validate_pairs` | `cls, order: List[str], tag_map: Mapping[str, str]` |
+| NGUI / CSIF | `core/ngui_tags.py` | 200 | method | `TagMasker.unmask` | `cls, text: str, tag_map: Mapping[str, str], *, strict: bool=False, source: str=''` |
 | AST / serialization | `core/raw_text_snapshot.py` | 20 | class | `DialogueBoxIdentity` | `` |
 | AST / serialization | `core/raw_text_snapshot.py` | 30 | class | `RawTextBoxSnapshot` | `` |
 | AST / serialization | `core/raw_text_snapshot.py` | 42 | method | `RawTextBoxSnapshot.clean_text` | `self` |
@@ -565,44 +901,44 @@
 | Search | `core/search_engine.py` | 292 | function | `_quantifier_is_repeated` | `pattern: str, pos: int` |
 | Search | `core/search_engine.py` | 319 | function | `_check_raw_folded_alternations` | `pattern: str, flags: int, root_ic: bool` |
 | Search | `core/search_engine.py` | 488 | function | `validate_safe_regex_pattern` | `pattern: str, flags: int=0` |
-| Search | `core/search_engine.py` | 587 | class | `SearchOptions` | `` |
-| Search | `core/search_engine.py` | 597 | class | `SearchResult` | `` |
-| Search | `core/search_engine.py` | 613 | class | `_CachedSearchEntry` | `` |
-| Search | `core/search_engine.py` | 626 | class | `_FileSearchOutcome` | `` |
-| Search | `core/search_engine.py` | 635 | function | `_search_worker_count` | `candidate_count: int` |
-| Search | `core/search_engine.py` | 640 | class | `ProjectSearchEngine` | `` |
-| Search | `core/search_engine.py` | 645 | method | `ProjectSearchEngine.__init__` | `self, max_cache_entries: int=MAX_SEARCH_FILE_CACHE` |
-| Search | `core/search_engine.py` | 651 | method | `ProjectSearchEngine._ensure_cache_state` | `self` |
-| Search | `core/search_engine.py` | 669 | method | `ProjectSearchEngine._norm_cache_path` | `path: Union[str, Path]` |
-| Search | `core/search_engine.py` | 676 | method | `ProjectSearchEngine._cache_get` | `self, norm_path: str, mtime_ns: int, size: int` |
-| Search | `core/search_engine.py` | 692 | method | `ProjectSearchEngine._cache_put` | `self, norm_path: str, mtime_ns: int, size: int, entry: _CachedSearchEntry` |
-| Search | `core/search_engine.py` | 711 | method | `ProjectSearchEngine.invalidate_path` | `self, path: Union[str, Path]` |
-| Search | `core/search_engine.py` | 726 | method | `ProjectSearchEngine.clear_cache` | `self` |
-| Search | `core/search_engine.py` | 733 | method | `ProjectSearchEngine.cache_size` | `self` |
-| Search | `core/search_engine.py` | 740 | method | `ProjectSearchEngine._norm_search_with_spans` | `text: str, match_case: bool=False` |
-| Search | `core/search_engine.py` | 803 | method | `ProjectSearchEngine._build_highlighted_snippet` | `source_text: str, start: int, end: int, max_len: int=84` |
-| Search | `core/search_engine.py` | 858 | method | `ProjectSearchEngine._compile_matcher` | `cls, options: SearchOptions` |
-| Search | `core/search_engine.py` | 932 | method | `ProjectSearchEngine._build_raw_to_clean_map` | `raw_text: str` |
-| Search | `core/search_engine.py` | 961 | method | `ProjectSearchEngine._search_subtitle_document` | `self, subtitle_doc: SubtitleDocument, file_path: Path, matcher: Callable[[str], List[Tuple[int, int, str]]], results: List[SearchResult], should_cancel: Optional[Callable[[], bool]]=None` |
-| Search | `core/search_engine.py` | 994 | method | `ProjectSearchEngine._search_lipsync_document` | `self, lipsync_doc: LipSyncOthersDocument, file_path: Path, matcher: Callable[[str], List[Tuple[int, int, str]]], results: List[SearchResult], should_cancel: Optional[Callable[[], bool]]=None` |
-| Search | `core/search_engine.py` | 1039 | method | `ProjectSearchEngine._build_story_cache_entry` | `story_doc: StoryDocument` |
-| Search | `core/search_engine.py` | 1061 | method | `ProjectSearchEngine._build_subtitle_cache_entry` | `subtitle_doc: SubtitleDocument` |
-| Search | `core/search_engine.py` | 1069 | method | `ProjectSearchEngine._build_lipsync_cache_entry` | `lipsync_doc: LipSyncOthersDocument, file_path: Path` |
-| Search | `core/search_engine.py` | 1080 | method | `ProjectSearchEngine._search_cached_story_entry` | `self, entry: _CachedSearchEntry, file_path: Path, matcher: Callable[[str], List[Tuple[int, int, str]]], results: List[SearchResult], should_cancel: Optional[Callable[[], bool]]=None` |
-| Search | `core/search_engine.py` | 1158 | method | `ProjectSearchEngine._search_cached_subtitle_entry` | `self, entry: _CachedSearchEntry, file_path: Path, matcher: Callable[[str], List[Tuple[int, int, str]]], results: List[SearchResult], should_cancel: Optional[Callable[[], bool]]=None` |
-| Search | `core/search_engine.py` | 1189 | method | `ProjectSearchEngine._search_cached_lipsync_entry` | `self, entry: _CachedSearchEntry, file_path: Path, matcher: Callable[[str], List[Tuple[int, int, str]]], results: List[SearchResult], should_cancel: Optional[Callable[[], bool]]=None` |
-| Search | `core/search_engine.py` | 1230 | method | `ProjectSearchEngine._search_text_lines` | `self, lines: Sequence[str], file_path: Path, matcher: Callable[[str], List[Tuple[int, int, str]]], results: List[SearchResult], should_cancel: Optional[Callable[[], bool]]=None` |
-| Bundle / persistence | `core/search_engine.py` | 1259 | method | `ProjectSearchEngine._load_disk_bundle_cached` | `self, file_path: Path` |
-| Bundle / persistence | `core/search_engine.py` | 1316 | method | `ProjectSearchEngine._load_disk_text_cached` | `self, file_path: Path` |
-| Search | `core/search_engine.py` | 1350 | method | `ProjectSearchEngine._make_cancel_checker` | `should_cancel: Optional[Callable[[], bool]], cancel_event: Optional[threading.Event]` |
-| Search | `core/search_engine.py` | 1362 | method | `ProjectSearchEngine._search_file_with_matcher` | `self, file_path: Union[str, Path], options: SearchOptions, matcher: Callable[[str], List[Tuple[int, int, str]]], doc: Optional[Union[StoryDocument, SubtitleDocument, LipSyncOthersDocument, str]]=None, on_error: Optional[Callable[[Path, str], None]]=None, should_cancel: Optional[Callable[[], bool]]=None, on_skipped_lipsync: Optional[Callable[[Path, str], None]]=None` |
-| Search | `core/search_engine.py` | 1435 | method | `ProjectSearchEngine.search_file` | `self, file_path: Union[str, Path], options: SearchOptions, doc: Optional[Union[StoryDocument, SubtitleDocument, LipSyncOthersDocument, str]]=None, on_error: Optional[Callable[[Path, str], None]]=None, should_cancel: Optional[Callable[[], bool]]=None, on_skipped_lipsync: Optional[Callable[[Path, str], None]]=None, cancel_event: Optional[threading.Event]=None` |
-| Search | `core/search_engine.py` | 1463 | method | `ProjectSearchEngine.search_files` | `self, files: Iterable[Union[str, Path]], options: SearchOptions, on_progress: Optional[Callable[[int, int, str], None]]=None, should_cancel: Optional[Callable[[], bool]]=None, in_memory_docs: Optional[Dict[Path, Any]]=None, on_error: Optional[Callable[[Path, str], None]]=None, skip_paths: Optional[set]=None, on_skipped_lipsync: Optional[Callable[[Path, str], None]]=None, cancel_event: Optional[threading.Event]=None` |
-| Search | `core/search_engine.py` | 1645 | method | `ProjectSearchEngine.search_directory` | `self, directory: Union[str, Path], options: SearchOptions, recursive: bool=True, on_progress: Optional[Callable[[int, int, str], None]]=None, should_cancel: Optional[Callable[[], bool]]=None, in_memory_docs: Optional[Dict[Path, Any]]=None, on_error: Optional[Callable[[Path, str], None]]=None, skip_paths: Optional[set]=None, on_skipped_lipsync: Optional[Callable[[Path, str], None]]=None, cancel_event: Optional[threading.Event]=None` |
+| Search | `core/search_engine.py` | 586 | class | `SearchOptions` | `` |
+| Search | `core/search_engine.py` | 596 | class | `SearchResult` | `` |
+| Search | `core/search_engine.py` | 612 | class | `_CachedSearchEntry` | `` |
+| Search | `core/search_engine.py` | 625 | class | `_FileSearchOutcome` | `` |
+| Search | `core/search_engine.py` | 634 | function | `_search_worker_count` | `candidate_count: int` |
+| Search | `core/search_engine.py` | 639 | class | `ProjectSearchEngine` | `` |
+| Search | `core/search_engine.py` | 644 | method | `ProjectSearchEngine.__init__` | `self, max_cache_entries: int=MAX_SEARCH_FILE_CACHE` |
+| Search | `core/search_engine.py` | 650 | method | `ProjectSearchEngine._ensure_cache_state` | `self` |
+| Search | `core/search_engine.py` | 668 | method | `ProjectSearchEngine._norm_cache_path` | `path: Union[str, Path]` |
+| Search | `core/search_engine.py` | 675 | method | `ProjectSearchEngine._cache_get` | `self, norm_path: str, mtime_ns: int, size: int` |
+| Search | `core/search_engine.py` | 691 | method | `ProjectSearchEngine._cache_put` | `self, norm_path: str, mtime_ns: int, size: int, entry: _CachedSearchEntry` |
+| Search | `core/search_engine.py` | 710 | method | `ProjectSearchEngine.invalidate_path` | `self, path: Union[str, Path]` |
+| Search | `core/search_engine.py` | 725 | method | `ProjectSearchEngine.clear_cache` | `self` |
+| Search | `core/search_engine.py` | 732 | method | `ProjectSearchEngine.cache_size` | `self` |
+| Search | `core/search_engine.py` | 739 | method | `ProjectSearchEngine._norm_search_with_spans` | `text: str, match_case: bool=False` |
+| Search | `core/search_engine.py` | 808 | method | `ProjectSearchEngine._build_highlighted_snippet` | `source_text: str, start: int, end: int, max_len: int=84` |
+| Search | `core/search_engine.py` | 863 | method | `ProjectSearchEngine._compile_matcher` | `cls, options: SearchOptions` |
+| Search | `core/search_engine.py` | 937 | method | `ProjectSearchEngine._build_raw_to_clean_map` | `raw_text: str` |
+| Search | `core/search_engine.py` | 966 | method | `ProjectSearchEngine._search_subtitle_document` | `self, subtitle_doc: SubtitleDocument, file_path: Path, matcher: Callable[[str], List[Tuple[int, int, str]]], results: List[SearchResult], should_cancel: Optional[Callable[[], bool]]=None` |
+| Search | `core/search_engine.py` | 999 | method | `ProjectSearchEngine._search_lipsync_document` | `self, lipsync_doc: LipSyncOthersDocument, file_path: Path, matcher: Callable[[str], List[Tuple[int, int, str]]], results: List[SearchResult], should_cancel: Optional[Callable[[], bool]]=None` |
+| Search | `core/search_engine.py` | 1044 | method | `ProjectSearchEngine._build_story_cache_entry` | `story_doc: StoryDocument` |
+| Search | `core/search_engine.py` | 1066 | method | `ProjectSearchEngine._build_subtitle_cache_entry` | `subtitle_doc: SubtitleDocument` |
+| Search | `core/search_engine.py` | 1074 | method | `ProjectSearchEngine._build_lipsync_cache_entry` | `lipsync_doc: LipSyncOthersDocument, file_path: Path` |
+| Search | `core/search_engine.py` | 1085 | method | `ProjectSearchEngine._search_cached_story_entry` | `self, entry: _CachedSearchEntry, file_path: Path, matcher: Callable[[str], List[Tuple[int, int, str]]], results: List[SearchResult], should_cancel: Optional[Callable[[], bool]]=None` |
+| Search | `core/search_engine.py` | 1163 | method | `ProjectSearchEngine._search_cached_subtitle_entry` | `self, entry: _CachedSearchEntry, file_path: Path, matcher: Callable[[str], List[Tuple[int, int, str]]], results: List[SearchResult], should_cancel: Optional[Callable[[], bool]]=None` |
+| Search | `core/search_engine.py` | 1194 | method | `ProjectSearchEngine._search_cached_lipsync_entry` | `self, entry: _CachedSearchEntry, file_path: Path, matcher: Callable[[str], List[Tuple[int, int, str]]], results: List[SearchResult], should_cancel: Optional[Callable[[], bool]]=None` |
+| Search | `core/search_engine.py` | 1235 | method | `ProjectSearchEngine._search_text_lines` | `self, lines: Sequence[str], file_path: Path, matcher: Callable[[str], List[Tuple[int, int, str]]], results: List[SearchResult], should_cancel: Optional[Callable[[], bool]]=None` |
+| Bundle / persistence | `core/search_engine.py` | 1264 | method | `ProjectSearchEngine._load_disk_bundle_cached` | `self, file_path: Path` |
+| Bundle / persistence | `core/search_engine.py` | 1321 | method | `ProjectSearchEngine._load_disk_text_cached` | `self, file_path: Path` |
+| Search | `core/search_engine.py` | 1355 | method | `ProjectSearchEngine._make_cancel_checker` | `should_cancel: Optional[Callable[[], bool]], cancel_event: Optional[threading.Event]` |
+| Search | `core/search_engine.py` | 1367 | method | `ProjectSearchEngine._search_file_with_matcher` | `self, file_path: Union[str, Path], options: SearchOptions, matcher: Callable[[str], List[Tuple[int, int, str]]], doc: Optional[Union[StoryDocument, SubtitleDocument, LipSyncOthersDocument, str]]=None, on_error: Optional[Callable[[Path, str], None]]=None, should_cancel: Optional[Callable[[], bool]]=None, on_skipped_lipsync: Optional[Callable[[Path, str], None]]=None` |
+| Search | `core/search_engine.py` | 1440 | method | `ProjectSearchEngine.search_file` | `self, file_path: Union[str, Path], options: SearchOptions, doc: Optional[Union[StoryDocument, SubtitleDocument, LipSyncOthersDocument, str]]=None, on_error: Optional[Callable[[Path, str], None]]=None, should_cancel: Optional[Callable[[], bool]]=None, on_skipped_lipsync: Optional[Callable[[Path, str], None]]=None, cancel_event: Optional[threading.Event]=None` |
+| Search | `core/search_engine.py` | 1468 | method | `ProjectSearchEngine.search_files` | `self, files: Iterable[Union[str, Path]], options: SearchOptions, on_progress: Optional[Callable[[int, int, str], None]]=None, should_cancel: Optional[Callable[[], bool]]=None, in_memory_docs: Optional[Dict[Path, Any]]=None, on_error: Optional[Callable[[Path, str], None]]=None, skip_paths: Optional[set]=None, on_skipped_lipsync: Optional[Callable[[Path, str], None]]=None, cancel_event: Optional[threading.Event]=None` |
+| Search | `core/search_engine.py` | 1650 | method | `ProjectSearchEngine.search_directory` | `self, directory: Union[str, Path], options: SearchOptions, recursive: bool=True, on_progress: Optional[Callable[[int, int, str], None]]=None, should_cancel: Optional[Callable[[], bool]]=None, in_memory_docs: Optional[Dict[Path, Any]]=None, on_error: Optional[Callable[[Path, str], None]]=None, skip_paths: Optional[set]=None, on_skipped_lipsync: Optional[Callable[[Path, str], None]]=None, cancel_event: Optional[threading.Event]=None` |
 | MTL / network | `core/security.py` | 15 | class | `DPAPISecurityError` | `` |
 | MTL / network | `core/security.py` | 33 | function | `protect_secret` | `plaintext: str` |
-| MTL / network | `core/security.py` | 80 | function | `unprotect_secret` | `ciphertext: str` |
-| MTL / network | `core/security.py` | 131 | function | `redact_secret` | `secret: str` |
+| MTL / network | `core/security.py` | 82 | function | `unprotect_secret` | `ciphertext: str` |
+| MTL / network | `core/security.py` | 136 | function | `redact_secret` | `secret: str` |
 | Other / unclassified | `core/setup_wizard.py` | 36 | class | `PathValidationResult` | `` |
 | Other / unclassified | `core/setup_wizard.py` | 46 | class | `DiscoveredPaths` | `` |
 | Other / unclassified | `core/setup_wizard.py` | 53 | class | `SetupWizardResult` | `` |
@@ -616,67 +952,73 @@
 | Other / unclassified | `core/setup_wizard.py` | 144 | function | `validate_game_folder` | `raw: Optional[Union[str, Path]]` |
 | Other / unclassified | `core/setup_wizard.py` | 179 | function | `validate_cdn_folder` | `raw: Optional[Union[str, Path]]` |
 | Other / unclassified | `core/setup_wizard.py` | 214 | function | `validate_glossary_v4_folder` | `raw: Optional[Union[str, Path]]` |
-| Other / unclassified | `core/setup_wizard.py` | 239 | function | `_discover_glossary_v4_dir` | `repo_root: Path` |
-| Other / unclassified | `core/setup_wizard.py` | 274 | function | `discover_initial_paths` | `repo_root: Path, raw_config: Optional[Mapping[str, Any]]=None` |
-| Other / unclassified | `core/story_apply.py` | 28 | function | `wrapper` | `enabled` |
-| Other / unclassified | `core/story_apply.py` | 53 | function | `inject` | `doc, addresses, restored, wrap` |
-| AST / serialization | `core/story_apply.py` | 80 | function | `_normalize_box_lines` | `text: str, break_char: str` |
-| AST / serialization | `core/story_apply.py` | 88 | function | `apply_auto_insert_boxes` | `doc, modified_uids=None, *, max_lines: int=3` |
-| Other / unclassified | `core/story_apply.py` | 150 | function | `patch_rows` | `loaded, family, addresses, restored` |
-| Other / unclassified | `core/story_apply.py` | 181 | function | `rebuild` | `source, scratch, binding, addresses, restored, wrap, *, sid=None, auto_insert_box: bool=False, return_continuation_doc: bool=False, wrap_enabled: bool \| None=None` |
-| AST / serialization | `core/story_apply.py` | 253 | function | `default_artificial_box_registry` | `` |
-| Other / unclassified | `core/story_apply.py` | 257 | function | `install` | `sid, source, output, binding, addresses, restored, wrap, journal, occupied, *, report_movie=None, run_id=None, auto_insert_box: bool=False, registry_path: Path \| None=None, wrap_enabled: bool \| None=None` |
-| Other / unclassified | `core/story_apply.py` | 309 | function | `_receipt_destination` | `sid, output, receipt, expected_run, expected_source_sha, *, require_provenance: bool=False` |
-| Other / unclassified | `core/story_apply.py` | 331 | function | `_matches_output` | `dest, receipt` |
-| Other / unclassified | `core/story_apply.py` | 337 | function | `_inspect` | `sid, output, journal, expected_run, expected_source_sha` |
-| Other / unclassified | `core/story_apply.py` | 374 | function | `inspect_receipt` | `sid, output, journal, *, expected_run=None, expected_source_sha=None` |
-| Other / unclassified | `core/story_apply.py` | 380 | function | `reconcile_pending_receipt` | `sid, output, journal, *, expected_run=None, expected_source_sha=None, for_undo=False` |
-| Other / unclassified | `core/story_apply.py` | 396 | function | `owned_output` | `sid, output, receipt, *, expected_run=None, expected_source_sha=None` |
-| Undo / document lifecycle | `core/story_apply.py` | 404 | function | `undo` | `sid, output, journal, *, expected_run=None, expected_source_sha=None` |
-| AST / serialization | `core/story_ast.py` | 87 | function | `_invert3` | `b: bytes` |
-| AST / serialization | `core/story_ast.py` | 95 | function | `decode_arg` | `raw: bytes` |
-| AST / serialization | `core/story_ast.py` | 106 | function | `encode_arg` | `text: str` |
-| AST / serialization | `core/story_ast.py` | 114 | function | `game_to_xuat` | `s: str` |
-| AST / serialization | `core/story_ast.py` | 123 | function | `xuat_to_game` | `s: str, br: str='\n'` |
-| AST / serialization | `core/story_ast.py` | 131 | function | `norm_search` | `s: str, match_case: bool=False` |
-| AST / serialization | `core/story_ast.py` | 144 | function | `escape_arg` | `s: str` |
-| AST / serialization | `core/story_ast.py` | 186 | function | `unescape_arg` | `s: str` |
-| AST / serialization | `core/story_ast.py` | 231 | class | `Record` | `` |
-| AST / serialization | `core/story_ast.py` | 238 | method | `Record.render_v2` | `self` |
-| AST / serialization | `core/story_ast.py` | 258 | class | `Seg` | `` |
-| AST / serialization | `core/story_ast.py` | 265 | class | `BoxSnapshot` | `` |
-| AST / serialization | `core/story_ast.py` | 278 | method | `BoxSnapshot.from_box` | `cls, box: Box` |
-| AST / serialization | `core/story_ast.py` | 292 | method | `BoxSnapshot.clean_text` | `self` |
-| AST / serialization | `core/story_ast.py` | 298 | class | `Box` | `` |
-| AST / serialization | `core/story_ast.py` | 307 | method | `Box.text` | `self` |
-| AST / serialization | `core/story_ast.py` | 313 | method | `Box.clean_text` | `self` |
-| AST / serialization | `core/story_ast.py` | 318 | method | `Box.raw` | `self` |
-| AST / serialization | `core/story_ast.py` | 323 | method | `Box.uid` | `self` |
-| AST / serialization | `core/story_ast.py` | 327 | method | `Box.snapshot` | `self` |
-| AST / serialization | `core/story_ast.py` | 330 | method | `Box.__deepcopy__` | `self, memo: Any` |
-| AST / serialization | `core/story_ast.py` | 340 | class | `StoryDocument` | `` |
-| AST / serialization | `core/story_ast.py` | 346 | method | `StoryDocument.__init__` | `self, records: Optional[List[Record]]=None` |
-| AST / serialization | `core/story_ast.py` | 354 | method | `StoryDocument._rebuild_boxes` | `self` |
-| AST / serialization | `core/story_ast.py` | 420 | method | `StoryDocument.actors` | `self` |
-| AST / serialization | `core/story_ast.py` | 428 | method | `StoryDocument.has_metadata` | `self` |
-| AST / serialization | `core/story_ast.py` | 435 | method | `StoryDocument.get_metadata` | `self` |
-| AST / serialization | `core/story_ast.py` | 451 | method | `StoryDocument.set_metadata` | `self, title: Optional[str]=None, subtitle: Optional[str]=None, summary: Optional[str]=None` |
-| AST / serialization | `core/story_ast.py` | 491 | method | `StoryDocument._get_box_owned_record_indices` | `self, box: Box` |
-| AST / serialization | `core/story_ast.py` | 510 | method | `StoryDocument._get_box_record_span` | `self, box: Box` |
-| AST / serialization | `core/story_ast.py` | 534 | method | `StoryDocument._collapse_duplicate_breakers` | `self` |
-| AST / serialization | `core/story_ast.py` | 553 | method | `StoryDocument.prune_removed_records` | `self` |
-| AST / serialization | `core/story_ast.py` | 557 | method | `StoryDocument.set_box_kind` | `self, box_index: int, new_kind: str, rebuild: bool=True` |
-| AST / serialization | `core/story_ast.py` | 653 | method | `StoryDocument.inject_box` | `self, box_index: int, new_speaker: Optional[str], new_text: str, fill: str='', seg_texts: Optional[List[str]]=None` |
-| AST / serialization | `core/story_ast.py` | 764 | method | `StoryDocument._records_from_snapshot` | `self, snap: BoxSnapshot` |
-| AST / serialization | `core/story_ast.py` | 804 | method | `StoryDocument.insert_box` | `self, index: int, snapshot: Union[BoxSnapshot, Dict[str, Any]], breaker_cmd: str='touch'` |
-| AST / serialization | `core/story_ast.py` | 886 | method | `StoryDocument.replace_box` | `self, box_index: int, snapshot: BoxSnapshot` |
-| AST / serialization | `core/story_ast.py` | 962 | method | `StoryDocument.delete_boxes` | `self, indices: List[int]` |
-| AST / serialization | `core/story_ast.py` | 1006 | method | `StoryDocument.move_box` | `self, from_index: int, to_index: int` |
-| AST / serialization | `core/story_ast.py` | 1074 | method | `StoryDocument.clone_boxes` | `self, indices: List[int], target_index: int` |
-| AST / serialization | `core/story_ast.py` | 1098 | method | `StoryDocument.from_binary` | `cls, raw: bytes` |
-| AST / serialization | `core/story_ast.py` | 1132 | method | `StoryDocument.to_binary` | `self` |
-| AST / serialization | `core/story_ast.py` | 1166 | method | `StoryDocument.from_v2_text` | `cls, text: str` |
-| AST / serialization | `core/story_ast.py` | 1215 | method | `StoryDocument.to_v2_text` | `self` |
+| Other / unclassified | `core/setup_wizard.py` | 241 | function | `_discover_glossary_v4_dir` | `repo_root: Path` |
+| Other / unclassified | `core/setup_wizard.py` | 276 | function | `discover_initial_paths` | `repo_root: Path, raw_config: Optional[Mapping[str, Any]]=None` |
+| Other / unclassified | `core/story_apply.py` | 31 | function | `wrapper` | `enabled` |
+| Other / unclassified | `core/story_apply.py` | 56 | function | `inject` | `doc, addresses, restored, wrap` |
+| AST / serialization | `core/story_apply.py` | 92 | function | `_normalize_box_lines` | `text: str, break_char: str` |
+| AST / serialization | `core/story_apply.py` | 100 | function | `apply_auto_insert_boxes` | `doc, modified_uids=None, *, max_lines: int=3` |
+| AST / serialization | `core/story_apply.py` | 146 | function | `_split_box` | `doc, box_idx, chunks` |
+| Other / unclassified | `core/story_apply.py` | 160 | function | `patch_rows` | `loaded, family, addresses, restored` |
+| Other / unclassified | `core/story_apply.py` | 191 | function | `rebuild` | `source, scratch, binding, addresses, restored, wrap, *, sid=None, auto_insert_box: bool=False, return_continuation_doc: bool=False, wrap_enabled: bool \| None=None` |
+| AST / serialization | `core/story_apply.py` | 264 | function | `default_artificial_box_registry` | `` |
+| Other / unclassified | `core/story_apply.py` | 268 | function | `install` | `sid, source, output, binding, addresses, restored, wrap, journal, occupied, *, report_movie=None, run_id=None, auto_insert_box: bool=False, registry_path: Path \| None=None, wrap_enabled: bool \| None=None` |
+| Other / unclassified | `core/story_apply.py` | 301 | function | `publish_install` | `scratch, dest, journal, receipt, *, registry_path=None` |
+| Other / unclassified | `core/story_apply.py` | 321 | function | `_finish_install` | `dest, journal, receipt, registry_path` |
+| Other / unclassified | `core/story_apply.py` | 332 | function | `_merge_pa04` | `path, dest, sha, intent` |
+| Other / unclassified | `core/story_apply.py` | 358 | function | `_validate_pa04` | `intent` |
+| Other / unclassified | `core/story_apply.py` | 393 | function | `_receipt_destination` | `sid, output, receipt, expected_run, expected_source_sha, *, require_provenance: bool=False` |
+| Other / unclassified | `core/story_apply.py` | 421 | function | `_matches_output` | `dest, receipt` |
+| Other / unclassified | `core/story_apply.py` | 427 | function | `_inspect` | `sid, output, journal, expected_run, expected_source_sha` |
+| Other / unclassified | `core/story_apply.py` | 464 | function | `inspect_receipt` | `sid, output, journal, *, expected_run=None, expected_source_sha=None` |
+| Other / unclassified | `core/story_apply.py` | 470 | function | `reconcile_pending_receipt` | `sid, output, journal, *, expected_run=None, expected_source_sha=None, for_undo=False, registry_path=None` |
+| Other / unclassified | `core/story_apply.py` | 486 | function | `owned_output` | `sid, output, receipt, *, expected_run=None, expected_source_sha=None` |
+| Undo / document lifecycle | `core/story_apply.py` | 494 | function | `undo` | `sid, output, journal, *, expected_run=None, expected_source_sha=None` |
+| AST / serialization | `core/story_ast.py` | 84 | function | `_allocate_record_uid` | `` |
+| AST / serialization | `core/story_ast.py` | 91 | function | `_invert3` | `b: bytes` |
+| AST / serialization | `core/story_ast.py` | 99 | function | `decode_arg` | `raw: bytes` |
+| AST / serialization | `core/story_ast.py` | 110 | function | `encode_arg` | `text: str` |
+| AST / serialization | `core/story_ast.py` | 118 | function | `game_to_xuat` | `s: str` |
+| AST / serialization | `core/story_ast.py` | 127 | function | `xuat_to_game` | `s: str, br: str='\n'` |
+| AST / serialization | `core/story_ast.py` | 135 | function | `norm_search` | `s: str, match_case: bool=False` |
+| AST / serialization | `core/story_ast.py` | 148 | function | `escape_arg` | `s: str` |
+| AST / serialization | `core/story_ast.py` | 190 | function | `unescape_arg` | `s: str` |
+| AST / serialization | `core/story_ast.py` | 239 | class | `Record` | `` |
+| AST / serialization | `core/story_ast.py` | 248 | method | `Record.render_v2` | `self` |
+| AST / serialization | `core/story_ast.py` | 273 | class | `Seg` | `` |
+| AST / serialization | `core/story_ast.py` | 280 | class | `BoxSnapshot` | `` |
+| AST / serialization | `core/story_ast.py` | 295 | method | `BoxSnapshot.from_box` | `cls, box: Box` |
+| AST / serialization | `core/story_ast.py` | 311 | method | `BoxSnapshot.clean_text` | `self` |
+| AST / serialization | `core/story_ast.py` | 317 | class | `Box` | `` |
+| AST / serialization | `core/story_ast.py` | 327 | method | `Box.text` | `self` |
+| AST / serialization | `core/story_ast.py` | 333 | method | `Box.clean_text` | `self` |
+| AST / serialization | `core/story_ast.py` | 338 | method | `Box.raw` | `self` |
+| AST / serialization | `core/story_ast.py` | 343 | method | `Box.uid` | `self` |
+| AST / serialization | `core/story_ast.py` | 347 | method | `Box.snapshot` | `self` |
+| AST / serialization | `core/story_ast.py` | 350 | method | `Box.__deepcopy__` | `self, memo: Any` |
+| AST / serialization | `core/story_ast.py` | 360 | class | `StoryDocument` | `` |
+| AST / serialization | `core/story_ast.py` | 366 | method | `StoryDocument.__init__` | `self, records: Optional[List[Record]]=None` |
+| AST / serialization | `core/story_ast.py` | 374 | method | `StoryDocument._rebuild_boxes` | `self` |
+| AST / serialization | `core/story_ast.py` | 448 | method | `StoryDocument.actors` | `self` |
+| AST / serialization | `core/story_ast.py` | 456 | method | `StoryDocument.has_metadata` | `self` |
+| AST / serialization | `core/story_ast.py` | 463 | method | `StoryDocument.get_metadata` | `self` |
+| AST / serialization | `core/story_ast.py` | 479 | method | `StoryDocument.set_metadata` | `self, title: Optional[str]=None, subtitle: Optional[str]=None, summary: Optional[str]=None` |
+| AST / serialization | `core/story_ast.py` | 519 | method | `StoryDocument._get_box_owned_record_indices` | `self, box: Box` |
+| AST / serialization | `core/story_ast.py` | 538 | method | `StoryDocument._get_box_record_span` | `self, box: Box` |
+| AST / serialization | `core/story_ast.py` | 565 | method | `StoryDocument._collapse_duplicate_breakers` | `self` |
+| AST / serialization | `core/story_ast.py` | 584 | method | `StoryDocument.prune_removed_records` | `self` |
+| AST / serialization | `core/story_ast.py` | 588 | method | `StoryDocument.set_box_kind` | `self, box_index: int, new_kind: str, rebuild: bool=True` |
+| AST / serialization | `core/story_ast.py` | 684 | method | `StoryDocument.inject_box` | `self, box_index: int, new_speaker: Optional[str], new_text: str, fill: str='', seg_texts: Optional[List[str]]=None` |
+| AST / serialization | `core/story_ast.py` | 795 | method | `StoryDocument._records_from_snapshot` | `self, snap: BoxSnapshot` |
+| AST / serialization | `core/story_ast.py` | 842 | method | `StoryDocument.insert_box` | `self, index: int, snapshot: Union[BoxSnapshot, Dict[str, Any]], breaker_cmd: str='touch'` |
+| AST / serialization | `core/story_ast.py` | 925 | method | `StoryDocument.replace_box` | `self, box_index: int, snapshot: BoxSnapshot` |
+| AST / serialization | `core/story_ast.py` | 1005 | method | `StoryDocument.delete_boxes` | `self, indices: List[int]` |
+| AST / serialization | `core/story_ast.py` | 1049 | method | `StoryDocument.move_box` | `self, from_index: int, to_index: int` |
+| AST / serialization | `core/story_ast.py` | 1117 | method | `StoryDocument.clone_boxes` | `self, indices: List[int], target_index: int` |
+| AST / serialization | `core/story_ast.py` | 1141 | method | `StoryDocument.from_binary` | `cls, raw: bytes` |
+| AST / serialization | `core/story_ast.py` | 1175 | method | `StoryDocument.to_binary` | `self` |
+| AST / serialization | `core/story_ast.py` | 1213 | method | `StoryDocument.from_v2_text` | `cls, text: str` |
+| AST / serialization | `core/story_ast.py` | 1266 | method | `StoryDocument.to_v2_text` | `self` |
 | Bundle / persistence | `core/story_bundle.py` | 22 | class | `NoTextAssetError` | `` |
 | Bundle / persistence | `core/story_bundle.py` | 27 | class | `LoadedBundleStory` | `` |
 | Bundle / persistence | `core/story_bundle.py` | 40 | function | `_read_bundle_bytes_with_fingerprint` | `path: Path` |
@@ -688,73 +1030,73 @@
 | Other / unclassified | `core/story_config.py` | 96 | function | `validate_agent_batch_tokens` | `value: int, *, field: str='hybrid_agent_tokens'` |
 | Other / unclassified | `core/story_config.py` | 104 | function | `validate_batch_tokens` | `value: int, *, field: str='batch_tokens'` |
 | Other / unclassified | `core/story_config.py` | 110 | function | `validate_output_subdir` | `raw: str` |
-| Other / unclassified | `core/story_config.py` | 127 | function | `normalize_workflow_config` | `raw: Any` |
-| Bundle / persistence | `core/story_config.py` | 155 | function | `load_misora_config` | `config_path: Path` |
-| Bundle / persistence | `core/story_config.py` | 171 | function | `save_workflow_config` | `config_path: Path, updates: Mapping[str, Any], *, clear: bool=False` |
-| Other / unclassified | `core/story_config.py` | 224 | function | `_is_translation_root` | `candidate: Path` |
-| Other / unclassified | `core/story_config.py` | 233 | function | `_is_cdn_root` | `candidate: Path, family=ADV, *, work_dir=None` |
-| Other / unclassified | `core/story_config.py` | 246 | function | `_safe_child_dirs` | `parent: Path` |
-| Other / unclassified | `core/story_config.py` | 255 | function | `_regular_db` | `path` |
-| Other / unclassified | `core/story_config.py` | 263 | function | `discover_workflow_paths` | `repo_root, raw_config=None, *, cdn_root=None, family=ADV, master_db=None, work_dir=None` |
-| Other / unclassified | `core/story_config.py` | 335 | function | `resolve_workflow_paths` | `saved: Mapping[str, Any] \| None=None, env: Mapping[str, str] \| None=None, *, cli: Mapping[str, Any] \| None=None, raw_config: Mapping[str, Any] \| None=None, repo_root: Path \| None=None, allow_auto: bool=True, family=ADV` |
-| Bundle / persistence | `core/story_config.py` | 419 | class | `InstalledBundle` | `` |
-| Other / unclassified | `core/story_config.py` | 428 | function | `_latest_manifest` | `cdn: Path, family=ADV` |
-| Other / unclassified | `core/story_config.py` | 454 | function | `_has_disk_manifest` | `cdn, family` |
-| Other / unclassified | `core/story_config.py` | 462 | function | `_read` | `path: Path` |
-| Other / unclassified | `core/story_config.py` | 476 | function | `_classify_resource_path` | `dir_parts: tuple[str, ...], output_subdir_parts: tuple[str, ...]` |
-| Other / unclassified | `core/story_config.py` | 513 | function | `_raise_scan_error` | `exc` |
-| Bundle / persistence | `core/story_config.py` | 517 | function | `iter_resource_bundles` | `resources: Path, cancel_event=None, *, on_item=None` |
-| Other / unclassified | `core/story_config.py` | 560 | function | `_scan_redirected_resources_all` | `resources: Path, *, output_subdir: str=DEFAULT_OUTPUT_SUBDIR, families=None, on_item=None` |
-| Other / unclassified | `core/story_config.py` | 619 | function | `_scan_redirected_resources` | `resources: Path, *, output_subdir: str=DEFAULT_OUTPUT_SUBDIR, family=ADV, on_item=None` |
-| Other / unclassified | `core/story_config.py` | 632 | function | `is_path_within` | `child: Path \| None, parent: Path \| None` |
-| Other / unclassified | `core/story_config.py` | 642 | function | `_paths_overlap_resolved` | `path_a: Path, path_b: Path` |
-| Other / unclassified | `core/story_config.py` | 648 | function | `_resolve_config_path` | `explicit: Path \| None` |
-| Other / unclassified | `core/story_config.py` | 657 | function | `select_targets` | `text, manifest, family=ADV, new=(), *, quiet=False` |
-| Other / unclassified | `core/story_config.py` | 692 | function | `manifest_rows` | `path, family=ADV` |
-| Other / unclassified | `core/story_config.py` | 710 | function | `_read_lock_owner` | `info_path: Path` |
-| Other / unclassified | `core/story_config.py` | 729 | function | `_win32_lock_fd` | `fd: int, *, unlock: bool=False` |
-| Other / unclassified | `core/story_config.py` | 765 | function | `lock` | `root, *, action: str=''` |
-| Other / unclassified | `core/story_config.py` | 818 | function | `checked` | `path` |
-| Other / unclassified | `core/story_config.py` | 822 | function | `_read_kyouka_inventory` | `state_dir` |
-| Bundle / persistence | `core/story_config.py` | 834 | function | `_load_kyouka_inventory` | `state_dir, cdn_root, family, *, data=None` |
-| Bundle / persistence | `core/story_config.py` | 865 | function | `_save_kyouka_inventory` | `state_dir, cdn_root, report, downloaded_paths` |
-| Other / unclassified | `core/story_config.py` | 882 | function | `_snapshot_path` | `state_dir, family` |
-| Other / unclassified | `core/story_config.py` | 887 | function | `_source_path` | `cdn, family, sid, paths` |
-| Other / unclassified | `core/story_config.py` | 900 | function | `_local_status` | `path, item` |
-| Other / unclassified | `core/story_config.py` | 913 | function | `_sync_ids` | `ids, families, entries` |
-| Other / unclassified | `core/story_config.py` | 943 | function | `sync_cdn` | `lib, *, families=None, ids=None, version=None, check_only=False, update_master_db=False, missing_only=False, cancel_event=None, progress=None` |
-| Other / unclassified | `core/story_config.py` | 1182 | function | `_workflow_module` | `` |
-| Other / unclassified | `core/story_dashboard.py` | 21 | function | `copy_to_clipboard` | `text` |
-| Other / unclassified | `core/story_dashboard.py` | 33 | function | `open_dashboard` | `path, enabled=True, *, url: str \| None=None, active_run: str \| None=None` |
-| Bundle / persistence | `core/story_dashboard.py` | 79 | function | `_json_script_payload` | `obj: Any` |
-| Other / unclassified | `core/story_dashboard.py` | 84 | function | `render_unified` | `views, *, active_run: str \| None=None, live_config: dict[str, Any] \| None=None` |
-| Other / unclassified | `core/story_dashboard.py` | 108 | function | `render` | `snapshot` |
-| Other / unclassified | `core/story_dashboard.py` | 113 | function | `render_multi` | `views, *, active_run: str \| None=None` |
-| MTL / network | `core/story_dashboard.py` | 118 | class | `_LoopbackHTTPServer` | `` |
-| MTL / network | `core/story_dashboard.py` | 122 | method | `_LoopbackHTTPServer.__init__` | `self, addr, handler_cls, *, get_views: Callable[[], list[dict[str, Any]]], token: str` |
-| MTL / network | `core/story_dashboard.py` | 130 | method | `_LoopbackHTTPServer.bound_port` | `self` |
-| Other / unclassified | `core/story_dashboard.py` | 134 | class | `_DashboardRequestHandler` | `` |
-| Other / unclassified | `core/story_dashboard.py` | 137 | method | `_DashboardRequestHandler.log_message` | `self, format: str, *args: Any` |
-| Other / unclassified | `core/story_dashboard.py` | 140 | method | `_DashboardRequestHandler._send_bytes` | `self, status: int, body: bytes, content_type: str, *, extra_headers: dict[str, str] \| None=None, send_body: bool=True` |
-| Other / unclassified | `core/story_dashboard.py` | 154 | method | `_DashboardRequestHandler._send_json` | `self, status: int, obj: Any` |
-| Other / unclassified | `core/story_dashboard.py` | 158 | method | `_DashboardRequestHandler._validate_peer_and_host` | `self` |
-| Other / unclassified | `core/story_dashboard.py` | 170 | method | `_DashboardRequestHandler._reject_method` | `self, *, send_body: bool=True` |
-| Other / unclassified | `core/story_dashboard.py` | 177 | method | `_DashboardRequestHandler.do_POST` | `self` |
-| Other / unclassified | `core/story_dashboard.py` | 180 | method | `_DashboardRequestHandler.do_PUT` | `self` |
-| Other / unclassified | `core/story_dashboard.py` | 183 | method | `_DashboardRequestHandler.do_DELETE` | `self` |
-| Other / unclassified | `core/story_dashboard.py` | 186 | method | `_DashboardRequestHandler.do_PATCH` | `self` |
-| Other / unclassified | `core/story_dashboard.py` | 189 | method | `_DashboardRequestHandler.do_OPTIONS` | `self` |
-| Other / unclassified | `core/story_dashboard.py` | 192 | method | `_DashboardRequestHandler.do_HEAD` | `self` |
-| Other / unclassified | `core/story_dashboard.py` | 195 | method | `_DashboardRequestHandler.do_GET` | `self` |
-| Other / unclassified | `core/story_dashboard.py` | 238 | class | `StoryDashboardServer` | `` |
-| Other / unclassified | `core/story_dashboard.py` | 241 | method | `StoryDashboardServer.__init__` | `self, get_views: Callable[[], list[dict[str, Any]]], *, port: int=0` |
-| Other / unclassified | `core/story_dashboard.py` | 252 | method | `StoryDashboardServer.host` | `self` |
-| Other / unclassified | `core/story_dashboard.py` | 256 | method | `StoryDashboardServer.port` | `self` |
-| Other / unclassified | `core/story_dashboard.py` | 260 | method | `StoryDashboardServer.url` | `self` |
-| Other / unclassified | `core/story_dashboard.py` | 264 | method | `StoryDashboardServer.token` | `self` |
-| Other / unclassified | `core/story_dashboard.py` | 268 | method | `StoryDashboardServer.is_running` | `self` |
-| Other / unclassified | `core/story_dashboard.py` | 272 | method | `StoryDashboardServer.start` | `self` |
-| Other / unclassified | `core/story_dashboard.py` | 293 | method | `StoryDashboardServer.stop` | `self` |
+| Other / unclassified | `core/story_config.py` | 129 | function | `normalize_workflow_config` | `raw: Any` |
+| Bundle / persistence | `core/story_config.py` | 157 | function | `load_misora_config` | `config_path: Path` |
+| Bundle / persistence | `core/story_config.py` | 173 | function | `save_workflow_config` | `config_path: Path, updates: Mapping[str, Any], *, clear: bool=False` |
+| Other / unclassified | `core/story_config.py` | 226 | function | `_is_translation_root` | `candidate: Path` |
+| Other / unclassified | `core/story_config.py` | 235 | function | `_is_cdn_root` | `candidate: Path, family=ADV, *, work_dir=None` |
+| Other / unclassified | `core/story_config.py` | 248 | function | `_safe_child_dirs` | `parent: Path` |
+| Other / unclassified | `core/story_config.py` | 257 | function | `_regular_db` | `path` |
+| Other / unclassified | `core/story_config.py` | 265 | function | `discover_workflow_paths` | `repo_root, raw_config=None, *, cdn_root=None, family=ADV, master_db=None, work_dir=None` |
+| Other / unclassified | `core/story_config.py` | 337 | function | `resolve_workflow_paths` | `saved: Mapping[str, Any] \| None=None, env: Mapping[str, str] \| None=None, *, cli: Mapping[str, Any] \| None=None, raw_config: Mapping[str, Any] \| None=None, repo_root: Path \| None=None, allow_auto: bool=True, family=ADV` |
+| Bundle / persistence | `core/story_config.py` | 421 | class | `InstalledBundle` | `` |
+| Other / unclassified | `core/story_config.py` | 430 | function | `_latest_manifest` | `cdn: Path, family=ADV` |
+| Other / unclassified | `core/story_config.py` | 456 | function | `_has_disk_manifest` | `cdn, family` |
+| Other / unclassified | `core/story_config.py` | 464 | function | `_read` | `path: Path` |
+| Other / unclassified | `core/story_config.py` | 478 | function | `_classify_resource_path` | `dir_parts: tuple[str, ...], output_subdir_parts: tuple[str, ...]` |
+| Other / unclassified | `core/story_config.py` | 515 | function | `_raise_scan_error` | `exc` |
+| Bundle / persistence | `core/story_config.py` | 519 | function | `iter_resource_bundles` | `resources: Path, cancel_event=None, *, on_item=None` |
+| Other / unclassified | `core/story_config.py` | 562 | function | `_scan_redirected_resources_all` | `resources: Path, *, output_subdir: str=DEFAULT_OUTPUT_SUBDIR, families=None, on_item=None` |
+| Other / unclassified | `core/story_config.py` | 621 | function | `_scan_redirected_resources` | `resources: Path, *, output_subdir: str=DEFAULT_OUTPUT_SUBDIR, family=ADV, on_item=None` |
+| Other / unclassified | `core/story_config.py` | 634 | function | `is_path_within` | `child: Path \| None, parent: Path \| None` |
+| Other / unclassified | `core/story_config.py` | 644 | function | `_paths_overlap_resolved` | `path_a: Path, path_b: Path` |
+| Other / unclassified | `core/story_config.py` | 650 | function | `_resolve_config_path` | `explicit: Path \| None` |
+| Other / unclassified | `core/story_config.py` | 659 | function | `select_targets` | `text, manifest, family=ADV, new=(), *, quiet=False` |
+| Other / unclassified | `core/story_config.py` | 694 | function | `manifest_rows` | `path, family=ADV` |
+| Other / unclassified | `core/story_config.py` | 712 | function | `_read_lock_owner` | `info_path: Path` |
+| Other / unclassified | `core/story_config.py` | 731 | function | `_win32_lock_fd` | `fd: int, *, unlock: bool=False` |
+| Other / unclassified | `core/story_config.py` | 767 | function | `lock` | `root, *, action: str=''` |
+| Other / unclassified | `core/story_config.py` | 820 | function | `checked` | `path` |
+| Other / unclassified | `core/story_config.py` | 824 | function | `_read_kyouka_inventory` | `state_dir` |
+| Bundle / persistence | `core/story_config.py` | 836 | function | `_load_kyouka_inventory` | `state_dir, cdn_root, family, *, data=None` |
+| Bundle / persistence | `core/story_config.py` | 867 | function | `_save_kyouka_inventory` | `state_dir, cdn_root, report, downloaded_paths` |
+| Other / unclassified | `core/story_config.py` | 884 | function | `_snapshot_path` | `state_dir, family` |
+| Other / unclassified | `core/story_config.py` | 889 | function | `_source_path` | `cdn, family, sid, paths` |
+| Other / unclassified | `core/story_config.py` | 902 | function | `_local_status` | `path, item` |
+| Other / unclassified | `core/story_config.py` | 915 | function | `_sync_ids` | `ids, families, entries` |
+| Other / unclassified | `core/story_config.py` | 945 | function | `sync_cdn` | `lib, *, families=None, ids=None, version=None, check_only=False, update_master_db=False, missing_only=False, cancel_event=None, progress=None` |
+| Other / unclassified | `core/story_config.py` | 1184 | function | `_workflow_module` | `` |
+| Other / unclassified | `core/story_dashboard.py` | 22 | function | `copy_to_clipboard` | `text` |
+| Other / unclassified | `core/story_dashboard.py` | 34 | function | `open_dashboard` | `path, enabled=True, *, url: str \| None=None, active_run: str \| None=None` |
+| Bundle / persistence | `core/story_dashboard.py` | 80 | function | `_json_script_payload` | `obj: Any` |
+| Other / unclassified | `core/story_dashboard.py` | 85 | function | `render_unified` | `views, *, active_run: str \| None=None, live_config: dict[str, Any] \| None=None` |
+| Other / unclassified | `core/story_dashboard.py` | 107 | function | `render` | `snapshot` |
+| Other / unclassified | `core/story_dashboard.py` | 112 | function | `render_multi` | `views, *, active_run: str \| None=None` |
+| MTL / network | `core/story_dashboard.py` | 117 | class | `_LoopbackHTTPServer` | `` |
+| MTL / network | `core/story_dashboard.py` | 121 | method | `_LoopbackHTTPServer.__init__` | `self, addr, handler_cls, *, get_views: Callable[[], list[dict[str, Any]]], token: str` |
+| MTL / network | `core/story_dashboard.py` | 129 | method | `_LoopbackHTTPServer.bound_port` | `self` |
+| Other / unclassified | `core/story_dashboard.py` | 133 | class | `_DashboardRequestHandler` | `` |
+| Other / unclassified | `core/story_dashboard.py` | 136 | method | `_DashboardRequestHandler.log_message` | `self, format: str, *args: Any` |
+| Other / unclassified | `core/story_dashboard.py` | 139 | method | `_DashboardRequestHandler._send_bytes` | `self, status: int, body: bytes, content_type: str, *, extra_headers: dict[str, str] \| None=None, send_body: bool=True` |
+| Other / unclassified | `core/story_dashboard.py` | 153 | method | `_DashboardRequestHandler._send_json` | `self, status: int, obj: Any` |
+| Other / unclassified | `core/story_dashboard.py` | 157 | method | `_DashboardRequestHandler._validate_peer_and_host` | `self` |
+| Other / unclassified | `core/story_dashboard.py` | 169 | method | `_DashboardRequestHandler._reject_method` | `self, *, send_body: bool=True` |
+| Other / unclassified | `core/story_dashboard.py` | 176 | method | `_DashboardRequestHandler.do_POST` | `self` |
+| Other / unclassified | `core/story_dashboard.py` | 179 | method | `_DashboardRequestHandler.do_PUT` | `self` |
+| Other / unclassified | `core/story_dashboard.py` | 182 | method | `_DashboardRequestHandler.do_DELETE` | `self` |
+| Other / unclassified | `core/story_dashboard.py` | 185 | method | `_DashboardRequestHandler.do_PATCH` | `self` |
+| Other / unclassified | `core/story_dashboard.py` | 188 | method | `_DashboardRequestHandler.do_OPTIONS` | `self` |
+| Other / unclassified | `core/story_dashboard.py` | 191 | method | `_DashboardRequestHandler.do_HEAD` | `self` |
+| Other / unclassified | `core/story_dashboard.py` | 194 | method | `_DashboardRequestHandler.do_GET` | `self` |
+| Other / unclassified | `core/story_dashboard.py` | 237 | class | `StoryDashboardServer` | `` |
+| Other / unclassified | `core/story_dashboard.py` | 240 | method | `StoryDashboardServer.__init__` | `self, get_views: Callable[[], list[dict[str, Any]]], *, port: int=0` |
+| Other / unclassified | `core/story_dashboard.py` | 251 | method | `StoryDashboardServer.host` | `self` |
+| Other / unclassified | `core/story_dashboard.py` | 255 | method | `StoryDashboardServer.port` | `self` |
+| Other / unclassified | `core/story_dashboard.py` | 259 | method | `StoryDashboardServer.url` | `self` |
+| Other / unclassified | `core/story_dashboard.py` | 263 | method | `StoryDashboardServer.token` | `self` |
+| Other / unclassified | `core/story_dashboard.py` | 267 | method | `StoryDashboardServer.is_running` | `self` |
+| Other / unclassified | `core/story_dashboard.py` | 271 | method | `StoryDashboardServer.start` | `self` |
+| Other / unclassified | `core/story_dashboard.py` | 292 | method | `StoryDashboardServer.stop` | `self` |
 | Other / unclassified | `core/story_dispatch.py` | 63 | function | `_web_prompt` | `base_prompt, slug, prefix, branch, *, zip_name=None, pub_sha=None, rules_path=None` |
 | Other / unclassified | `core/story_dispatch.py` | 82 | function | `_batch_prompts` | `run, family, *, folder=None, zip_path=None, web_slug=None, web_prefix=None, web_branch=None, segment_id=None, pub_sha=None, rules_path=None` |
 | Other / unclassified | `core/story_dispatch.py` | 122 | function | `render_agents_md` | `run, family, *, via='agent', segments=None, agent_groups=None, slot_counts=None` |
@@ -794,7 +1136,7 @@
 | Other / unclassified | `core/story_dispatch.py` | 1231 | function | `_import_reply` | `lib, run, sid, glossary, data, checkpoint, rejected` |
 | Other / unclassified | `core/story_dispatch.py` | 1293 | function | `_classify_dry_run_error` | `exc_text: str` |
 | Other / unclassified | `core/story_dispatch.py` | 1305 | function | `_collect_dry_run` | `lib, run, glossary, record, names, archives, automatic, archive` |
-| Other / unclassified | `core/story_dispatch.py` | 1423 | function | `collect` | `lib, run, archive=None, *, dry_run: bool=False` |
+| Other / unclassified | `core/story_dispatch.py` | 1436 | function | `collect` | `lib, run, archive=None, *, dry_run: bool=False` |
 | Other / unclassified | `core/story_family.py` | 10 | class | `Family` | `` |
 | Other / unclassified | `core/story_family.py` | 17 | method | `Family.manifest` | `self` |
 | Other / unclassified | `core/story_family.py` | 20 | method | `Family.filename` | `self, sid` |
@@ -804,19 +1146,19 @@
 | Other / unclassified | `core/story_family.py` | 52 | function | `installed_identity` | `path_or_name` |
 | Other / unclassified | `core/story_family.py` | 65 | function | `matches_asset` | `family, sid, asset_name` |
 | Other / unclassified | `core/story_family.py` | 70 | function | `canonical_install_filename` | `path_or_name, *, doc_kind=None, asset_name=None` |
-| Other / unclassified | `core/story_files.py` | 24 | class | `StoryError` | `` |
-| Other / unclassified | `core/story_files.py` | 28 | class | `StoryValidationError` | `` |
-| Other / unclassified | `core/story_files.py` | 32 | class | `StoryIOError` | `` |
-| Other / unclassified | `core/story_files.py` | 36 | function | `require_str` | `value: Any, field_name: str, *, allow_empty: bool=True` |
-| AST / serialization | `core/story_files.py` | 44 | function | `is_reparse_or_symlink` | `st: os.stat_result` |
-| Other / unclassified | `core/story_files.py` | 51 | function | `is_windows_reserved_name` | `segment: str` |
-| Other / unclassified | `core/story_files.py` | 59 | function | `validate_safe_relative_path` | `rel_str: str, *, field_name: str='relative_path'` |
-| AST / serialization | `core/story_files.py` | 78 | function | `assert_no_reparse_in_path` | `path: Union[str, Path], *, must_exist: bool=False` |
-| Other / unclassified | `core/story_files.py` | 111 | function | `normalize_cli_absolute_path` | `raw_path: Union[str, Path], *, allow_relative: bool=True, must_exist: bool=False, field_name: str='path'` |
-| Other / unclassified | `core/story_files.py` | 194 | function | `ensure_safe_directory` | `directory: Path` |
-| Other / unclassified | `core/story_files.py` | 204 | function | `fsync_directory_best_effort` | `directory: Path` |
-| Bundle / persistence | `core/story_files.py` | 218 | function | `publish_file_atomic` | `staged_path: Path, dest_path: Path, *, overwrite: bool=False, forbidden_samefile_path: Optional[Path]=None` |
-| Bundle / persistence | `core/story_files.py` | 315 | function | `write_bytes_atomic` | `dest_path: Path, data: bytes, *, overwrite: bool=True` |
+| Other / unclassified | `core/story_files.py` | 25 | class | `StoryError` | `` |
+| Other / unclassified | `core/story_files.py` | 29 | class | `StoryValidationError` | `` |
+| Other / unclassified | `core/story_files.py` | 33 | class | `StoryIOError` | `` |
+| Other / unclassified | `core/story_files.py` | 37 | function | `require_str` | `value: Any, field_name: str, *, allow_empty: bool=True` |
+| AST / serialization | `core/story_files.py` | 45 | function | `is_reparse_or_symlink` | `st: os.stat_result` |
+| Other / unclassified | `core/story_files.py` | 52 | function | `is_windows_reserved_name` | `segment: str` |
+| Other / unclassified | `core/story_files.py` | 60 | function | `validate_safe_relative_path` | `rel_str: str, *, field_name: str='relative_path'` |
+| AST / serialization | `core/story_files.py` | 79 | function | `assert_no_reparse_in_path` | `path: Union[str, Path], *, must_exist: bool=False` |
+| Other / unclassified | `core/story_files.py` | 112 | function | `normalize_cli_absolute_path` | `raw_path: Union[str, Path], *, allow_relative: bool=True, must_exist: bool=False, field_name: str='path'` |
+| Other / unclassified | `core/story_files.py` | 195 | function | `ensure_safe_directory` | `directory: Path` |
+| Other / unclassified | `core/story_files.py` | 205 | function | `fsync_directory_best_effort` | `directory: Path` |
+| Bundle / persistence | `core/story_files.py` | 219 | function | `publish_file_atomic` | `staged_path: Path, dest_path: Path, *, overwrite: bool=False, forbidden_samefile_path: Optional[Path]=None, expected_dest_sha256: Optional[str]=None, must_exist: Optional[bool]=None` |
+| Bundle / persistence | `core/story_files.py` | 333 | function | `write_bytes_atomic` | `dest_path: Path, data: bytes, *, overwrite: bool=True, expected_dest_sha256: Optional[str]=None, must_exist: Optional[bool]=None` |
 | Other / unclassified | `core/story_holds.py` | 23 | class | `_Suspect` | `` |
 | Other / unclassified | `core/story_holds.py` | 27 | function | `category` | `message, fallback='container or story parse failure'` |
 | Other / unclassified | `core/story_holds.py` | 35 | function | `_ledger` | `lib` |
@@ -925,13 +1267,13 @@
 | Other / unclassified | `core/story_parallel.py` | 30 | function | `validate_workers` | `value: int, *, field: str='workers'` |
 | Other / unclassified | `core/story_parallel.py` | 37 | function | `default_cpu_workers` | `configured: int=0, *, cap: int=DEFAULT_CPU_CAP` |
 | Other / unclassified | `core/story_parallel.py` | 52 | function | `parallel_map` | `items: Sequence[T], fn: Callable[[T], R], *, max_workers: int \| None=None, per_item_timeout: float \| None=None, on_progress: Callable[[int, int, T], None] \| None=None, cancel_event: Any=None, timeout_factory: Callable[[T, TimeoutError], R] \| None=None, thread_name_prefix: str='misora-story'` |
-| Other / unclassified | `core/story_parallel.py` | 158 | function | `parallel_process_map` | `items: Sequence[T], worker_fn: Callable[[T], R], *, initializer: Callable[..., None] \| None=None, initargs: tuple[Any, ...]=(), max_workers: int \| None=None, process_threshold: int=DEFAULT_PROCESS_THRESHOLD, allow_processes: bool=True, fallback_fn: Callable[[T], R] \| None=None, per_item_timeout: float \| None=None, timeout_factory: Callable[[T, TimeoutError], R] \| None=None, on_progress: Callable[[int, int, T], None] \| None=None, cancel_event: Any=None` |
-| Other / unclassified | `core/story_parallel.py` | 278 | function | `init_extract_worker` | `glossary_path_str: str, resolution: Any, family_name: str` |
-| Other / unclassified | `core/story_parallel.py` | 289 | function | `extract_episode_worker` | `task: tuple[str, str, str, Any]` |
-| Other / unclassified | `core/story_parallel.py` | 320 | function | `inspect_lipsync_worker` | `task: tuple[str, str, int, int, str]` |
-| AST / serialization | `core/story_parallel.py` | 329 | function | `verify_and_parse_synced_bundle_worker` | `task: tuple[str, str, str, str, str, int \| None, str \| None]` |
-| Other / unclassified | `core/story_parallel.py` | 410 | function | `rebuild_episode_worker` | `task: tuple[Any, ...]` |
-| Bundle / persistence | `core/story_parallel.py` | 453 | function | `inspect_installed_bundle_worker` | `task: tuple[str, str, str, str \| None, tuple[int, int] \| None, str \| None, str \| None]` |
+| Other / unclassified | `core/story_parallel.py` | 162 | function | `parallel_process_map` | `items: Sequence[T], worker_fn: Callable[[T], R], *, initializer: Callable[..., None] \| None=None, initargs: tuple[Any, ...]=(), max_workers: int \| None=None, process_threshold: int=DEFAULT_PROCESS_THRESHOLD, allow_processes: bool=True, fallback_fn: Callable[[T], R] \| None=None, per_item_timeout: float \| None=None, timeout_factory: Callable[[T, TimeoutError], R] \| None=None, on_progress: Callable[[int, int, T], None] \| None=None, cancel_event: Any=None` |
+| Other / unclassified | `core/story_parallel.py` | 286 | function | `init_extract_worker` | `glossary_path_str: str, resolution: Any, family_name: str` |
+| Other / unclassified | `core/story_parallel.py` | 297 | function | `extract_episode_worker` | `task: tuple[str, str, str, Any]` |
+| Other / unclassified | `core/story_parallel.py` | 328 | function | `inspect_lipsync_worker` | `task: tuple[str, str, int, int, str]` |
+| AST / serialization | `core/story_parallel.py` | 337 | function | `verify_and_parse_synced_bundle_worker` | `task: tuple[str, str, str, str, str, int \| None, str \| None]` |
+| Other / unclassified | `core/story_parallel.py` | 418 | function | `rebuild_episode_worker` | `task: tuple[Any, ...]` |
+| Bundle / persistence | `core/story_parallel.py` | 461 | function | `inspect_installed_bundle_worker` | `task: tuple[str, str, str, str \| None, tuple[int, int] \| None, str \| None, str \| None]` |
 | Other / unclassified | `core/story_progress.py` | 14 | function | `_can_encode` | `stream, sample: str` |
 | Other / unclassified | `core/story_progress.py` | 23 | function | `_is_tty` | `stream` |
 | Other / unclassified | `core/story_progress.py` | 30 | function | `format_duration` | `seconds: float` |
@@ -969,28 +1311,29 @@
 | Other / unclassified | `core/story_qc.py` | 94 | function | `_jp_sentence_count` | `text: str` |
 | Other / unclassified | `core/story_qc.py` | 99 | function | `_is_lowercase_continuation` | `src_text: str, dst_text: str` |
 | Other / unclassified | `core/story_qc.py` | 114 | function | `check_translation_qc` | `packet: Mapping[str, Any], restored: Mapping[str, str], addresses: Sequence[Mapping[str, Any]], *, family: Family=ADV, sid: str=''` |
-| Other / unclassified | `core/story_qc.py` | 305 | function | `_normalize_breaks` | `text: str, break_char: str='\n'` |
-| Other / unclassified | `core/story_qc.py` | 315 | function | `_measure_px_54d` | `` |
-| Other / unclassified | `core/story_qc.py` | 336 | function | `_has_wrappable_space` | `line: str` |
-| Bundle / persistence | `core/story_qc.py` | 341 | function | `check_compiled_bundle_health` | `scratch: Path, family: Family, sid: str, binding: Mapping[str, Any], addresses: Sequence[Mapping[str, Any]], restored: Mapping[str, str], *, wrap_enabled: bool=False, auto_insert_box: bool=False, expected_layout: Sequence[tuple[Any, int]] \| None=None, expected_binary: bytes \| None=None, expected_texts: Mapping[int, str] \| None=None, expected_timings: Sequence[tuple[float, float]] \| None=None, artificial_rec_indices: Sequence[int] \| AbstractSet[int] \| None=None, synth_breaker_indices: Sequence[int] \| AbstractSet[int] \| None=None` |
-| Other / unclassified | `core/story_reset.py` | 31 | class | `_Entry` | `` |
-| Undo / document lifecycle | `core/story_reset.py` | 38 | class | `_Undo` | `` |
-| UI / Tk | `core/story_reset.py` | 45 | class | `ResetPreview` | `` |
-| Bundle / persistence | `core/story_reset.py` | 58 | method | `ResetPreview.bundles` | `self` |
-| UI / Tk | `core/story_reset.py` | 63 | method | `ResetPreview.paths` | `self` |
-| UI / Tk | `core/story_reset.py` | 68 | method | `ResetPreview.directory_count` | `self` |
-| UI / Tk | `core/story_reset.py` | 72 | method | `ResetPreview.file_count` | `self` |
-| Other / unclassified | `core/story_reset.py` | 76 | function | `_root` | `path: Path \| None, label: str` |
-| Other / unclassified | `core/story_reset.py` | 86 | function | `_roots` | `paths, installed, config_path` |
-| Other / unclassified | `core/story_reset.py` | 117 | function | `_entry` | `path: Path` |
-| Other / unclassified | `core/story_reset.py` | 130 | function | `_children` | `path` |
-| Other / unclassified | `core/story_reset.py` | 134 | function | `_tree` | `path, *, bundles=False, directory=None` |
-| Other / unclassified | `core/story_reset.py` | 153 | function | `active_runs` | `paths: WorkflowPaths` |
-| Other / unclassified | `core/story_reset.py` | 170 | function | `_work_entries` | `work, runs, *, include_proven_ledger: bool=False` |
-| Other / unclassified | `core/story_reset.py` | 208 | function | `_install_plan` | `work, output` |
-| Other / unclassified | `core/story_reset.py` | 256 | function | `_remote_plan` | `paths: WorkflowPaths, scope: str, runs: tuple[str, ...], *, include_remote: bool=True, remote_url_override: str \| None=None` |
-| UI / Tk | `core/story_reset.py` | 272 | function | `preview_reset` | `paths: WorkflowPaths, scope: str, run: str \| None=None, *, config_path: Path \| None=None, show_progress: bool=False, include_remote: bool=True, remote_url_override: str \| None=None` |
-| Other / unclassified | `core/story_reset.py` | 308 | function | `execute_reset` | `paths: WorkflowPaths, preview: ResetPreview, *, config_path: Path \| None=None, show_progress: bool=False, remote_url_override: str \| None=None` |
+| Other / unclassified | `core/story_qc.py` | 310 | function | `_normalize_breaks` | `text: str, break_char: str='\n'` |
+| Other / unclassified | `core/story_qc.py` | 320 | function | `_measure_px_54d` | `` |
+| Other / unclassified | `core/story_qc.py` | 341 | function | `_has_wrappable_space` | `line: str` |
+| Other / unclassified | `core/story_qc.py` | 346 | function | `glued_adv_boundaries` | `doc, source_by_slot` |
+| Bundle / persistence | `core/story_qc.py` | 367 | function | `check_compiled_bundle_health` | `scratch: Path, family: Family, sid: str, binding: Mapping[str, Any], addresses: Sequence[Mapping[str, Any]], restored: Mapping[str, str], *, wrap_enabled: bool=False, auto_insert_box: bool=False, expected_layout: Sequence[tuple[Any, int]] \| None=None, expected_binary: bytes \| None=None, expected_texts: Mapping[int, str] \| None=None, expected_timings: Sequence[tuple[float, float]] \| None=None, artificial_rec_indices: Sequence[int] \| AbstractSet[int] \| None=None, synth_breaker_indices: Sequence[int] \| AbstractSet[int] \| None=None` |
+| Other / unclassified | `core/story_reset.py` | 33 | class | `_Entry` | `` |
+| Undo / document lifecycle | `core/story_reset.py` | 40 | class | `_Undo` | `` |
+| UI / Tk | `core/story_reset.py` | 47 | class | `ResetPreview` | `` |
+| Bundle / persistence | `core/story_reset.py` | 67 | method | `ResetPreview.bundles` | `self` |
+| UI / Tk | `core/story_reset.py` | 72 | method | `ResetPreview.paths` | `self` |
+| UI / Tk | `core/story_reset.py` | 78 | method | `ResetPreview.directory_count` | `self` |
+| UI / Tk | `core/story_reset.py` | 82 | method | `ResetPreview.file_count` | `self` |
+| Other / unclassified | `core/story_reset.py` | 86 | function | `_root` | `path: Path \| None, label: str` |
+| Other / unclassified | `core/story_reset.py` | 96 | function | `_roots` | `paths, installed, config_path` |
+| Other / unclassified | `core/story_reset.py` | 129 | function | `_entry` | `path: Path` |
+| Other / unclassified | `core/story_reset.py` | 144 | function | `_children` | `path` |
+| Other / unclassified | `core/story_reset.py` | 152 | function | `_tree` | `path, *, bundles=False, directory=None, warnings=None` |
+| Other / unclassified | `core/story_reset.py` | 181 | function | `active_runs` | `paths: WorkflowPaths, *, warnings=None` |
+| Other / unclassified | `core/story_reset.py` | 199 | function | `_work_entries` | `work, runs, warnings, *, include_proven_ledger: bool=False` |
+| Other / unclassified | `core/story_reset.py` | 237 | function | `_install_plan` | `work, output` |
+| Other / unclassified | `core/story_reset.py` | 290 | function | `_remote_plan` | `paths: WorkflowPaths, scope: str, runs: tuple[str, ...], *, include_remote: bool=True, remote_url_override: str \| None=None` |
+| UI / Tk | `core/story_reset.py` | 304 | function | `preview_reset` | `paths: WorkflowPaths, scope: str, run: str \| None=None, *, config_path: Path \| None=None, show_progress: bool=False, include_remote: bool=True, remote_url_override: str \| None=None` |
+| Other / unclassified | `core/story_reset.py` | 337 | function | `execute_reset` | `paths: WorkflowPaths, preview: ResetPreview, *, config_path: Path \| None=None, show_progress: bool=False, remote_url_override: str \| None=None` |
 | Other / unclassified | `core/story_resilience.py` | 43 | class | `PathHealth` | `` |
 | Other / unclassified | `core/story_resilience.py` | 50 | method | `PathHealth.ok` | `self` |
 | Other / unclassified | `core/story_resilience.py` | 53 | method | `PathHealth.badge` | `self` |
@@ -1021,21 +1364,22 @@
 | Other / unclassified | `core/story_web.py` | 228 | function | `_managed_cache_dir` | `state_dir: Path, slug: str` |
 | Other / unclassified | `core/story_web.py` | 235 | function | `_managed_remote_url` | `slug: str` |
 | Other / unclassified | `core/story_web.py` | 239 | function | `_ensure_managed_bare_repo` | `cache_dir: Path, remote_url: str` |
-| Other / unclassified | `core/story_web.py` | 257 | function | `_git_push_with_progress` | `repo: Path, refspec: str, *, label: str, extra_args: list[str] \| None=None, timeout: int=300` |
-| Other / unclassified | `core/story_web.py` | 316 | function | `_publish_managed_git` | `cache_dir: Path, slug: str, stage: Path, prefix: str, expected: set[str], run: str, *, remote_url: str \| None=None` |
-| Other / unclassified | `core/story_web.py` | 409 | class | `GitHubBoard` | `` |
-| Other / unclassified | `core/story_web.py` | 412 | method | `GitHubBoard.__init__` | `self, slug: str, *, token: str \| None=None` |
-| Other / unclassified | `core/story_web.py` | 420 | method | `GitHubBoard.request` | `self, endpoint: str='', *, query=None, method: str='GET', data=None` |
-| Other / unclassified | `core/story_web.py` | 482 | method | `GitHubBoard.verify_access` | `self` |
-| Other / unclassified | `core/story_web.py` | 495 | method | `GitHubBoard.head_sha` | `self, branch: str='main'` |
-| Other / unclassified | `core/story_web.py` | 501 | method | `GitHubBoard.commit_tree_sha` | `self, commit_sha: str` |
-| Other / unclassified | `core/story_web.py` | 507 | method | `GitHubBoard._create_tree_chunks` | `self, base_tree: str, items: list[tuple[str, bytes]], *, on_progress=None` |
-| Other / unclassified | `core/story_web.py` | 549 | method | `GitHubBoard.publish_files` | `self, file_map: dict[str, bytes], *, message: str, on_progress=None` |
-| Other / unclassified | `core/story_web.py` | 576 | method | `GitHubBoard._tree_rows` | `self, tree_sha: str, *, recursive: bool=False` |
-| Other / unclassified | `core/story_web.py` | 580 | method | `GitHubBoard._resolve_subtree` | `self, root_tree_sha: str, parts: list[str]` |
-| Other / unclassified | `core/story_web.py` | 590 | method | `GitHubBoard._walk_subtree_blobs` | `self, tree_sha: str, lead: str, out: dict[str, tuple[str, int]], *, depth: int=0` |
-| Other / unclassified | `core/story_web.py` | 613 | method | `GitHubBoard.list_misora_runs` | `self, ref_sha: str \| None=None` |
-| Other / unclassified | `core/story_web.py` | 626 | method | `GitHubBoard.delete_misora_runs` | `self, run_ids: tuple[str, ...], *, message: str` |
+| Other / unclassified | `core/story_web.py` | 257 | function | `_git_push_with_progress` | `repo: Path, refspec: str, *, label: str, extra_args: list[str] \| None=None, timeout: int=300, expected_head_sha: str \| None=None` |
+| Other / unclassified | `core/story_web.py` | 318 | function | `_publish_managed_git` | `cache_dir: Path, slug: str, stage: Path, prefix: str, expected: set[str], run: str, *, remote_url: str \| None=None` |
+| Other / unclassified | `core/story_web.py` | 411 | class | `GitHubBoard` | `` |
+| Other / unclassified | `core/story_web.py` | 414 | method | `GitHubBoard.__init__` | `self, slug: str, *, token: str \| None=None` |
+| Other / unclassified | `core/story_web.py` | 422 | method | `GitHubBoard.request` | `self, endpoint: str='', *, query=None, method: str='GET', data=None` |
+| Other / unclassified | `core/story_web.py` | 486 | method | `GitHubBoard.verify_access` | `self` |
+| Other / unclassified | `core/story_web.py` | 499 | method | `GitHubBoard.head_sha` | `self, branch: str='main'` |
+| Other / unclassified | `core/story_web.py` | 505 | method | `GitHubBoard.commit_tree_sha` | `self, commit_sha: str` |
+| Other / unclassified | `core/story_web.py` | 511 | method | `GitHubBoard._create_tree_chunks` | `self, base_tree: str, items: list[tuple[str, bytes]], *, on_progress=None` |
+| Other / unclassified | `core/story_web.py` | 553 | method | `GitHubBoard.publish_files` | `self, file_map: dict[str, bytes], *, message: str, on_progress=None` |
+| Other / unclassified | `core/story_web.py` | 580 | method | `GitHubBoard._tree_rows` | `self, tree_sha: str, *, recursive: bool=False` |
+| Other / unclassified | `core/story_web.py` | 584 | method | `GitHubBoard._resolve_subtree` | `self, root_tree_sha: str, parts: list[str]` |
+| Other / unclassified | `core/story_web.py` | 594 | method | `GitHubBoard._walk_subtree_blobs` | `self, tree_sha: str, lead: str, out: dict[str, tuple[str, int]], *, depth: int=0` |
+| Other / unclassified | `core/story_web.py` | 617 | method | `GitHubBoard.misora_run_trees` | `self, head: str` |
+| Other / unclassified | `core/story_web.py` | 632 | method | `GitHubBoard.list_misora_runs` | `self, ref_sha: str \| None=None` |
+| Other / unclassified | `core/story_web.py` | 635 | method | `GitHubBoard.delete_misora_runs` | `self, run_ids: tuple[str, ...], *, message: str, expected_head_sha: str \| None=None` |
 | Other / unclassified | `core/story_web.py` | 680 | method | `GitHubBoard.list_tree_blobs` | `self, ref_sha: str, prefix: str` |
 | Other / unclassified | `core/story_web.py` | 703 | method | `GitHubBoard.read_blob` | `self, blob_sha: str, expected_size: int` |
 | Other / unclassified | `core/story_web.py` | 712 | method | `GitHubBoard.worker_branch_refs` | `self, run: str` |
@@ -1056,69 +1400,70 @@
 | Other / unclassified | `core/story_web.py` | 1091 | function | `publish_web` | `lib, run` |
 | Other / unclassified | `core/story_web.py` | 1117 | function | `_collect_git_results` | `repo, run, prefix, allowed, folders, by_unit, names, *, blocked=None, auth_args=None` |
 | Other / unclassified | `core/story_web.py` | 1159 | function | `_web_results` | `lib, run, names, *, blocked=None, remote_url_override: str \| None=None` |
-| Other / unclassified | `core/story_web.py` | 1279 | function | `_git_list_misora_runs` | `cache_dir: Path, base_ref: str` |
-| Other / unclassified | `core/story_web.py` | 1296 | function | `list_remote_misora_runs` | `slug: str \| None, *, state_dir: Path \| None=None, remote_url: str \| None=None` |
-| Other / unclassified | `core/story_web.py` | 1334 | function | `prune_remote_misora_runs` | `slug: str \| None, *, runs: tuple[str, ...] \| None=None, all_runs: bool=False, state_dir: Path \| None=None, remote_url: str \| None=None` |
-| Other / unclassified | `core/story_worker.py` | 34 | function | `encode` | `obj` |
-| Other / unclassified | `core/story_worker.py` | 38 | function | `digest` | `data` |
-| Other / unclassified | `core/story_worker.py` | 42 | function | `unique` | `pairs` |
-| Other / unclassified | `core/story_worker.py` | 49 | function | `decode` | `data` |
-| Other / unclassified | `core/story_worker.py` | 63 | function | `_read_bytes` | `path` |
-| Other / unclassified | `core/story_worker.py` | 70 | function | `read` | `path` |
-| Other / unclassified | `core/story_worker.py` | 74 | function | `_block_rows` | `text` |
-| AST / serialization | `core/story_worker.py` | 83 | function | `parse_block_reply` | `text: str` |
-| AST / serialization | `core/story_worker.py` | 92 | function | `_parse_slots` | `rows` |
-| Other / unclassified | `core/story_worker.py` | 120 | function | `_check_hold` | `key, reason` |
-| AST / serialization | `core/story_worker.py` | 125 | function | `parse_direct_block_reply` | `text: str` |
-| Other / unclassified | `core/story_worker.py` | 139 | function | `decode_episode_reply` | `data: bytes` |
-| Other / unclassified | `core/story_worker.py` | 147 | function | `decode_reply` | `data: bytes` |
-| Other / unclassified | `core/story_worker.py` | 155 | function | `read_reply` | `path: Path` |
-| Other / unclassified | `core/story_worker.py` | 160 | function | `fsync_directory_best_effort` | `directory: Path` |
-| Bundle / persistence | `core/story_worker.py` | 174 | function | `save` | `path, obj` |
-| Other / unclassified | `core/story_worker.py` | 192 | function | `auto_fix` | `text, *, fixes=None` |
-| Other / unclassified | `core/story_worker.py` | 209 | function | `_auto_fix_brackets` | `src, value` |
-| Other / unclassified | `core/story_worker.py` | 233 | function | `check_line` | `src, dst` |
-| Other / unclassified | `core/story_worker.py` | 282 | function | `check_ruby` | `text` |
-| Other / unclassified | `core/story_worker.py` | 311 | function | `protect_equals` | `value` |
-| Other / unclassified | `core/story_worker.py` | 317 | function | `expose_equals` | `value` |
-| Other / unclassified | `core/story_worker.py` | 324 | function | `_validate_value` | `line, value` |
-| Other / unclassified | `core/story_worker.py` | 345 | function | `_auto_fix_avoid` | `packet, line, value` |
-| Other / unclassified | `core/story_worker.py` | 389 | function | `_avoid` | `packet, line, text` |
-| Other / unclassified | `core/story_worker.py` | 404 | function | `_prepare_value` | `line, value, *, fixes=None` |
-| UI / Tk | `core/story_worker.py` | 419 | function | `_preview` | `packet, line, value` |
-| Other / unclassified | `core/story_worker.py` | 449 | function | `_collapse` | `lines, translations` |
-| Other / unclassified | `core/story_worker.py` | 469 | function | `_audit_line_detailed` | `key, line, value, assignment, sources` |
-| Other / unclassified | `core/story_worker.py` | 487 | function | `_audit_line` | `key, line, value, assignment, sources` |
-| Other / unclassified | `core/story_worker.py` | 492 | function | `audit_partial` | `packet, answer, assignment, sources, *, fallback=None` |
-| Other / unclassified | `core/story_worker.py` | 522 | function | `_persona_drift_warnings` | `packet, line, text` |
-| Other / unclassified | `core/story_worker.py` | 539 | function | `audit_with_meta` | `packet, answer, assignment, sources` |
-| Other / unclassified | `core/story_worker.py` | 567 | function | `audit` | `packet, answer, assignment, sources` |
-| Other / unclassified | `core/story_worker.py` | 594 | function | `_ordinary` | `path, directory=False` |
-| Other / unclassified | `core/story_worker.py` | 601 | function | `read_collected_episode_ids` | `root, *, valid_ids=None` |
-| Other / unclassified | `core/story_worker.py` | 626 | function | `_resolve_segment_ids` | `job, segment` |
-| Other / unclassified | `core/story_worker.py` | 639 | function | `_validate_partition_map` | `job_ids, mapping, key_pattern, label` |
-| Other / unclassified | `core/story_worker.py` | 654 | function | `check_job_hygiene` | `root, *, allowed=None, expected=None` |
-| Other / unclassified | `core/story_worker.py` | 717 | function | `_checkpoint_parts` | `state, lines, *, revalidate=False` |
-| Other / unclassified | `core/story_worker.py` | 736 | function | `checkpoint_details` | `path, expected, total, *, lines=None` |
-| Other / unclassified | `core/story_worker.py` | 745 | function | `checkpoint_progress` | `progress, total, *, lines=None` |
-| Other / unclassified | `core/story_worker.py` | 752 | function | `checkpoint_status` | `path, expected, total` |
-| Other / unclassified | `core/story_worker.py` | 757 | function | `_emit` | `*row` |
-| Other / unclassified | `core/story_worker.py` | 761 | function | `_seen_file` | `results: Path, segment: str \| None=None` |
-| Bundle / persistence | `core/story_worker.py` | 765 | function | `_load_seen` | `results: Path, key: str, *, reset: bool=False, segment: str \| None=None` |
-| Bundle / persistence | `core/story_worker.py` | 789 | function | `_save_seen` | `results: Path, seen: dict, *, segment: str \| None=None` |
-| Other / unclassified | `core/story_worker.py` | 796 | function | `_print_window` | `sid, family, packet, keys, previous, token, counts, first, state, *, seen=None, retry_ctx=None` |
-| Other / unclassified | `core/story_worker.py` | 881 | function | `_window` | `lines, pending` |
-| Other / unclassified | `core/story_worker.py` | 912 | function | `_kana_fold` | `text` |
-| Other / unclassified | `core/story_worker.py` | 916 | function | `_third_person_profile` | `packet, line` |
-| Other / unclassified | `core/story_worker.py` | 931 | function | `_address_terms` | `packet` |
-| Other / unclassified | `core/story_worker.py` | 947 | function | `_soft_checks` | `packet, valid, prior, retried` |
-| MTL / network | `core/story_worker.py` | 984 | function | `_translate` | `packet, keys, payload, prior` |
-| Other / unclassified | `core/story_worker.py` | 1014 | function | `_resume_checkpoint` | `sid, path, state, packet` |
-| Other / unclassified | `core/story_worker.py` | 1042 | function | `_speaker_label` | `packet, line_obj` |
-| Other / unclassified | `core/story_worker.py` | 1051 | function | `_build_retry_ctx` | `packet, state, slots, *, radius=2, max_items=24` |
-| AST / serialization | `core/story_worker.py` | 1090 | function | `_box_mask_drop_warnings` | `sid, packet, saved, *, limit=30` |
-| Other / unclassified | `core/story_worker.py` | 1119 | function | `run_worker` | `root, payload=None, *, first=True, full_context=False, segment=None, _job=None` |
-| Other / unclassified | `core/story_worker.py` | 1274 | function | `main` | `` |
+| Other / unclassified | `core/story_web.py` | 1294 | function | `_git_run_trees` | `cache_dir: Path, base: str` |
+| Other / unclassified | `core/story_web.py` | 1305 | function | `list_remote_misora_runs` | `slug: str \| None, *, state_dir: Path \| None=None, remote_url: str \| None=None` |
+| Other / unclassified | `core/story_web.py` | 1311 | function | `inspect_remote_misora_runs` | `slug: str \| None, *, state_dir: Path \| None=None, remote_url: str \| None=None` |
+| Other / unclassified | `core/story_web.py` | 1348 | function | `prune_remote_misora_runs` | `slug: str \| None, *, runs: tuple[str, ...] \| None=None, all_runs: bool=False, expected_head_sha: str \| None=None, state_dir: Path \| None=None, remote_url: str \| None=None` |
+| Other / unclassified | `core/story_worker.py` | 36 | function | `encode` | `obj` |
+| Other / unclassified | `core/story_worker.py` | 40 | function | `digest` | `data` |
+| Other / unclassified | `core/story_worker.py` | 44 | function | `unique` | `pairs` |
+| Other / unclassified | `core/story_worker.py` | 51 | function | `decode` | `data` |
+| Other / unclassified | `core/story_worker.py` | 65 | function | `_read_bytes` | `path` |
+| Other / unclassified | `core/story_worker.py` | 72 | function | `read` | `path` |
+| Other / unclassified | `core/story_worker.py` | 76 | function | `_block_rows` | `text` |
+| AST / serialization | `core/story_worker.py` | 85 | function | `parse_block_reply` | `text: str` |
+| AST / serialization | `core/story_worker.py` | 94 | function | `_parse_slots` | `rows` |
+| Other / unclassified | `core/story_worker.py` | 122 | function | `_check_hold` | `key, reason` |
+| AST / serialization | `core/story_worker.py` | 127 | function | `parse_direct_block_reply` | `text: str` |
+| Other / unclassified | `core/story_worker.py` | 141 | function | `decode_episode_reply` | `data: bytes` |
+| Other / unclassified | `core/story_worker.py` | 149 | function | `decode_reply` | `data: bytes` |
+| Other / unclassified | `core/story_worker.py` | 157 | function | `read_reply` | `path: Path` |
+| Other / unclassified | `core/story_worker.py` | 162 | function | `fsync_directory_best_effort` | `directory: Path` |
+| Bundle / persistence | `core/story_worker.py` | 176 | function | `save` | `path, obj` |
+| Other / unclassified | `core/story_worker.py` | 194 | function | `auto_fix` | `text, *, fixes=None` |
+| Other / unclassified | `core/story_worker.py` | 211 | function | `_auto_fix_brackets` | `src, value` |
+| Other / unclassified | `core/story_worker.py` | 235 | function | `check_line` | `src, dst` |
+| Other / unclassified | `core/story_worker.py` | 287 | function | `check_ruby` | `text` |
+| Other / unclassified | `core/story_worker.py` | 317 | function | `protect_equals` | `value` |
+| Other / unclassified | `core/story_worker.py` | 323 | function | `expose_equals` | `value` |
+| Other / unclassified | `core/story_worker.py` | 330 | function | `_validate_value` | `line, value` |
+| Other / unclassified | `core/story_worker.py` | 352 | function | `_auto_fix_avoid` | `packet, line, value` |
+| Other / unclassified | `core/story_worker.py` | 396 | function | `_avoid` | `packet, line, text` |
+| Other / unclassified | `core/story_worker.py` | 411 | function | `_prepare_value` | `line, value, *, fixes=None` |
+| UI / Tk | `core/story_worker.py` | 426 | function | `_preview` | `packet, line, value` |
+| Other / unclassified | `core/story_worker.py` | 456 | function | `_collapse` | `lines, translations` |
+| Other / unclassified | `core/story_worker.py` | 474 | function | `_audit_line_detailed` | `key, line, value, assignment, sources` |
+| Other / unclassified | `core/story_worker.py` | 492 | function | `_audit_line` | `key, line, value, assignment, sources` |
+| Other / unclassified | `core/story_worker.py` | 497 | function | `audit_partial` | `packet, answer, assignment, sources, *, fallback=None` |
+| Other / unclassified | `core/story_worker.py` | 527 | function | `_persona_drift_warnings` | `packet, line, text` |
+| Other / unclassified | `core/story_worker.py` | 544 | function | `audit_with_meta` | `packet, answer, assignment, sources` |
+| Other / unclassified | `core/story_worker.py` | 572 | function | `audit` | `packet, answer, assignment, sources` |
+| Other / unclassified | `core/story_worker.py` | 599 | function | `_ordinary` | `path, directory=False` |
+| Other / unclassified | `core/story_worker.py` | 606 | function | `read_collected_episode_ids` | `root, *, valid_ids=None` |
+| Other / unclassified | `core/story_worker.py` | 631 | function | `_resolve_segment_ids` | `job, segment` |
+| Other / unclassified | `core/story_worker.py` | 644 | function | `_validate_partition_map` | `job_ids, mapping, key_pattern, label` |
+| Other / unclassified | `core/story_worker.py` | 659 | function | `check_job_hygiene` | `root, *, allowed=None, expected=None` |
+| Other / unclassified | `core/story_worker.py` | 722 | function | `_checkpoint_parts` | `state, lines, *, revalidate=False` |
+| Other / unclassified | `core/story_worker.py` | 741 | function | `checkpoint_details` | `path, expected, total, *, lines=None` |
+| Other / unclassified | `core/story_worker.py` | 750 | function | `checkpoint_progress` | `progress, total, *, lines=None` |
+| Other / unclassified | `core/story_worker.py` | 757 | function | `checkpoint_status` | `path, expected, total` |
+| Other / unclassified | `core/story_worker.py` | 762 | function | `_emit` | `*row` |
+| Other / unclassified | `core/story_worker.py` | 766 | function | `_seen_file` | `results: Path, segment: str \| None=None` |
+| Bundle / persistence | `core/story_worker.py` | 770 | function | `_load_seen` | `results: Path, key: str, *, reset: bool=False, segment: str \| None=None` |
+| Bundle / persistence | `core/story_worker.py` | 790 | function | `_save_seen` | `results: Path, seen: dict, *, segment: str \| None=None` |
+| Other / unclassified | `core/story_worker.py` | 797 | function | `_print_window` | `sid, family, packet, keys, previous, token, counts, first, state, *, seen=None, retry_ctx=None` |
+| Other / unclassified | `core/story_worker.py` | 882 | function | `_window` | `lines, pending` |
+| Other / unclassified | `core/story_worker.py` | 920 | function | `_kana_fold` | `text` |
+| Other / unclassified | `core/story_worker.py` | 924 | function | `_third_person_profile` | `packet, line` |
+| Other / unclassified | `core/story_worker.py` | 939 | function | `_address_terms` | `packet` |
+| Other / unclassified | `core/story_worker.py` | 955 | function | `_soft_checks` | `packet, valid, prior, retried` |
+| MTL / network | `core/story_worker.py` | 992 | function | `_translate` | `packet, keys, payload, prior, *, staged=None` |
+| Other / unclassified | `core/story_worker.py` | 1025 | function | `_resume_checkpoint` | `sid, path, state, packet` |
+| Other / unclassified | `core/story_worker.py` | 1053 | function | `_speaker_label` | `packet, line_obj` |
+| Other / unclassified | `core/story_worker.py` | 1062 | function | `_build_retry_ctx` | `packet, state, slots, *, radius=2, max_items=24` |
+| AST / serialization | `core/story_worker.py` | 1101 | function | `_box_mask_drop_warnings` | `sid, packet, saved, *, limit=30` |
+| Other / unclassified | `core/story_worker.py` | 1130 | function | `run_worker` | `root, payload=None, *, first=True, full_context=False, segment=None, _job=None` |
+| Other / unclassified | `core/story_worker.py` | 1294 | function | `main` | `` |
 | Other / unclassified | `core/story_workflow.py` | 99 | function | `_safe_dir_files` | `directory: Path` |
 | Other / unclassified | `core/story_workflow.py` | 119 | function | `_fast_inspect_receipt` | `sid, output, journal, *, expected_run=None, expected_source_sha=None, sha_cache=None` |
 | Other / unclassified | `core/story_workflow.py` | 157 | class | `Library` | `` |
@@ -1157,20 +1502,19 @@
 | Other / unclassified | `core/story_workflow.py` | 1092 | method | `Library._quarantine` | `self, run, sid, glossary, answer, reason, *, hints=None, fallback=None, candidates=None` |
 | Other / unclassified | `core/story_workflow.py` | 1136 | method | `Library.apply` | `self, run, *, rejected=None` |
 | Other / unclassified | `core/story_workflow.py` | 1146 | method | `Library._apply_prepared` | `self, run, glossary, rejected, *, blocked=None` |
-| Other / unclassified | `core/story_workflow.py` | 1425 | method | `Library.web` | `self, *, write=True` |
-| Other / unclassified | `core/story_workflow.py` | 1442 | method | `Library.retry_isolated` | `self, ids=None, *, via='agent', no_db=False, batch_size=None, batch_tokens=None, web_publish=False, no_web_publish=False, _remaining=None` |
-| Other / unclassified | `core/story_workflow.py` | 1449 | method | `Library._retry_seed` | `self, run, sid, glossary` |
-| Other / unclassified | `core/story_workflow.py` | 1452 | method | `Library.verify_holds` | `self, *, run=None, ids=None, redownload=False, prompt=False` |
-| Other / unclassified | `core/story_workflow.py` | 1496 | method | `Library.send` | `self, run, via, *, no_db=False, batch_size=None, batch_tokens=None, web_publish=False, no_web_publish=False` |
-| Other / unclassified | `core/story_workflow.py` | 1504 | method | `Library._publish_packets` | `self, record, packets` |
-| Other / unclassified | `core/story_workflow.py` | 1508 | method | `Library.publish_web` | `self, run` |
-| Other / unclassified | `core/story_workflow.py` | 1511 | method | `Library._web_results` | `self, run, names, *, blocked=None` |
-| Other / unclassified | `core/story_workflow.py` | 1514 | method | `Library._import_reply` | `self, run, sid, glossary, data, checkpoint, rejected` |
-| Other / unclassified | `core/story_workflow.py` | 1517 | method | `Library.collect` | `self, run, archive=None, *, dry_run: bool=False` |
-| Other / unclassified | `core/story_workflow.py` | 1520 | method | `Library.remove` | `self, run, action, yes` |
-| Other / unclassified | `core/story_workflow.py` | 1559 | function | `_merge_temp_pa04_registry` | `temp_reg: Path, file_sha: str` |
-| Other / unclassified | `core/story_workflow.py` | 1583 | function | `sum_counts` | `groups` |
-| Other / unclassified | `core/story_workflow.py` | 1590 | function | `main` | `argv=None` |
+| Other / unclassified | `core/story_workflow.py` | 1417 | method | `Library.web` | `self, *, write=True` |
+| Other / unclassified | `core/story_workflow.py` | 1434 | method | `Library.retry_isolated` | `self, ids=None, *, via='agent', no_db=False, batch_size=None, batch_tokens=None, web_publish=False, no_web_publish=False, _remaining=None` |
+| Other / unclassified | `core/story_workflow.py` | 1441 | method | `Library._retry_seed` | `self, run, sid, glossary` |
+| Other / unclassified | `core/story_workflow.py` | 1444 | method | `Library.verify_holds` | `self, *, run=None, ids=None, redownload=False, prompt=False` |
+| Other / unclassified | `core/story_workflow.py` | 1488 | method | `Library.send` | `self, run, via, *, no_db=False, batch_size=None, batch_tokens=None, web_publish=False, no_web_publish=False` |
+| Other / unclassified | `core/story_workflow.py` | 1496 | method | `Library._publish_packets` | `self, record, packets` |
+| Other / unclassified | `core/story_workflow.py` | 1500 | method | `Library.publish_web` | `self, run` |
+| Other / unclassified | `core/story_workflow.py` | 1503 | method | `Library._web_results` | `self, run, names, *, blocked=None` |
+| Other / unclassified | `core/story_workflow.py` | 1506 | method | `Library._import_reply` | `self, run, sid, glossary, data, checkpoint, rejected` |
+| Other / unclassified | `core/story_workflow.py` | 1509 | method | `Library.collect` | `self, run, archive=None, *, dry_run: bool=False` |
+| Other / unclassified | `core/story_workflow.py` | 1512 | method | `Library.remove` | `self, run, action, yes` |
+| Other / unclassified | `core/story_workflow.py` | 1551 | function | `sum_counts` | `groups` |
+| Other / unclassified | `core/story_workflow.py` | 1558 | function | `main` | `argv=None` |
 | AST / serialization | `core/subtitle_codec.py` | 40 | function | `format_timecode` | `seconds: float, mode: str='mmss_cc'` |
 | AST / serialization | `core/subtitle_codec.py` | 80 | function | `_parse_frac_seconds` | `frac_str: Optional[str]` |
 | AST / serialization | `core/subtitle_codec.py` | 86 | function | `parse_timecode` | `raw: str` |
@@ -1181,42 +1525,42 @@
 | AST / serialization | `core/subtitle_codec.py` | 278 | function | `serialize_subtitle_prompt_script` | `doc: SubtitleDocument, indices: Optional[Sequence[int]]=None` |
 | AST / serialization | `core/subtitle_codec.py` | 301 | function | `parse_subtitle_prompt_script` | `raw: str, expected_count: int` |
 | Other / unclassified | `core/subtitle_doc.py` | 68 | function | `canonical_f32` | `value: Any` |
-| Other / unclassified | `core/subtitle_doc.py` | 88 | function | `f32_bytes` | `value: Any` |
-| Other / unclassified | `core/subtitle_doc.py` | 93 | function | `contains_japanese` | `text: str` |
-| AST / serialization | `core/subtitle_doc.py` | 98 | function | `parse_movie_id` | `asset_name: str='', filename: str=''` |
-| Other / unclassified | `core/subtitle_doc.py` | 109 | function | `_validate_text_str` | `text: Any, *, field_label: str='text'` |
-| Other / unclassified | `core/subtitle_doc.py` | 120 | function | `_next_uid` | `` |
-| Bundle / persistence | `core/subtitle_doc.py` | 128 | class | `SubtitleBundleMeta` | `` |
-| Other / unclassified | `core/subtitle_doc.py` | 140 | class | `SubtitleRow` | `` |
-| Other / unclassified | `core/subtitle_doc.py` | 150 | method | `SubtitleRow.duration` | `self` |
-| Other / unclassified | `core/subtitle_doc.py` | 154 | method | `SubtitleRow.is_non_jp` | `self` |
-| Other / unclassified | `core/subtitle_doc.py` | 158 | method | `SubtitleRow.char_count` | `self` |
-| Other / unclassified | `core/subtitle_doc.py` | 162 | method | `SubtitleRow.cps` | `self` |
-| Other / unclassified | `core/subtitle_doc.py` | 168 | method | `SubtitleRow.clone` | `self, *, preserve_uid: bool=True` |
-| Other / unclassified | `core/subtitle_doc.py` | 179 | class | `SubtitleRowSnapshot` | `` |
-| Bundle / persistence | `core/subtitle_doc.py` | 190 | class | `SubtitleLoadSnapshot` | `` |
-| Other / unclassified | `core/subtitle_doc.py` | 199 | class | `RowDiagnostics` | `` |
-| Other / unclassified | `core/subtitle_doc.py` | 211 | function | `capture_subtitle_snapshot` | `doc: 'SubtitleDocument'` |
-| Undo / document lifecycle | `core/subtitle_doc.py` | 235 | class | `SubtitleDocument` | `` |
-| Undo / document lifecycle | `core/subtitle_doc.py` | 245 | method | `SubtitleDocument.__init__` | `self, *, asset_name: str, rows: List[SubtitleRow], raw_header: Dict[str, Any], raw_typetree: Dict[str, Any], meta: SubtitleBundleMeta` |
-| Undo / document lifecycle | `core/subtitle_doc.py` | 262 | method | `SubtitleDocument.from_typetree` | `cls, tree: Mapping[str, Any], *, asset_name: str='', filename: str='', path_id: int=0, serialized_file: str=''` |
-| Undo / document lifecycle | `core/subtitle_doc.py` | 336 | method | `SubtitleDocument.to_typetree` | `self` |
-| Bundle / persistence | `core/subtitle_doc.py` | 356 | method | `SubtitleDocument.mark_saved_baseline` | `self, patched_tree: Mapping[str, Any]` |
-| Undo / document lifecycle | `core/subtitle_doc.py` | 371 | method | `SubtitleDocument._check_index` | `self, index: int` |
-| Undo / document lifecycle | `core/subtitle_doc.py` | 376 | method | `SubtitleDocument.set_row_text` | `self, index: int, new_text: str` |
-| Undo / document lifecycle | `core/subtitle_doc.py` | 381 | method | `SubtitleDocument.set_row_timing` | `self, index: int, start_time: float, end_time: float` |
-| Undo / document lifecycle | `core/subtitle_doc.py` | 391 | method | `SubtitleDocument.restore_row_timing` | `self, index: int, start_time: float, end_time: float` |
-| Undo / document lifecycle | `core/subtitle_doc.py` | 397 | method | `SubtitleDocument.insert_row` | `self, index: int, start_time: float, end_time: float, text: str=''` |
-| Undo / document lifecycle | `core/subtitle_doc.py` | 420 | method | `SubtitleDocument.delete_row` | `self, index: int` |
-| Undo / document lifecycle | `core/subtitle_doc.py` | 425 | method | `SubtitleDocument.sort_by_start_time` | `self` |
-| Undo / document lifecycle | `core/subtitle_doc.py` | 429 | method | `SubtitleDocument.shift_timings` | `self, delta_seconds: float, indices: Optional[Iterable[int]]=None, *, clamp_zero: bool=False` |
-| Search | `core/subtitle_doc.py` | 473 | method | `SubtitleDocument.replace_rows` | `self, new_rows: Sequence[SubtitleRow]` |
-| Undo / document lifecycle | `core/subtitle_doc.py` | 498 | method | `SubtitleDocument._repeat_key_for_row` | `self, row: SubtitleRow, snapshot: Optional[SubtitleLoadSnapshot]` |
-| Undo / document lifecycle | `core/subtitle_doc.py` | 507 | method | `SubtitleDocument.repeat_sibling_indices` | `self, index: int, snapshot: Optional[SubtitleLoadSnapshot]=None` |
-| Undo / document lifecycle | `core/subtitle_doc.py` | 520 | method | `SubtitleDocument.analyze_row_diagnostics` | `self, snapshot: Optional[SubtitleLoadSnapshot]=None, *, high_cps_threshold: float=DEFAULT_HIGH_CPS_THRESHOLD, long_text_threshold: int=DEFAULT_LONG_TEXT_THRESHOLD, overlap_epsilon: float=DEFAULT_OVERLAP_EPSILON` |
-| Undo / document lifecycle | `core/subtitle_doc.py` | 592 | method | `SubtitleDocument.canonical_checkpoint_digest` | `self` |
-| Undo / document lifecycle | `core/subtitle_doc.py` | 604 | method | `SubtitleDocument.to_translation_slots` | `self` |
-| Undo / document lifecycle | `core/subtitle_doc.py` | 624 | method | `SubtitleDocument.apply_translation_slots` | `self, translations: Mapping[int, str], *, locked_indices: AbstractSet[int]=frozenset(), require_complete: bool=False` |
+| Other / unclassified | `core/subtitle_doc.py` | 90 | function | `f32_bytes` | `value: Any` |
+| Other / unclassified | `core/subtitle_doc.py` | 95 | function | `contains_japanese` | `text: str` |
+| AST / serialization | `core/subtitle_doc.py` | 100 | function | `parse_movie_id` | `asset_name: str='', filename: str=''` |
+| Other / unclassified | `core/subtitle_doc.py` | 111 | function | `_validate_text_str` | `text: Any, *, field_label: str='text'` |
+| Other / unclassified | `core/subtitle_doc.py` | 122 | function | `_next_uid` | `` |
+| Bundle / persistence | `core/subtitle_doc.py` | 130 | class | `SubtitleBundleMeta` | `` |
+| Other / unclassified | `core/subtitle_doc.py` | 142 | class | `SubtitleRow` | `` |
+| Other / unclassified | `core/subtitle_doc.py` | 152 | method | `SubtitleRow.duration` | `self` |
+| Other / unclassified | `core/subtitle_doc.py` | 156 | method | `SubtitleRow.is_non_jp` | `self` |
+| Other / unclassified | `core/subtitle_doc.py` | 160 | method | `SubtitleRow.char_count` | `self` |
+| Other / unclassified | `core/subtitle_doc.py` | 164 | method | `SubtitleRow.cps` | `self` |
+| Other / unclassified | `core/subtitle_doc.py` | 170 | method | `SubtitleRow.clone` | `self, *, preserve_uid: bool=True` |
+| Other / unclassified | `core/subtitle_doc.py` | 181 | class | `SubtitleRowSnapshot` | `` |
+| Bundle / persistence | `core/subtitle_doc.py` | 192 | class | `SubtitleLoadSnapshot` | `` |
+| Other / unclassified | `core/subtitle_doc.py` | 201 | class | `RowDiagnostics` | `` |
+| Other / unclassified | `core/subtitle_doc.py` | 213 | function | `capture_subtitle_snapshot` | `doc: 'SubtitleDocument'` |
+| Undo / document lifecycle | `core/subtitle_doc.py` | 239 | class | `SubtitleDocument` | `` |
+| Undo / document lifecycle | `core/subtitle_doc.py` | 249 | method | `SubtitleDocument.__init__` | `self, *, asset_name: str, rows: List[SubtitleRow], raw_header: Dict[str, Any], raw_typetree: Dict[str, Any], meta: SubtitleBundleMeta` |
+| Undo / document lifecycle | `core/subtitle_doc.py` | 266 | method | `SubtitleDocument.from_typetree` | `cls, tree: Mapping[str, Any], *, asset_name: str='', filename: str='', path_id: int=0, serialized_file: str=''` |
+| Undo / document lifecycle | `core/subtitle_doc.py` | 340 | method | `SubtitleDocument.to_typetree` | `self` |
+| Bundle / persistence | `core/subtitle_doc.py` | 360 | method | `SubtitleDocument.mark_saved_baseline` | `self, patched_tree: Mapping[str, Any]` |
+| Undo / document lifecycle | `core/subtitle_doc.py` | 375 | method | `SubtitleDocument._check_index` | `self, index: int` |
+| Undo / document lifecycle | `core/subtitle_doc.py` | 380 | method | `SubtitleDocument.set_row_text` | `self, index: int, new_text: str` |
+| Undo / document lifecycle | `core/subtitle_doc.py` | 385 | method | `SubtitleDocument.set_row_timing` | `self, index: int, start_time: float, end_time: float` |
+| Undo / document lifecycle | `core/subtitle_doc.py` | 395 | method | `SubtitleDocument.restore_row_timing` | `self, index: int, start_time: float, end_time: float` |
+| Undo / document lifecycle | `core/subtitle_doc.py` | 400 | method | `SubtitleDocument.insert_row` | `self, index: int, start_time: float, end_time: float, text: str=''` |
+| Undo / document lifecycle | `core/subtitle_doc.py` | 423 | method | `SubtitleDocument.delete_row` | `self, index: int` |
+| Undo / document lifecycle | `core/subtitle_doc.py` | 428 | method | `SubtitleDocument.sort_by_start_time` | `self` |
+| Undo / document lifecycle | `core/subtitle_doc.py` | 432 | method | `SubtitleDocument.shift_timings` | `self, delta_seconds: float, indices: Optional[Iterable[int]]=None, *, clamp_zero: bool=False` |
+| Search | `core/subtitle_doc.py` | 476 | method | `SubtitleDocument.replace_rows` | `self, new_rows: Sequence[SubtitleRow]` |
+| Undo / document lifecycle | `core/subtitle_doc.py` | 505 | method | `SubtitleDocument._repeat_key_for_row` | `self, row: SubtitleRow, snapshot: Optional[SubtitleLoadSnapshot]` |
+| Undo / document lifecycle | `core/subtitle_doc.py` | 514 | method | `SubtitleDocument.repeat_sibling_indices` | `self, index: int, snapshot: Optional[SubtitleLoadSnapshot]=None` |
+| Undo / document lifecycle | `core/subtitle_doc.py` | 527 | method | `SubtitleDocument.analyze_row_diagnostics` | `self, snapshot: Optional[SubtitleLoadSnapshot]=None, *, high_cps_threshold: float=DEFAULT_HIGH_CPS_THRESHOLD, long_text_threshold: int=DEFAULT_LONG_TEXT_THRESHOLD, overlap_epsilon: float=DEFAULT_OVERLAP_EPSILON` |
+| Undo / document lifecycle | `core/subtitle_doc.py` | 599 | method | `SubtitleDocument.canonical_checkpoint_digest` | `self` |
+| Undo / document lifecycle | `core/subtitle_doc.py` | 611 | method | `SubtitleDocument.to_translation_slots` | `self` |
+| Undo / document lifecycle | `core/subtitle_doc.py` | 631 | method | `SubtitleDocument.apply_translation_slots` | `self, translations: Mapping[int, str], *, locked_indices: AbstractSet[int]=frozenset(), require_complete: bool=False` |
 | Bundle / persistence | `core/subtitle_io.py` | 43 | class | `LoadedSubtitleBundle` | `` |
 | Other / unclassified | `core/subtitle_io.py` | 56 | class | `SubtitleInspection` | `` |
 | Other / unclassified | `core/subtitle_io.py` | 69 | function | `verify_subtitle_typetree` | `patched: Dict[str, Any], reopened: Dict[str, Any]` |
@@ -1243,13 +1587,20 @@
 | NGUI / CSIF | `core/subtitle_session.py` | 39 | method | `SubtitleSession.stage_import` | `self, cues, full` |
 | Other / unclassified | `core/subtitle_session.py` | 60 | method | `SubtitleSession.commit` | `self, journal, path, draft, index, label, source=None` |
 | Other / unclassified | `core/subtitle_session.py` | 90 | method | `SubtitleSession.replay` | `self, delta, reverse` |
-| XUAT / text IO | `core/text_encoding.py` | 32 | class | `DecodedText` | `` |
-| XUAT / text IO | `core/text_encoding.py` | 41 | function | `split_lines_preserve_eol` | `text: str` |
-| XUAT / text IO | `core/text_encoding.py` | 58 | function | `_is_plausible_cp932` | `text: str` |
-| XUAT / text IO | `core/text_encoding.py` | 83 | function | `detect_encoding_and_decode` | `raw_bytes: bytes` |
-| XUAT / text IO | `core/text_encoding.py` | 160 | function | `encode_with_metadata` | `text: str, encoding: str='utf-8', has_bom: bool=False, newline: Optional[str]=None` |
-| XUAT / text IO | `core/text_encoding.py` | 186 | function | `read_text_file_strictly` | `path: Union[str, Path]` |
-| Bundle / persistence | `core/text_encoding.py` | 193 | function | `write_atomic_encoded` | `path: Union[str, Path], content: str, encoding: str='utf-8', has_bom: bool=False, newline: Optional[str]=None` |
+| XUAT / text IO | `core/text_encoding.py` | 34 | class | `DecodedText` | `` |
+| XUAT / text IO | `core/text_encoding.py` | 43 | function | `split_lines_preserve_eol` | `text: str` |
+| XUAT / text IO | `core/text_encoding.py` | 60 | function | `_is_plausible_cp932` | `text: str` |
+| XUAT / text IO | `core/text_encoding.py` | 87 | function | `detect_encoding_and_decode` | `raw_bytes: bytes` |
+| XUAT / text IO | `core/text_encoding.py` | 166 | function | `encode_with_metadata` | `text: str, encoding: str='utf-8', has_bom: bool=False, newline: Optional[str]=None` |
+| XUAT / text IO | `core/text_encoding.py` | 192 | function | `read_text_file_strictly` | `path: Union[str, Path]` |
+| XUAT / text IO | `core/text_encoding.py` | 199 | class | `ExternalFileModifiedError` | `` |
+| XUAT / text IO | `core/text_encoding.py` | 202 | method | `ExternalFileModifiedError.__init__` | `self, message: str, path: Optional[Union[str, Path]]=None, expected_sha256: Optional[str]=None, actual_sha256: Optional[str]=None` |
+| XUAT / text IO | `core/text_encoding.py` | 215 | class | `_TextDestination` | `` |
+| XUAT / text IO | `core/text_encoding.py` | 221 | function | `_stable_file_sha256` | `path: Path` |
+| XUAT / text IO | `core/text_encoding.py` | 246 | function | `_text_destination` | `path: Path, expected_sha: Optional[str]=None` |
+| XUAT / text IO | `core/text_encoding.py` | 289 | function | `_verify_text_destination` | `path: Path, accepted: _TextDestination` |
+| Bundle / persistence | `core/text_encoding.py` | 301 | function | `write_atomic_bytes` | `path: Union[str, Path], data: bytes, *, expected_source_sha256: Optional[str]=None, verify_postimage: bool=False` |
+| Bundle / persistence | `core/text_encoding.py` | 366 | function | `write_atomic_encoded` | `path: Union[str, Path], content: str, encoding: str='utf-8', has_bom: bool=False, newline: Optional[str]=None, *, expected_source_sha256: Optional[str]=None, verify_postimage: bool=False` |
 | Bundle / persistence | `core/tier2_backup.py` | 24 | function | `require` | `ok, message` |
 | Bundle / persistence | `core/tier2_backup.py` | 29 | function | `digest` | `raw` |
 | Bundle / persistence | `core/tier2_backup.py` | 33 | function | `canonical_json_bytes` | `value` |
@@ -1311,46 +1662,51 @@
 | AST / serialization | `core/undo_journal.py` | 65 | class | `BoxSnapshotReplaceDelta` | `` |
 | Undo / document lifecycle | `core/undo_journal.py` | 76 | class | `PlainTextDelta` | `` |
 | Undo / document lifecycle | `core/undo_journal.py` | 84 | class | `BulkFileDelta` | `` |
-| Undo / document lifecycle | `core/undo_journal.py` | 91 | class | `MetadataDelta` | `` |
-| AST / serialization | `core/undo_journal.py` | 103 | class | `DocumentRecordsDelta` | `` |
-| AST / serialization | `core/undo_journal.py` | 124 | method | `DocumentRecordsDelta.is_native_adv` | `self` |
-| Undo / document lifecycle | `core/undo_journal.py` | 129 | class | `SubtitleEditDelta` | `` |
-| Undo / document lifecycle | `core/undo_journal.py` | 144 | class | `SubtitleRowsDelta` | `` |
-| Undo / document lifecycle | `core/undo_journal.py` | 159 | class | `UndoOperation` | `` |
-| Undo / document lifecycle | `core/undo_journal.py` | 168 | class | `_FileJournalState` | `` |
-| Undo / document lifecycle | `core/undo_journal.py` | 176 | class | `MasterUndoJournal` | `` |
-| Undo / document lifecycle | `core/undo_journal.py` | 186 | method | `MasterUndoJournal.__init__` | `self` |
-| Undo / document lifecycle | `core/undo_journal.py` | 196 | method | `MasterUndoJournal._get_key` | `self, file_path: Optional[Any]=None` |
-| Undo / document lifecycle | `core/undo_journal.py` | 206 | method | `MasterUndoJournal._get_state` | `self, file_path: Optional[Any]=None` |
-| Undo / document lifecycle | `core/undo_journal.py` | 213 | method | `MasterUndoJournal.set_active_file` | `self, file_path: Optional[Any]` |
-| Undo / document lifecycle | `core/undo_journal.py` | 223 | method | `MasterUndoJournal.begin_batch` | `self, label: str, file_path: Optional[Any]=None` |
-| Undo / document lifecycle | `core/undo_journal.py` | 240 | method | `MasterUndoJournal.discard_batch` | `self` |
-| Undo / document lifecycle | `core/undo_journal.py` | 254 | method | `MasterUndoJournal.end_batch` | `self` |
-| Undo / document lifecycle | `core/undo_journal.py` | 278 | method | `MasterUndoJournal.batch` | `self, label: str, file_path: Optional[Any]=None` |
-| AST / serialization | `core/undo_journal.py` | 292 | method | `MasterUndoJournal.record` | `self, delta: Any, label: str=''` |
-| AST / serialization | `core/undo_journal.py` | 371 | method | `MasterUndoJournal.record_native_adv` | `self, delta: DocumentRecordsDelta, label: str` |
-| Undo / document lifecycle | `core/undo_journal.py` | 385 | method | `MasterUndoJournal._push_to_state` | `self, state: _FileJournalState, op: UndoOperation, key: str` |
-| Undo / document lifecycle | `core/undo_journal.py` | 398 | method | `MasterUndoJournal.can_undo` | `self, file_path: Optional[Any]=None` |
-| Undo / document lifecycle | `core/undo_journal.py` | 403 | method | `MasterUndoJournal.can_redo` | `self, file_path: Optional[Any]=None` |
-| Undo / document lifecycle | `core/undo_journal.py` | 408 | method | `MasterUndoJournal.undo_label` | `self, file_path: Optional[Any]=None` |
-| Undo / document lifecycle | `core/undo_journal.py` | 413 | method | `MasterUndoJournal.redo_label` | `self, file_path: Optional[Any]=None` |
-| Undo / document lifecycle | `core/undo_journal.py` | 418 | method | `MasterUndoJournal.pop_undo` | `self, file_path: Optional[Any]=None` |
-| Undo / document lifecycle | `core/undo_journal.py` | 428 | method | `MasterUndoJournal.pop_redo` | `self, file_path: Optional[Any]=None` |
-| Bundle / persistence | `core/undo_journal.py` | 438 | method | `MasterUndoJournal.mark_saved` | `self, file_path: Optional[Any]=None` |
-| Undo / document lifecycle | `core/undo_journal.py` | 444 | method | `MasterUndoJournal.is_clean` | `self, file_path: Optional[Any]=None` |
-| Undo / document lifecycle | `core/undo_journal.py` | 450 | method | `MasterUndoJournal.prune_file` | `self, file_path: str` |
-| Undo / document lifecycle | `core/undo_journal.py` | 461 | method | `MasterUndoJournal.clear` | `self, file_path: Optional[Any]=None` |
-| Undo / document lifecycle | `core/undo_journal.py` | 477 | method | `MasterUndoJournal.undo_depth` | `self` |
-| Undo / document lifecycle | `core/undo_journal.py` | 481 | method | `MasterUndoJournal.redo_depth` | `self` |
-| Undo / document lifecycle | `core/undo_journal.py` | 484 | method | `MasterUndoJournal.get_undo_depth` | `self, file_path: Optional[Any]=None` |
-| Undo / document lifecycle | `core/undo_journal.py` | 489 | method | `MasterUndoJournal.get_redo_depth` | `self, file_path: Optional[Any]=None` |
-| Undo / document lifecycle | `core/undo_journal.py` | 495 | method | `MasterUndoJournal._revision` | `self` |
-| Bundle / persistence | `core/undo_journal.py` | 500 | method | `MasterUndoJournal._saved_revision` | `self` |
-| Undo / document lifecycle | `core/undo_journal.py` | 505 | function | `_auto_label` | `delta: Any` |
+| Undo / document lifecycle | `core/undo_journal.py` | 92 | class | `MetadataDelta` | `` |
+| AST / serialization | `core/undo_journal.py` | 104 | class | `DocumentRecordsDelta` | `` |
+| AST / serialization | `core/undo_journal.py` | 125 | method | `DocumentRecordsDelta.is_native_adv` | `self` |
+| Undo / document lifecycle | `core/undo_journal.py` | 130 | class | `SubtitleEditDelta` | `` |
+| Undo / document lifecycle | `core/undo_journal.py` | 145 | class | `SubtitleRowsDelta` | `` |
+| Undo / document lifecycle | `core/undo_journal.py` | 160 | class | `UndoOperation` | `` |
+| Undo / document lifecycle | `core/undo_journal.py` | 169 | class | `_FileJournalState` | `` |
+| Undo / document lifecycle | `core/undo_journal.py` | 178 | class | `MasterUndoJournal` | `` |
+| Undo / document lifecycle | `core/undo_journal.py` | 188 | method | `MasterUndoJournal.__init__` | `self` |
+| Undo / document lifecycle | `core/undo_journal.py` | 198 | method | `MasterUndoJournal._get_key` | `self, file_path: Optional[Any]=None` |
+| Undo / document lifecycle | `core/undo_journal.py` | 208 | method | `MasterUndoJournal._get_state` | `self, file_path: Optional[Any]=None` |
+| Undo / document lifecycle | `core/undo_journal.py` | 215 | method | `MasterUndoJournal.set_active_file` | `self, file_path: Optional[Any]` |
+| Undo / document lifecycle | `core/undo_journal.py` | 225 | method | `MasterUndoJournal.begin_batch` | `self, label: str, file_path: Optional[Any]=None` |
+| Undo / document lifecycle | `core/undo_journal.py` | 242 | method | `MasterUndoJournal.discard_batch` | `self` |
+| Undo / document lifecycle | `core/undo_journal.py` | 256 | method | `MasterUndoJournal.end_batch` | `self` |
+| Undo / document lifecycle | `core/undo_journal.py` | 280 | method | `MasterUndoJournal.batch` | `self, label: str, file_path: Optional[Any]=None` |
+| AST / serialization | `core/undo_journal.py` | 294 | method | `MasterUndoJournal.record` | `self, delta: Any, label: str=''` |
+| AST / serialization | `core/undo_journal.py` | 372 | method | `MasterUndoJournal.record_native_adv` | `self, delta: DocumentRecordsDelta, label: str` |
+| Undo / document lifecycle | `core/undo_journal.py` | 386 | method | `MasterUndoJournal._push_to_state` | `self, state: _FileJournalState, op: UndoOperation, key: str` |
+| Undo / document lifecycle | `core/undo_journal.py` | 399 | method | `MasterUndoJournal.can_undo` | `self, file_path: Optional[Any]=None` |
+| Undo / document lifecycle | `core/undo_journal.py` | 404 | method | `MasterUndoJournal.can_redo` | `self, file_path: Optional[Any]=None` |
+| Undo / document lifecycle | `core/undo_journal.py` | 409 | method | `MasterUndoJournal.undo_label` | `self, file_path: Optional[Any]=None` |
+| Undo / document lifecycle | `core/undo_journal.py` | 414 | method | `MasterUndoJournal.redo_label` | `self, file_path: Optional[Any]=None` |
+| Undo / document lifecycle | `core/undo_journal.py` | 419 | method | `MasterUndoJournal.pop_undo` | `self, file_path: Optional[Any]=None` |
+| Undo / document lifecycle | `core/undo_journal.py` | 429 | method | `MasterUndoJournal.pop_redo` | `self, file_path: Optional[Any]=None` |
+| Bundle / persistence | `core/undo_journal.py` | 439 | method | `MasterUndoJournal.mark_saved` | `self, file_path: Optional[Any]=None` |
+| Bundle / persistence | `core/undo_journal.py` | 445 | method | `MasterUndoJournal.invalidate_saved_revision` | `self, file_path: Optional[Any]=None` |
+| Undo / document lifecycle | `core/undo_journal.py` | 451 | method | `MasterUndoJournal.quarantine_op` | `self, file_path: Optional[Any], op: UndoOperation` |
+| Undo / document lifecycle | `core/undo_journal.py` | 461 | method | `MasterUndoJournal.has_quarantined_ops` | `self, file_path: Optional[Any]=None` |
+| Undo / document lifecycle | `core/undo_journal.py` | 467 | method | `MasterUndoJournal.is_clean` | `self, file_path: Optional[Any]=None` |
+| Undo / document lifecycle | `core/undo_journal.py` | 474 | method | `MasterUndoJournal._op_references_key` | `op: UndoOperation, key: str` |
+| Undo / document lifecycle | `core/undo_journal.py` | 485 | method | `MasterUndoJournal.prune_file` | `self, file_path: str` |
+| Undo / document lifecycle | `core/undo_journal.py` | 515 | method | `MasterUndoJournal.clear` | `self, file_path: Optional[Any]=None` |
+| Undo / document lifecycle | `core/undo_journal.py` | 531 | method | `MasterUndoJournal.undo_depth` | `self` |
+| Undo / document lifecycle | `core/undo_journal.py` | 535 | method | `MasterUndoJournal.redo_depth` | `self` |
+| Undo / document lifecycle | `core/undo_journal.py` | 538 | method | `MasterUndoJournal.get_undo_depth` | `self, file_path: Optional[Any]=None` |
+| Undo / document lifecycle | `core/undo_journal.py` | 543 | method | `MasterUndoJournal.get_redo_depth` | `self, file_path: Optional[Any]=None` |
+| Undo / document lifecycle | `core/undo_journal.py` | 549 | method | `MasterUndoJournal._revision` | `self` |
+| Bundle / persistence | `core/undo_journal.py` | 554 | method | `MasterUndoJournal._saved_revision` | `self` |
+| Undo / document lifecycle | `core/undo_journal.py` | 559 | function | `_auto_label` | `delta: Any` |
 | AST / serialization | `core/win32_process.py` | 26 | function | `_is_reparse_point` | `path: Path` |
 | Other / unclassified | `core/win32_process.py` | 37 | function | `inspect_pe_image` | `path: Path, *, expect_dll: bool, require_cui: bool, x86_only: bool, gui_error: str` |
-| Other / unclassified | `core/win32_process.py` | 309 | class | `ProcessControl` | `` |
-| Other / unclassified | `core/win32_process.py` | 316 | function | `spawn_contained_process` | `executable: Path, argv: list[str], cwd: Path, *, k32: Any, pipe_buffer_size: int, attach: Callable[[Any, Any, Any, ProcessControl], _Worker], close_stdin_immediately: bool=False, open_stdin_first: bool=False` |
+| Other / unclassified | `core/win32_process.py` | 310 | class | `ProcessControl` | `` |
+| Other / unclassified | `core/win32_process.py` | 317 | function | `_poll_process_exit` | `k32: Any, process: Any` |
+| Other / unclassified | `core/win32_process.py` | 331 | function | `spawn_contained_process` | `executable: Path, argv: list[str], cwd: Path, *, k32: Any, pipe_buffer_size: int, attach: Callable[[Any, Any, Any, ProcessControl], _Worker], close_stdin_immediately: bool=False, open_stdin_first: bool=False` |
 | Other / unclassified | `core/win_chrome.py` | 76 | function | `_is_own_window` | `hwnd: int` |
 | Other / unclassified | `core/win_chrome.py` | 85 | function | `resolve_top_level_hwnd` | `hwnd: int` |
 | Other / unclassified | `core/win_chrome.py` | 106 | function | `apply_windows_dark_title_bar` | `hwnd: int, enabled: bool` |
@@ -1365,26 +1721,29 @@
 | Other / unclassified | `core/word_wrap.py` | 58 | class | `_Token` | `` |
 | Other / unclassified | `core/word_wrap.py` | 64 | function | `_is_extending_codepoint` | `ch: str, cp: int` |
 | Other / unclassified | `core/word_wrap.py` | 75 | function | `iter_graphemes` | `text: str` |
-| Other / unclassified | `core/word_wrap.py` | 109 | function | `_is_cjk_char` | `ch: str` |
-| NGUI / CSIF | `core/word_wrap.py` | 123 | function | `_classify_ngui_token` | `tok: str` |
-| Other / unclassified | `core/word_wrap.py` | 136 | function | `_tokenize_line` | `line: str` |
-| Other / unclassified | `core/word_wrap.py` | 162 | function | `_prev_visible_idx` | `tokens: List[_Token], idx: int, start: int` |
-| Other / unclassified | `core/word_wrap.py` | 172 | function | `_next_visible_idx` | `tokens: List[_Token], idx: int` |
-| NGUI / CSIF | `core/word_wrap.py` | 183 | function | `_has_only_leading_spaces_or_tags` | `tokens: List[_Token], start: int, idx: int` |
-| NGUI / CSIF | `core/word_wrap.py` | 191 | function | `_is_tag_boundary_safe` | `tokens: List[_Token], idx: int` |
-| Other / unclassified | `core/word_wrap.py` | 202 | function | `_collect_break_candidates` | `tokens: List[_Token], start: int` |
-| Other / unclassified | `core/word_wrap.py` | 254 | function | `_wrap_single_line` | `line: str, measure_fn: Callable[[str], int], safe_width: int` |
-| Other / unclassified | `core/word_wrap.py` | 332 | function | `_join_paragraph_lines` | `lines: List[str]` |
-| AST / serialization | `core/word_wrap.py` | 357 | function | `_parse_open_tag_meta` | `tok: str` |
-| AST / serialization | `core/word_wrap.py` | 384 | function | `_parse_close_tag_kind` | `tok: str` |
-| NGUI / CSIF | `core/word_wrap.py` | 402 | function | `_advance_tag_stack` | `stack: List[Tuple[str, str, str]], line: str` |
-| AST / serialization | `core/word_wrap.py` | 424 | function | `split_wrapped_lines_into_boxes` | `text: str, max_lines: int=3` |
-| NGUI / CSIF | `core/word_wrap.py` | 452 | function | `_trailing_tag_token` | `text: str` |
-| NGUI / CSIF | `core/word_wrap.py` | 462 | function | `_leading_tag_token` | `text: str` |
-| NGUI / CSIF | `core/word_wrap.py` | 468 | function | `strip_carryover_tag_seam` | `left: str, right: str` |
-| Other / unclassified | `core/word_wrap.py` | 504 | function | `_join_unwrap_lines` | `lines: List[str]` |
-| Other / unclassified | `core/word_wrap.py` | 543 | function | `unwrap_text` | `text: str, *, break_char: str='\n', preserve_blank_paragraphs: bool=True, clean_illegal_breaks: bool=False` |
-| Other / unclassified | `core/word_wrap.py` | 598 | function | `wrap_text` | `text: str, measure_fn: Callable[[str], int], safe_width: int, *, reflow_existing_breaks: bool=False, tolerance_max_width_px: Optional[int]=None, max_lines: int=3` |
+| Other / unclassified | `core/word_wrap.py` | 115 | function | `_is_cjk_char` | `ch: str` |
+| NGUI / CSIF | `core/word_wrap.py` | 129 | function | `_classify_ngui_token` | `tok: str` |
+| Other / unclassified | `core/word_wrap.py` | 142 | function | `_tokenize_line` | `line: str` |
+| Other / unclassified | `core/word_wrap.py` | 168 | function | `_prev_visible_idx` | `tokens: List[_Token], idx: int, start: int` |
+| Other / unclassified | `core/word_wrap.py` | 178 | function | `_next_visible_idx` | `tokens: List[_Token], idx: int` |
+| NGUI / CSIF | `core/word_wrap.py` | 189 | function | `_has_only_leading_spaces_or_tags` | `tokens: List[_Token], start: int, idx: int` |
+| NGUI / CSIF | `core/word_wrap.py` | 197 | function | `_is_tag_boundary_safe` | `tokens: List[_Token], idx: int` |
+| Other / unclassified | `core/word_wrap.py` | 208 | function | `_collect_break_candidates` | `tokens: List[_Token], start: int` |
+| Other / unclassified | `core/word_wrap.py` | 260 | function | `_wrap_single_line` | `line: str, measure_fn: Callable[[str], int], safe_width: int` |
+| Other / unclassified | `core/word_wrap.py` | 338 | function | `_join_paragraph_lines` | `lines: List[str]` |
+| AST / serialization | `core/word_wrap.py` | 363 | function | `_parse_open_tag_meta` | `tok: str` |
+| AST / serialization | `core/word_wrap.py` | 390 | function | `_parse_close_tag_kind` | `tok: str` |
+| NGUI / CSIF | `core/word_wrap.py` | 408 | function | `_advance_tag_stack` | `stack: List[Tuple[str, str, str]], line: str` |
+| AST / serialization | `core/word_wrap.py` | 430 | function | `split_wrapped_lines_into_boxes` | `text: str, max_lines: int=3` |
+| NGUI / CSIF | `core/word_wrap.py` | 458 | function | `_trailing_tag_token` | `text: str` |
+| NGUI / CSIF | `core/word_wrap.py` | 468 | function | `_leading_tag_token` | `text: str` |
+| NGUI / CSIF | `core/word_wrap.py` | 474 | function | `strip_carryover_tag_seam` | `left: str, right: str` |
+| Other / unclassified | `core/word_wrap.py` | 514 | function | `missing_space_edges` | `prev_text: str, next_text: str, *, break_char: str='\n'` |
+| Other / unclassified | `core/word_wrap.py` | 539 | function | `needs_inter_segment_space` | `prev_text: str, next_text: str, *, break_char: str='\n'` |
+| Other / unclassified | `core/word_wrap.py` | 544 | function | `repair_adv_separator` | `left: str, right: str, *, break_char: str='\n', original: tuple[str, str] \| None=None` |
+| Other / unclassified | `core/word_wrap.py` | 579 | function | `_join_unwrap_lines` | `lines: List[str]` |
+| Other / unclassified | `core/word_wrap.py` | 618 | function | `unwrap_text` | `text: str, *, break_char: str='\n', preserve_blank_paragraphs: bool=True, clean_illegal_breaks: bool=False` |
+| Other / unclassified | `core/word_wrap.py` | 673 | function | `wrap_text` | `text: str, measure_fn: Callable[[str], int], safe_width: int, *, reflow_existing_breaks: bool=False, tolerance_max_width_px: Optional[int]=None, max_lines: int=3, break_char: str='\n'` |
 | Bundle / persistence | `core/workspace.py` | 37 | function | `normalize_search_scope` | `value: object` |
 | Bundle / persistence | `core/workspace.py` | 52 | class | `WorkspaceError` | `` |
 | Bundle / persistence | `core/workspace.py` | 57 | class | `LockedKeyEntry` | `` |
@@ -1449,452 +1808,459 @@
 | XUAT / text IO | `core/xuat_index.py` | 143 | function | `_is_canonical_en_text_dir` | `path: Path` |
 | XUAT / text IO | `core/xuat_index.py` | 149 | function | `_is_inside_canonical_en_text` | `path: Path` |
 | XUAT / text IO | `core/xuat_index.py` | 161 | function | `resolve_xuat_text_roots` | `roots: Iterable[Union[str, Path]]` |
-| XUAT / text IO | `core/xuat_index.py` | 221 | class | `XuatEntry` | `` |
-| XUAT / text IO | `core/xuat_index.py` | 233 | method | `XuatEntry.provenance` | `self` |
-| XUAT / text IO | `core/xuat_index.py` | 238 | class | `XuatLookupResult` | `` |
-| XUAT / text IO | `core/xuat_index.py` | 245 | function | `compute_file_sha256` | `path: Union[str, Path]` |
-| XUAT / text IO | `core/xuat_index.py` | 258 | class | `CacheState` | `` |
-| XUAT / text IO | `core/xuat_index.py` | 266 | class | `ScanHealth` | `` |
-| AST / serialization | `core/xuat_index.py` | 275 | function | `_record_skip` | `idx: 'XuatIndex', path: Path, reason: str, *, blocking: bool=True` |
-| XUAT / text IO | `core/xuat_index.py` | 285 | class | `XuatIndex` | `` |
-| XUAT / text IO | `core/xuat_index.py` | 288 | method | `XuatIndex.__init__` | `self, roots: Optional[Sequence[Path]]=None` |
-| XUAT / text IO | `core/xuat_index.py` | 312 | method | `XuatIndex.complete` | `self` |
-| XUAT / text IO | `core/xuat_index.py` | 316 | method | `XuatIndex.entries_read` | `self` |
-| XUAT / text IO | `core/xuat_index.py` | 321 | method | `XuatIndex.unique_keys` | `self` |
-| XUAT / text IO | `core/xuat_index.py` | 326 | method | `XuatIndex.duplicate_keys` | `self` |
-| XUAT / text IO | `core/xuat_index.py` | 331 | method | `XuatIndex.duplicate_entries` | `self` |
-| XUAT / text IO | `core/xuat_index.py` | 335 | method | `XuatIndex.add_entry` | `self, entry: XuatEntry` |
-| XUAT / text IO | `core/xuat_index.py` | 349 | method | `XuatIndex.lookup_all_by_norm_key` | `self, key_text: str` |
-| XUAT / text IO | `core/xuat_index.py` | 358 | method | `XuatIndex.lookup_by_value` | `self, value: str` |
-| XUAT / text IO | `core/xuat_index.py` | 365 | method | `XuatIndex._dedup_candidates` | `entries: Sequence[XuatEntry]` |
-| XUAT / text IO | `core/xuat_index.py` | 375 | method | `XuatIndex.lookup_candidates` | `self, key_text: str` |
-| XUAT / text IO | `core/xuat_index.py` | 403 | method | `XuatIndex.lookup_provenance` | `self, key_text: str` |
-| XUAT / text IO | `core/xuat_index.py` | 417 | method | `XuatIndex.lookup_translation` | `self, key_text: str` |
-| XUAT / text IO | `core/xuat_index.py` | 425 | method | `XuatIndex.__bool__` | `self` |
-| XUAT / text IO | `core/xuat_index.py` | 428 | method | `XuatIndex.__len__` | `self` |
-| XUAT / text IO | `core/xuat_index.py` | 431 | method | `XuatIndex.__contains__` | `self, key_text: object` |
-| XUAT / text IO | `core/xuat_index.py` | 436 | method | `XuatIndex.__getitem__` | `self, key_text: str` |
-| XUAT / text IO | `core/xuat_index.py` | 442 | method | `XuatIndex.get` | `self, key_text: str, default: Optional[str]=None` |
-| AST / serialization | `core/xuat_index.py` | 456 | function | `_parse_rows` | `path: Path, relative: str, text: str, category: str` |
-| XUAT / text IO | `core/xuat_index.py` | 474 | class | `_UnsafePath` | `` |
-| XUAT / text IO | `core/xuat_index.py` | 478 | function | `_identity` | `path` |
-| XUAT / text IO | `core/xuat_index.py` | 483 | function | `_canonical` | `path, category` |
-| XUAT / text IO | `core/xuat_index.py` | 505 | function | `_verify_open` | `stream, path, category, roots` |
-| XUAT / text IO | `core/xuat_index.py` | 531 | function | `_read_source` | `path, category, roots, previous_stamp=None` |
-| XUAT / text IO | `core/xuat_index.py` | 543 | function | `read_indexed_source` | `index, row` |
-| XUAT / text IO | `core/xuat_index.py` | 551 | function | `_files` | `idx, category, cancel_event` |
-| XUAT / text IO | `core/xuat_index.py` | 610 | function | `_format_decode_error` | `raw: bytes, exc: UnicodeDecodeError` |
-| XUAT / text IO | `core/xuat_index.py` | 659 | function | `_xuat_worker_count` | `file_count: int` |
-| XUAT / text IO | `core/xuat_index.py` | 665 | class | `_FileScanOutcome` | `` |
-| XUAT / text IO | `core/xuat_index.py` | 677 | function | `_scan_single_file` | `order_idx: int, path: Path, rel: str, category: str, roots: Tuple[Path, ...], prev_digest: Optional[str], prev_rows: Optional[Tuple[XuatEntry, ...]], prev_recent: Optional[bytes], prev_stamp: Optional[Tuple[int, ...]], cancel_event: Optional[threading.Event]` |
-| XUAT / text IO | `core/xuat_index.py` | 742 | function | `_merge_scan_outcome` | `idx: XuatIndex, outcome: _FileScanOutcome` |
-| XUAT / text IO | `core/xuat_index.py` | 767 | function | `_scan` | `roots, category, previous, cancel_event, progress_cb=None` |
-| XUAT / text IO | `core/xuat_index.py` | 889 | function | `build_xuat_index` | `roots: Iterable[Union[str, Path]], cancel_event: Optional[threading.Event]=None, progress_cb: Optional[Callable[[int, str], None]]=None, previous: Optional[XuatIndex]=None` |
-| XUAT / text IO | `core/xuat_index.py` | 913 | class | `CacheSources` | `` |
-| XUAT / text IO | `core/xuat_index.py` | 920 | class | `CacheSnapshot` | `` |
-| XUAT / text IO | `core/xuat_index.py` | 927 | method | `CacheSnapshot.enabled` | `self` |
-| XUAT / text IO | `core/xuat_index.py` | 933 | method | `CacheSnapshot.complete` | `self` |
-| XUAT / text IO | `core/xuat_index.py` | 937 | method | `CacheSnapshot.problem` | `self` |
-| XUAT / text IO | `core/xuat_index.py` | 942 | method | `CacheSnapshot.state` | `self` |
-| XUAT / text IO | `core/xuat_index.py` | 947 | method | `CacheSnapshot.summary` | `self` |
-| XUAT / text IO | `core/xuat_index.py` | 966 | method | `CacheSnapshot.total_failure_count` | `self` |
-| XUAT / text IO | `core/xuat_index.py` | 976 | method | `CacheSnapshot.failure_details` | `self, max_items: int=20` |
-| XUAT / text IO | `core/xuat_index.py` | 991 | method | `CacheSnapshot.decode_warning_count` | `self` |
-| XUAT / text IO | `core/xuat_index.py` | 995 | method | `CacheSnapshot.decode_warning_details` | `self, max_items: int=20` |
-| XUAT / text IO | `core/xuat_index.py` | 1005 | method | `CacheSnapshot._display_failure_path` | `self, cat_name: str, path: Optional[Path]` |
-| XUAT / text IO | `core/xuat_index.py` | 1019 | method | `CacheSnapshot._format_first_item_summary` | `self, details: List[Tuple[str, Optional[Path], str]], total: int, noun: str, max_reason_len: int` |
-| XUAT / text IO | `core/xuat_index.py` | 1038 | method | `CacheSnapshot.first_failure_summary` | `self, max_reason_len: int=120` |
-| XUAT / text IO | `core/xuat_index.py` | 1047 | method | `CacheSnapshot.first_warning_summary` | `self, max_reason_len: int=120` |
-| XUAT / text IO | `core/xuat_index.py` | 1056 | method | `CacheSnapshot.diagnostic_lines` | `self, max_items: int=20` |
-| XUAT / text IO | `core/xuat_index.py` | 1068 | method | `CacheSnapshot.warning_diagnostic_lines` | `self, max_items: int=20` |
-| XUAT / text IO | `core/xuat_index.py` | 1080 | method | `CacheSnapshot.__bool__` | `self` |
-| XUAT / text IO | `core/xuat_index.py` | 1083 | method | `CacheSnapshot.lookup_provenance` | `self, key: str` |
-| XUAT / text IO | `core/xuat_index.py` | 1087 | method | `CacheSnapshot.build` | `cls, sources, game, previous=None, cancel_event=None` |
-| XUAT / text IO | `core/xuat_index.py` | 1101 | class | `CacheMatch` | `` |
-| XUAT / text IO | `core/xuat_index.py` | 1110 | method | `CacheMatch.conflict` | `self` |
-| XUAT / text IO | `core/xuat_index.py` | 1114 | method | `CacheMatch.preferred` | `self` |
-| XUAT / text IO | `core/xuat_index.py` | 1118 | method | `CacheMatch.group` | `self` |
-| AST / serialization | `core/xuat_index.py` | 1122 | function | `match_box` | `cache, uid, current, originals, sync_manager=None` |
-| XUAT / text IO | `core/xuat_index.py` | 1129 | class | `ConflictChoices` | `` |
-| XUAT / text IO | `core/xuat_index.py` | 1131 | method | `ConflictChoices.__init__` | `self` |
-| XUAT / text IO | `core/xuat_index.py` | 1135 | method | `ConflictChoices.choose` | `self, match, row, group=False` |
-| XUAT / text IO | `core/xuat_index.py` | 1143 | method | `ConflictChoices.selected` | `self, match` |
-| XUAT / text IO | `core/xuat_index.py` | 1149 | function | `build_xuat_index_async` | `roots: Iterable[Union[str, Path]], out_queue: queue.Queue, metadata: Optional[Any]=None, cancel_event: Optional[threading.Event]=None, progress_cb: Optional[Callable[[int, str], None]]=None` |
-| XUAT / text IO | `core/xuat_index.py` | 1171 | function | `analyze_story_matches` | `doc: Any, orig_jp_map: Dict[int, str], xuat_index: XuatIndex` |
-| Other / unclassified | `core/xunity_sync.py` | 30 | class | `SyncMatch` | `` |
-| Other / unclassified | `core/xunity_sync.py` | 41 | class | `BatchSyncTarget` | `` |
-| Other / unclassified | `core/xunity_sync.py` | 53 | class | `BatchConflictItem` | `` |
-| AST / serialization | `core/xunity_sync.py` | 63 | class | `BatchMatchRecord` | `` |
-| Other / unclassified | `core/xunity_sync.py` | 73 | class | `FileSnapshot` | `` |
-| Other / unclassified | `core/xunity_sync.py` | 87 | class | `BatchSyncResult` | `` |
-| Bundle / persistence | `core/xunity_sync.py` | 106 | function | `_default_backup_path` | `source_path: Union[str, Path], backup_dir: Union[str, Path], tag: str='bak'` |
-| Other / unclassified | `core/xunity_sync.py` | 124 | function | `_iter_safe_txt_files` | `root: Path, on_error: Optional[Callable[[Path, str], None]]=None` |
-| Other / unclassified | `core/xunity_sync.py` | 169 | function | `_normcase_path` | `path: Path` |
-| Other / unclassified | `core/xunity_sync.py` | 176 | function | `_select_write_newline` | `pairs: List[Tuple[str, str]], default_nl: Optional[str]` |
-| XUAT / text IO | `core/xunity_sync.py` | 189 | function | `split_xuat_line` | `line: str` |
-| XUAT / text IO | `core/xunity_sync.py` | 217 | function | `escape_xuat_value` | `val: str` |
-| Other / unclassified | `core/xunity_sync.py` | 239 | class | `XUnitySyncManager` | `` |
-| Other / unclassified | `core/xunity_sync.py` | 245 | method | `XUnitySyncManager.__init__` | `self, project_root: Optional[Path]=None` |
-| Other / unclassified | `core/xunity_sync.py` | 251 | method | `XUnitySyncManager.register_jp_key` | `self, box_uid: Optional[int], jp_text: str` |
-| Other / unclassified | `core/xunity_sync.py` | 256 | method | `XUnitySyncManager.register_jp_keys` | `self, keys: Dict[int, str]` |
-| Other / unclassified | `core/xunity_sync.py` | 261 | method | `XUnitySyncManager.get_jp_key` | `self, box_uid: Optional[int], fallback: str=''` |
-| Other / unclassified | `core/xunity_sync.py` | 267 | method | `XUnitySyncManager.has_jp_key` | `self, box_uid: Optional[int]` |
-| Other / unclassified | `core/xunity_sync.py` | 271 | method | `XUnitySyncManager.clear_jp_keys` | `self` |
-| Other / unclassified | `core/xunity_sync.py` | 275 | method | `XUnitySyncManager.unregister_jp_keys` | `self, box_uids: Iterable[Optional[int]]` |
-| UI / Tk | `core/xunity_sync.py` | 284 | method | `XUnitySyncManager.preview_matches` | `self, japanese_key: str, search_roots: List[Path]` |
-| Other / unclassified | `core/xunity_sync.py` | 377 | method | `XUnitySyncManager.find_and_update` | `self, japanese_key: str, new_english_text: str, search_roots: List[Path], backup: bool=True, backup_dir: Optional[Path]=None` |
-| Other / unclassified | `core/xunity_sync.py` | 503 | method | `XUnitySyncManager.batch_sync` | `self, targets: List[BatchSyncTarget], search_roots: List[Path], backup: bool=True, backup_dir: Optional[Path]=None, conflict_callback: Optional[Callable[[List[BatchConflictItem]], bool]]=None, is_excluded_fn: Optional[Callable[[Path], bool]]=None, resolve_roots_fn: Optional[Callable[[Iterable[Union[str, Path]]], List[Path]]]=None, backup_path_fn: Optional[Callable[[Union[str, Path], Union[str, Path], str], Path]]=None` |
+| XUAT / text IO | `core/xuat_index.py` | 224 | class | `XuatEntry` | `` |
+| XUAT / text IO | `core/xuat_index.py` | 236 | method | `XuatEntry.provenance` | `self` |
+| XUAT / text IO | `core/xuat_index.py` | 241 | class | `XuatLookupResult` | `` |
+| XUAT / text IO | `core/xuat_index.py` | 248 | function | `compute_file_sha256` | `path: Union[str, Path]` |
+| XUAT / text IO | `core/xuat_index.py` | 261 | class | `CacheState` | `` |
+| XUAT / text IO | `core/xuat_index.py` | 269 | class | `ScanHealth` | `` |
+| AST / serialization | `core/xuat_index.py` | 278 | function | `_record_skip` | `idx: 'XuatIndex', path: Path, reason: str, *, blocking: bool=True` |
+| XUAT / text IO | `core/xuat_index.py` | 288 | class | `XuatIndex` | `` |
+| XUAT / text IO | `core/xuat_index.py` | 291 | method | `XuatIndex.__init__` | `self, roots: Optional[Sequence[Path]]=None` |
+| XUAT / text IO | `core/xuat_index.py` | 315 | method | `XuatIndex.complete` | `self` |
+| XUAT / text IO | `core/xuat_index.py` | 319 | method | `XuatIndex.entries_read` | `self` |
+| XUAT / text IO | `core/xuat_index.py` | 324 | method | `XuatIndex.unique_keys` | `self` |
+| XUAT / text IO | `core/xuat_index.py` | 329 | method | `XuatIndex.duplicate_keys` | `self` |
+| XUAT / text IO | `core/xuat_index.py` | 334 | method | `XuatIndex.duplicate_entries` | `self` |
+| XUAT / text IO | `core/xuat_index.py` | 338 | method | `XuatIndex.add_entry` | `self, entry: XuatEntry` |
+| XUAT / text IO | `core/xuat_index.py` | 352 | method | `XuatIndex.lookup_all_by_norm_key` | `self, key_text: str` |
+| XUAT / text IO | `core/xuat_index.py` | 361 | method | `XuatIndex.lookup_by_value` | `self, value: str` |
+| XUAT / text IO | `core/xuat_index.py` | 368 | method | `XuatIndex._dedup_candidates` | `entries: Sequence[XuatEntry]` |
+| XUAT / text IO | `core/xuat_index.py` | 378 | method | `XuatIndex.lookup_candidates` | `self, key_text: str` |
+| XUAT / text IO | `core/xuat_index.py` | 406 | method | `XuatIndex.lookup_provenance` | `self, key_text: str` |
+| XUAT / text IO | `core/xuat_index.py` | 420 | method | `XuatIndex.lookup_translation` | `self, key_text: str` |
+| XUAT / text IO | `core/xuat_index.py` | 428 | method | `XuatIndex.__bool__` | `self` |
+| XUAT / text IO | `core/xuat_index.py` | 431 | method | `XuatIndex.__len__` | `self` |
+| XUAT / text IO | `core/xuat_index.py` | 434 | method | `XuatIndex.__contains__` | `self, key_text: object` |
+| XUAT / text IO | `core/xuat_index.py` | 439 | method | `XuatIndex.__getitem__` | `self, key_text: str` |
+| XUAT / text IO | `core/xuat_index.py` | 445 | method | `XuatIndex.get` | `self, key_text: str, default: Optional[str]=None` |
+| AST / serialization | `core/xuat_index.py` | 459 | function | `_parse_rows` | `path: Path, relative: str, text: str, category: str` |
+| XUAT / text IO | `core/xuat_index.py` | 477 | class | `_UnsafePath` | `` |
+| XUAT / text IO | `core/xuat_index.py` | 481 | function | `_identity` | `path` |
+| XUAT / text IO | `core/xuat_index.py` | 486 | function | `_canonical` | `path, category` |
+| XUAT / text IO | `core/xuat_index.py` | 508 | function | `_verify_open` | `stream, path, category, roots` |
+| XUAT / text IO | `core/xuat_index.py` | 534 | function | `_read_source` | `path, category, roots, previous_stamp=None` |
+| XUAT / text IO | `core/xuat_index.py` | 546 | function | `read_indexed_source` | `index, row` |
+| XUAT / text IO | `core/xuat_index.py` | 554 | function | `_files` | `idx, category, cancel_event` |
+| XUAT / text IO | `core/xuat_index.py` | 613 | function | `_format_decode_error` | `raw: bytes, exc: UnicodeDecodeError` |
+| XUAT / text IO | `core/xuat_index.py` | 662 | function | `_xuat_worker_count` | `file_count: int` |
+| XUAT / text IO | `core/xuat_index.py` | 668 | class | `_FileScanOutcome` | `` |
+| XUAT / text IO | `core/xuat_index.py` | 680 | function | `_scan_single_file` | `order_idx: int, path: Path, rel: str, category: str, roots: Tuple[Path, ...], prev_digest: Optional[str], prev_rows: Optional[Tuple[XuatEntry, ...]], prev_recent: Optional[bytes], prev_stamp: Optional[Tuple[int, ...]], cancel_event: Optional[threading.Event]` |
+| XUAT / text IO | `core/xuat_index.py` | 745 | function | `_merge_scan_outcome` | `idx: XuatIndex, outcome: _FileScanOutcome` |
+| XUAT / text IO | `core/xuat_index.py` | 770 | function | `_scan` | `roots, category, previous, cancel_event, progress_cb=None` |
+| XUAT / text IO | `core/xuat_index.py` | 892 | function | `build_xuat_index` | `roots: Iterable[Union[str, Path]], cancel_event: Optional[threading.Event]=None, progress_cb: Optional[Callable[[int, str], None]]=None, previous: Optional[XuatIndex]=None` |
+| XUAT / text IO | `core/xuat_index.py` | 916 | class | `CacheSources` | `` |
+| XUAT / text IO | `core/xuat_index.py` | 923 | class | `CacheSnapshot` | `` |
+| XUAT / text IO | `core/xuat_index.py` | 930 | method | `CacheSnapshot.enabled` | `self` |
+| XUAT / text IO | `core/xuat_index.py` | 936 | method | `CacheSnapshot.complete` | `self` |
+| XUAT / text IO | `core/xuat_index.py` | 940 | method | `CacheSnapshot.problem` | `self` |
+| XUAT / text IO | `core/xuat_index.py` | 945 | method | `CacheSnapshot.state` | `self` |
+| XUAT / text IO | `core/xuat_index.py` | 950 | method | `CacheSnapshot.summary` | `self` |
+| XUAT / text IO | `core/xuat_index.py` | 969 | method | `CacheSnapshot.total_failure_count` | `self` |
+| XUAT / text IO | `core/xuat_index.py` | 979 | method | `CacheSnapshot.failure_details` | `self, max_items: int=20` |
+| XUAT / text IO | `core/xuat_index.py` | 994 | method | `CacheSnapshot.decode_warning_count` | `self` |
+| XUAT / text IO | `core/xuat_index.py` | 998 | method | `CacheSnapshot.decode_warning_details` | `self, max_items: int=20` |
+| XUAT / text IO | `core/xuat_index.py` | 1008 | method | `CacheSnapshot._display_failure_path` | `self, cat_name: str, path: Optional[Path]` |
+| XUAT / text IO | `core/xuat_index.py` | 1022 | method | `CacheSnapshot._format_first_item_summary` | `self, details: List[Tuple[str, Optional[Path], str]], total: int, noun: str, max_reason_len: int` |
+| XUAT / text IO | `core/xuat_index.py` | 1041 | method | `CacheSnapshot.first_failure_summary` | `self, max_reason_len: int=120` |
+| XUAT / text IO | `core/xuat_index.py` | 1050 | method | `CacheSnapshot.first_warning_summary` | `self, max_reason_len: int=120` |
+| XUAT / text IO | `core/xuat_index.py` | 1059 | method | `CacheSnapshot.diagnostic_lines` | `self, max_items: int=20` |
+| XUAT / text IO | `core/xuat_index.py` | 1071 | method | `CacheSnapshot.warning_diagnostic_lines` | `self, max_items: int=20` |
+| XUAT / text IO | `core/xuat_index.py` | 1083 | method | `CacheSnapshot.__bool__` | `self` |
+| XUAT / text IO | `core/xuat_index.py` | 1086 | method | `CacheSnapshot.lookup_provenance` | `self, key: str` |
+| XUAT / text IO | `core/xuat_index.py` | 1090 | method | `CacheSnapshot.build` | `cls, sources, game, previous=None, cancel_event=None` |
+| XUAT / text IO | `core/xuat_index.py` | 1104 | class | `CacheMatch` | `` |
+| XUAT / text IO | `core/xuat_index.py` | 1113 | method | `CacheMatch.conflict` | `self` |
+| XUAT / text IO | `core/xuat_index.py` | 1117 | method | `CacheMatch.preferred` | `self` |
+| XUAT / text IO | `core/xuat_index.py` | 1121 | method | `CacheMatch.group` | `self` |
+| AST / serialization | `core/xuat_index.py` | 1125 | function | `match_box` | `cache, uid, current, originals, sync_manager=None` |
+| XUAT / text IO | `core/xuat_index.py` | 1132 | class | `ConflictChoices` | `` |
+| XUAT / text IO | `core/xuat_index.py` | 1134 | method | `ConflictChoices.__init__` | `self` |
+| XUAT / text IO | `core/xuat_index.py` | 1138 | method | `ConflictChoices.choose` | `self, match, row, group=False` |
+| XUAT / text IO | `core/xuat_index.py` | 1146 | method | `ConflictChoices.selected` | `self, match` |
+| XUAT / text IO | `core/xuat_index.py` | 1152 | function | `build_xuat_index_async` | `roots: Iterable[Union[str, Path]], out_queue: queue.Queue, metadata: Optional[Any]=None, cancel_event: Optional[threading.Event]=None, progress_cb: Optional[Callable[[int, str], None]]=None` |
+| XUAT / text IO | `core/xuat_index.py` | 1174 | function | `analyze_story_matches` | `doc: Any, orig_jp_map: Dict[int, str], xuat_index: XuatIndex` |
+| Other / unclassified | `core/xunity_sync.py` | 33 | class | `SyncMatch` | `` |
+| Other / unclassified | `core/xunity_sync.py` | 44 | class | `BatchSyncTarget` | `` |
+| Other / unclassified | `core/xunity_sync.py` | 56 | class | `BatchConflictItem` | `` |
+| AST / serialization | `core/xunity_sync.py` | 66 | class | `BatchMatchRecord` | `` |
+| Other / unclassified | `core/xunity_sync.py` | 76 | class | `FileSnapshot` | `` |
+| Other / unclassified | `core/xunity_sync.py` | 91 | class | `BatchSyncResult` | `` |
+| Bundle / persistence | `core/xunity_sync.py` | 112 | function | `_default_backup_path` | `source_path: Union[str, Path], backup_dir: Union[str, Path], tag: str='bak'` |
+| Other / unclassified | `core/xunity_sync.py` | 130 | function | `_iter_safe_txt_files` | `root: Path, on_error: Optional[Callable[[Path, str], None]]=None` |
+| Other / unclassified | `core/xunity_sync.py` | 175 | function | `_normcase_path` | `path: Path` |
+| Other / unclassified | `core/xunity_sync.py` | 182 | function | `_select_write_newline` | `pairs: List[Tuple[str, str]], default_nl: Optional[str]` |
+| XUAT / text IO | `core/xunity_sync.py` | 195 | function | `split_xuat_line` | `line: str` |
+| XUAT / text IO | `core/xunity_sync.py` | 223 | function | `escape_xuat_value` | `val: str` |
+| Other / unclassified | `core/xunity_sync.py` | 246 | function | `_image` | `path: Path` |
+| NGUI / CSIF | `core/xunity_sync.py` | 259 | function | `_discard_stage` | `tmp: Path, identity: os.stat_result` |
+| NGUI / CSIF | `core/xunity_sync.py` | 269 | function | `_stage` | `path: Path, data: bytes, cleanup: ExitStack` |
+| Other / unclassified | `core/xunity_sync.py` | 281 | function | `_publish` | `path: Path, staged: Tuple[Path, tuple], expected: tuple` |
+| Other / unclassified | `core/xunity_sync.py` | 288 | class | `XUnitySyncManager` | `` |
+| Other / unclassified | `core/xunity_sync.py` | 294 | method | `XUnitySyncManager.__init__` | `self, project_root: Optional[Path]=None` |
+| Other / unclassified | `core/xunity_sync.py` | 301 | method | `XUnitySyncManager.acknowledge_recovery` | `self, path: Path, reviewed_bytes: bytes` |
+| Other / unclassified | `core/xunity_sync.py` | 307 | method | `XUnitySyncManager.register_jp_key` | `self, box_uid: Optional[int], jp_text: str` |
+| Other / unclassified | `core/xunity_sync.py` | 312 | method | `XUnitySyncManager.register_jp_keys` | `self, keys: Dict[int, str]` |
+| Other / unclassified | `core/xunity_sync.py` | 317 | method | `XUnitySyncManager.get_jp_key` | `self, box_uid: Optional[int], fallback: str=''` |
+| Other / unclassified | `core/xunity_sync.py` | 323 | method | `XUnitySyncManager.has_jp_key` | `self, box_uid: Optional[int]` |
+| Other / unclassified | `core/xunity_sync.py` | 327 | method | `XUnitySyncManager.clear_jp_keys` | `self` |
+| Other / unclassified | `core/xunity_sync.py` | 331 | method | `XUnitySyncManager.unregister_jp_keys` | `self, box_uids: Iterable[Optional[int]]` |
+| UI / Tk | `core/xunity_sync.py` | 340 | method | `XUnitySyncManager.preview_matches` | `self, japanese_key: str, search_roots: List[Path]` |
+| Other / unclassified | `core/xunity_sync.py` | 433 | method | `XUnitySyncManager.find_and_update` | `self, japanese_key: str, new_english_text: str, search_roots: List[Path], backup: bool=True, backup_dir: Optional[Path]=None` |
+| Other / unclassified | `core/xunity_sync.py` | 559 | method | `XUnitySyncManager.batch_sync` | `self, targets: List[BatchSyncTarget], search_roots: List[Path], backup: bool=True, backup_dir: Optional[Path]=None, conflict_callback: Optional[Callable[[List[BatchConflictItem]], bool]]=None, is_excluded_fn: Optional[Callable[[Path], bool]]=None, resolve_roots_fn: Optional[Callable[[Iterable[Union[str, Path]]], List[Path]]]=None, backup_path_fn: Optional[Callable[[Union[str, Path], Union[str, Path], str], Path]]=None` |
 | UI / Tk | `misora.py` | 429 | function | `_put_queue_cancellable` | `q: queue.Queue, item: Any, cancel_event: Optional[threading.Event]=None, legacy_flag_getter: Optional[Callable[[], bool]]=None` |
 | UI / Tk | `misora.py` | 434 | function | `_get_app_version` | `` |
-| Bundle / persistence | `misora.py` | 471 | function | `write_atomic_utf8` | `path: Union[str, Path], content: str, encoding: str='utf-8', has_bom: bool=False, newline: Optional[str]=None` |
-| Bundle / persistence | `misora.py` | 482 | function | `make_collision_resistant_backup_path` | `source_path: Union[str, Path], backup_dir: Union[str, Path], tag: str='bak'` |
-| UI / Tk | `misora.py` | 513 | function | `_commit_adv_change` | `app, delta, *, label=None, reverse=False` |
-| AST / serialization | `misora.py` | 517 | function | `_get_box_uid` | `box: Any` |
-| UI / Tk | `misora.py` | 529 | function | `_safe_host_attr` | `obj: Any, name: str, default: Any=None` |
-| AST / serialization | `misora.py` | 544 | function | `_resolve_edited_box_index` | `boxes: List[Any], uid: Optional[int], fallback: int` |
-| UI / Tk | `misora.py` | 554 | function | `_document_edit_checkpoint` | `app: Any` |
-| UI / Tk | `misora.py` | 601 | function | `_hash_mtl_source` | `text: str` |
-| UI / Tk | `misora.py` | 605 | function | `compute_stable_lock_key` | `box_ordinal: int, original_jp_text: str` |
-| UI / Tk | `misora.py` | 609 | function | `get_document_stable_locks` | `doc: Any, locked_uids: Set[int], original_jp_by_uid: Dict[int, str]` |
-| UI / Tk | `misora.py` | 613 | function | `restore_stable_locks` | `doc: Any, stable_locks: Iterable[Tuple[int, str]], original_jp_by_uid: Optional[Dict[int, str]]=None` |
-| UI / Tk | `misora.py` | 618 | class | `MisoraApp` | `` |
-| UI / Tk | `misora.py` | 621 | method | `MisoraApp.__init__` | `self, initial_path: Optional[str]=None, show_splash: bool=True, _progress_callback=None, restore_session: bool=True, allow_first_run_wizard: bool=False` |
-| UI / Tk | `misora.py` | 1124 | method | `MisoraApp._close_splash_safely` | `self` |
-| UI / Tk | `misora.py` | 1127 | method | `MisoraApp.withdraw` | `self` |
-| UI / Tk | `misora.py` | 1130 | method | `MisoraApp.deiconify` | `self` |
-| UI / Tk | `misora.py` | 1133 | method | `MisoraApp._apply_windows_title_bar_theme` | `self, window: Any=None` |
-| UI / Tk | `misora.py` | 1136 | method | `MisoraApp._on_toplevel_map_win_chrome` | `self, event: Any` |
-| UI / Tk | `misora.py` | 1139 | method | `MisoraApp._clamp_window_to_work_area` | `self` |
-| UI / Tk | `misora.py` | 1142 | method | `MisoraApp.get_icon` | `self, name: str, size: Tuple[int, int]=(20, 20), dpi_aware: bool=False` |
-| UI / Tk | `misora.py` | 1145 | method | `MisoraApp._is_tk_clipboard_method_patched` | `self, *names: str` |
-| UI / Tk | `misora.py` | 1161 | method | `MisoraApp.safe_clipboard_get` | `self` |
-| UI / Tk | `misora.py` | 1181 | method | `MisoraApp.safe_clipboard_set` | `self, text: str` |
-| UI / Tk | `misora.py` | 1221 | method | `MisoraApp._install_exception_hooks` | `self` |
-| UI / Tk | `misora.py` | 1224 | method | `MisoraApp.report_callback_exception` | `self, exc, val, tb` |
-| UI / Tk | `misora.py` | 1227 | method | `MisoraApp._on_app_exit` | `self` |
-| UI / Tk | `misora.py` | 1242 | method | `MisoraApp._teardown_app_resources` | `self` |
-| UI / Tk | `misora.py` | 1245 | method | `MisoraApp._on_root_destroy` | `self, event: tk.Event` |
-| UI / Tk | `misora.py` | 1248 | method | `MisoraApp.destroy` | `self` |
-| UI / Tk | `misora.py` | 1254 | method | `MisoraApp._cleanup_config_tmp_file` | `self, tmp_path: Path` |
-| Bundle / persistence | `misora.py` | 1257 | method | `MisoraApp._load_user_prefs` | `self` |
-| UI / Tk | `misora.py` | 1261 | method | `MisoraApp._migrate_legacy_localhost_url` | `raw_url: str` |
-| AST / serialization | `misora.py` | 1264 | method | `MisoraApp._cancel_mtl_box_requests` | `self` |
-| UI / Tk | `misora.py` | 1267 | method | `MisoraApp._schedule_mecab_poll` | `self` |
-| UI / Tk | `misora.py` | 1270 | method | `MisoraApp._poll_mecab_queue` | `self` |
-| UI / Tk | `misora.py` | 1273 | method | `MisoraApp._on_mecab_config_committed` | `self` |
-| Bundle / persistence | `misora.py` | 1276 | method | `MisoraApp._save_user_prefs` | `self, silent: bool=False, *, mtl_config_override: Optional[MTLConfig]=None, mecab_config_override: Optional[MecabConfig]=None, glossary_config_override: Optional[GlossaryConfig]=None, adv_command_editing_override: Optional[bool]=None, story_workflow_updates: Optional[Mapping[str, Any]]=None` |
-| UI / Tk | `misora.py` | 1284 | method | `MisoraApp.get_cdn_folder` | `self` |
-| UI / Tk | `misora.py` | 1287 | method | `MisoraApp.set_cdn_folder` | `self, folder: Optional[Union[str, Path]]` |
-| UI / Tk | `misora.py` | 1290 | method | `MisoraApp._maybe_open_first_run_wizard` | `self` |
-| UI / Tk | `misora.py` | 1293 | method | `MisoraApp.on_open_setup_wizard` | `self, *, first_run: bool=False, from_options: bool=False` |
-| UI / Tk | `misora.py` | 1297 | method | `MisoraApp._apply_setup_wizard_result` | `self, res: Optional[SetupWizardResult], *, from_options: bool=False` |
-| UI / Tk | `misora.py` | 1301 | method | `MisoraApp._detect_active_preset_name` | `self` |
-| UI / Tk | `misora.py` | 1305 | method | `MisoraApp._is_dark_color` | `hex_color: str` |
-| UI / Tk | `misora.py` | 1308 | method | `MisoraApp._is_light_theme` | `self` |
-| UI / Tk | `misora.py` | 1312 | method | `MisoraApp._shift_hex` | `hex_color: str, delta: int` |
-| UI / Tk | `misora.py` | 1315 | method | `MisoraApp._tag_role` | `self, widget: tk.Widget, role: str` |
-| UI / Tk | `misora.py` | 1319 | method | `MisoraApp.dialogue_font_family` | `self` |
-| UI / Tk | `misora.py` | 1323 | method | `MisoraApp.dialogue_font_family` | `self, value: str` |
-| UI / Tk | `misora.py` | 1327 | method | `MisoraApp.dialogue_font_size` | `self` |
-| UI / Tk | `misora.py` | 1331 | method | `MisoraApp.dialogue_font_size` | `self, value: int` |
-| UI / Tk | `misora.py` | 1334 | method | `MisoraApp._get_available_font_families` | `self` |
-| UI / Tk | `misora.py` | 1337 | method | `MisoraApp._resolve_active_dialogue_font_parts` | `self` |
-| UI / Tk | `misora.py` | 1340 | method | `MisoraApp._get_dialogue_font_tuple` | `self, size: Optional[int]=None, *styles: str` |
-| UI / Tk | `misora.py` | 1343 | method | `MisoraApp._apply_theme_and_fonts_live` | `self, save: bool=True` |
-| UI / Tk | `misora.py` | 1346 | method | `MisoraApp._apply_theme_preset` | `self, preset_name: str` |
-| UI / Tk | `misora.py` | 1349 | method | `MisoraApp._sweep_cstyle_tags` | `self, widget: Optional[tk.Text]` |
-| UI / Tk | `misora.py` | 1352 | method | `MisoraApp._configure_editor_rich_tags` | `self, widget: tk.Text, d_fam: str, d_sz: int` |
-| UI / Tk | `misora.py` | 1358 | method | `MisoraApp.on_force_open_file` | `self` |
-| UI / Tk | `misora.py` | 1361 | method | `MisoraApp._process_opened_folder` | `self, folder: Path, source_label: str='Folder'` |
-| UI / Tk | `misora.py` | 1367 | method | `MisoraApp._set_project_folder` | `self, folder: Union[str, Path]` |
-| XUAT / text IO | `misora.py` | 1370 | method | `MisoraApp._resolve_xuat_text_root` | `self, proj_dir: Optional[Path]` |
-| UI / Tk | `misora.py` | 1373 | method | `MisoraApp._detect_environment` | `self` |
-| Bundle / persistence | `misora.py` | 1376 | method | `MisoraApp._get_backup_dir` | `self` |
-| UI / Tk | `misora.py` | 1379 | method | `MisoraApp._apply_styles` | `self` |
-| UI / Tk | `misora.py` | 1396 | method | `MisoraApp._on_debug_settings_changed` | `self` |
-| UI / Tk | `misora.py` | 1399 | method | `MisoraApp._on_clear_debug_log_file` | `self` |
-| UI / Tk | `misora.py` | 1405 | method | `MisoraApp._get_monitor_work_area` | `self, x: int, y: int` |
-| AST / serialization | `misora.py` | 1408 | method | `MisoraApp._assign_speaker_to_current_box` | `self, new_speaker: str` |
-| UI / Tk | `misora.py` | 1411 | method | `MisoraApp._append_speaker_attribute` | `self, attr_suffix: str` |
-| UI / Tk | `misora.py` | 1414 | method | `MisoraApp._prompt_append_speaker_attribute` | `self` |
-| UI / Tk | `misora.py` | 1421 | method | `MisoraApp._is_widget_packed` | `w: tk.Widget` |
-| UI / Tk | `misora.py` | 1424 | method | `MisoraApp._on_toggle_edit_ribbon` | `self` |
-| UI / Tk | `misora.py` | 1427 | method | `MisoraApp._on_toggle_line_numbers` | `self` |
-| UI / Tk | `misora.py` | 1430 | method | `MisoraApp._on_toggle_column_ruler` | `self` |
-| UI / Tk | `misora.py` | 1433 | method | `MisoraApp._update_gutter_clean` | `self` |
-| UI / Tk | `misora.py` | 1436 | method | `MisoraApp._highlight_secret_whitespace` | `self, text_widget: tk.Text` |
-| UI / Tk | `misora.py` | 1442 | method | `MisoraApp._shortcut_wrap` | `self, open_tag: str, close_tag: str` |
-| UI / Tk | `misora.py` | 1446 | method | `MisoraApp._shortcut_undo` | `self` |
-| UI / Tk | `misora.py` | 1450 | method | `MisoraApp._shortcut_redo` | `self` |
-| UI / Tk | `misora.py` | 1454 | method | `MisoraApp.apply_ngui_wrapper` | `self, open_tag: str, close_tag: str, default_inner: str=''` |
-| UI / Tk | `misora.py` | 1483 | method | `MisoraApp._hide_dialogue_preview_and_restore_editor` | `self` |
-| UI / Tk | `misora.py` | 1486 | method | `MisoraApp._render_dialogue_preview_frame` | `self, speaker: str, raw_text: str` |
-| UI / Tk | `misora.py` | 1489 | method | `MisoraApp._on_toggle_preview_compiled` | `self` |
-| UI / Tk | `misora.py` | 1584 | method | `MisoraApp._get_or_create_compiled_style_tag` | `self, widget: tk.Text, bold: bool, italic: bool, underline: bool, strike: bool, sub_mode: int, fg_color: Optional[str], font_scale: float=1.0` |
-| UI / Tk | `misora.py` | 1589 | method | `MisoraApp._insert_compiled_ngui_text` | `self, widget: tk.Text, insert_pos: str, raw_text: str, base_tags: Tuple[str, ...]=()` |
-| UI / Tk | `misora.py` | 1593 | method | `MisoraApp._insert_text_wrapper` | `self, open_tag: str, close_tag: str, default_inner: str=''` |
-| UI / Tk | `misora.py` | 1663 | method | `MisoraApp.on_insert_ruby` | `self` |
-| UI / Tk | `misora.py` | 1813 | method | `MisoraApp._highlight_ngui_tags` | `self` |
-| UI / Tk | `misora.py` | 1816 | method | `MisoraApp._sync_gd_scroll_bounds` | `self, _event: Optional[tk.Event]=None` |
-| UI / Tk | `misora.py` | 1819 | method | `MisoraApp._on_gd_scrollbar` | `self, *args: Any` |
-| UI / Tk | `misora.py` | 1822 | method | `MisoraApp._on_gd_mousewheel` | `self, event: tk.Event` |
-| AST / serialization | `misora.py` | 1825 | method | `MisoraApp._auto_resize_dialogue_box` | `self` |
-| UI / Tk | `misora.py` | 1832 | method | `MisoraApp._get_active_text_widget` | `self` |
-| UI / Tk | `misora.py` | 1885 | method | `MisoraApp._get_card_text_widget` | `self, box_idx: int` |
-| UI / Tk | `misora.py` | 1901 | method | `MisoraApp._install_shortcuts_bindtag` | `self, widget: tk.Widget` |
-| UI / Tk | `misora.py` | 1910 | method | `MisoraApp._is_auxiliary_input_widget` | `self, widget: Any` |
-| UI / Tk | `misora.py` | 1941 | method | `MisoraApp._is_readonly_viewer_widget` | `self, widget: Any` |
-| UI / Tk | `misora.py` | 1961 | method | `MisoraApp._guard_root_shortcut` | `self, event: Optional[tk.Event], callback: Callable[[], Any], *, allow_alt: bool=False, block_auxiliary: bool=False, return_break: bool=False` |
-| UI / Tk | `misora.py` | 1992 | method | `MisoraApp._on_misora_shortcut` | `self, event: tk.Event` |
-| UI / Tk | `misora.py` | 2175 | method | `MisoraApp._show_csif_paste_chooser` | `self, clip_text: str` |
-| UI / Tk | `misora.py` | 2178 | method | `MisoraApp._handle_editor_csif_paste` | `self, widget: tk.Widget, clip_text: str` |
-| UI / Tk | `misora.py` | 2182 | method | `MisoraApp._clamp_text_selection_before_eof` | `widget: tk.Text` |
-| UI / Tk | `misora.py` | 2193 | method | `MisoraApp._on_text_select_all` | `self, event: tk.Event` |
-| UI / Tk | `misora.py` | 2211 | method | `MisoraApp._on_text_copy` | `self, event: tk.Event` |
-| UI / Tk | `misora.py` | 2229 | method | `MisoraApp._on_text_cut` | `self, event: tk.Event` |
-| UI / Tk | `misora.py` | 2251 | method | `MisoraApp._on_entry_select_all` | `self, event: tk.Event` |
-| UI / Tk | `misora.py` | 2267 | method | `MisoraApp._bind_shortcuts` | `self` |
-| UI / Tk | `misora.py` | 2385 | method | `MisoraApp._on_ctrl_h` | `self, _e: Optional[tk.Event]=None` |
-| UI / Tk | `misora.py` | 2395 | method | `MisoraApp._on_ctrl_f` | `self, _e: Optional[tk.Event]=None` |
-| UI / Tk | `misora.py` | 2409 | method | `MisoraApp._on_ctrl_shift_f` | `self, _e: Optional[tk.Event]=None` |
-| AST / serialization | `misora.py` | 2426 | method | `MisoraApp._clear_hidden_box0_widgets` | `self` |
-| UI / Tk | `misora.py` | 2429 | method | `MisoraApp._expected_widget_owner` | `self, kind: str` |
-| UI / Tk | `misora.py` | 2432 | method | `MisoraApp._stamp_widget_owner` | `self, kind: str, owner: Optional[Tuple[Any, Any, str]]` |
-| UI / Tk | `misora.py` | 2435 | method | `MisoraApp._clear_widget_owners` | `self, *kinds: str` |
-| UI / Tk | `misora.py` | 2438 | method | `MisoraApp._widget_owner_matches` | `self, kind: str` |
-| UI / Tk | `misora.py` | 2441 | method | `MisoraApp.on_restore_original_source` | `self` |
-| Bundle / persistence | `misora.py` | 2445 | method | `MisoraApp.on_xuat_backup` | `self` |
-| UI / Tk | `misora.py` | 2449 | method | `MisoraApp._tier2_original` | `self, index: int` |
-| UI / Tk | `misora.py` | 2453 | method | `MisoraApp._flush_active_widget` | `self` |
-| UI / Tk | `misora.py` | 2457 | method | `MisoraApp._norm_meta_path_key` | `fp: Optional[Union[str, Path]]` |
-| Bundle / persistence | `misora.py` | 2460 | method | `MisoraApp._extract_or_compute_bundle_fingerprint` | `self, doc: Any, file_path: Path` |
-| UI / Tk | `misora.py` | 2466 | method | `MisoraApp._is_lipsync_doc` | `doc: Any` |
-| UI / Tk | `misora.py` | 2470 | method | `MisoraApp._lipsync_context_tag` | `cls, doc: Any` |
-| AST / serialization | `misora.py` | 2474 | method | `MisoraApp._snapshot_box` | `box: Any` |
-| UI / Tk | `misora.py` | 2482 | method | `MisoraApp._doc_checkpoint_content` | `doc: Any, plain_text: str=''` |
-| Bundle / persistence | `misora.py` | 2486 | method | `MisoraApp._load_supported_bundle` | `cls, file_path: Path` |
-| Bundle / persistence | `misora.py` | 2491 | method | `MisoraApp._save_bundle_for_doc` | `self, env: Any, obj: Any, doc: Any, out_path: Union[str, Path], *, backup_dir: Optional[Path]=None, expected_source_sha256: Optional[str]=None` |
-| UI / Tk | `misora.py` | 2496 | method | `MisoraApp._sync_speaker_controls_for_doc` | `self, doc: Any, box: Any` |
-| UI / Tk | `misora.py` | 2499 | method | `MisoraApp._reject_unsupported_structural_op` | `self, op_label: str` |
-| UI / Tk | `misora.py` | 2502 | method | `MisoraApp._refresh_entry_source_fingerprint` | `self, entry: Optional[Dict[str, Any]], file_path: Path` |
-| AST / serialization | `misora.py` | 2507 | method | `MisoraApp._get_artificial_box_registry_path` | `self` |
-| UI / Tk | `misora.py` | 2510 | method | `MisoraApp._get_file_sha256_safe` | `self, file_path: Path, entry: Optional[Dict[str, Any]]=None` |
-| UI / Tk | `misora.py` | 2513 | method | `MisoraApp.open_file` | `self, file_path: Union[str, Path], reload_from_disk: bool=False, refresh_ui: bool=True` |
-| UI / Tk | `misora.py` | 2516 | method | `MisoraApp._update_views` | `self` |
-| UI / Tk | `misora.py` | 2519 | method | `MisoraApp._update_raw_view` | `self` |
-| UI / Tk | `misora.py` | 2522 | method | `MisoraApp._sync_raw_edit_buttons` | `self` |
-| UI / Tk | `misora.py` | 2525 | method | `MisoraApp._exit_raw_edit_mode` | `self, refresh: bool=True` |
-| UI / Tk | `misora.py` | 2528 | method | `MisoraApp.on_enter_raw_edit_mode` | `self` |
-| UI / Tk | `misora.py` | 2531 | method | `MisoraApp.on_cancel_raw_edit_mode` | `self` |
-| AST / serialization | `misora.py` | 2535 | method | `MisoraApp._parse_and_validate_raw_v2` | `v2_text: str` |
-| UI / Tk | `misora.py` | 2538 | method | `MisoraApp._remap_locks_and_jp_keys` | `self, stable_locks: List[Tuple[int, str]], old_jp_by_ordinal: Dict[int, Optional[str]], old_clean_by_ordinal: Dict[int, str], old_boxes: Optional[List[Any]]=None, old_locked_uids: Optional[Set[int]]=None` |
-| UI / Tk | `misora.py` | 2543 | method | `MisoraApp.on_apply_raw_commands` | `self` |
-| UI / Tk | `misora.py` | 2549 | method | `MisoraApp._flush_continuous_card_edits` | `self` |
-| UI / Tk | `misora.py` | 2552 | method | `MisoraApp._on_card_text_edited` | `self, box_idx: int, txt_w: tk.Text, gutter: Optional[tk.Text]=None` |
-| UI / Tk | `misora.py` | 2555 | method | `MisoraApp._on_card_focus_in` | `self, box_idx: int` |
-| UI / Tk | `misora.py` | 2558 | method | `MisoraApp._clear_card_registry` | `self` |
-| UI / Tk | `misora.py` | 2561 | method | `MisoraApp._highlight_active_card_header` | `self, active_idx: int` |
-| UI / Tk | `misora.py` | 2564 | method | `MisoraApp._sync_header_controls_for_card` | `self, box_idx: int` |
-| UI / Tk | `misora.py` | 2567 | method | `MisoraApp._copy_single_card_dialogue` | `self, box_idx: int` |
-| UI / Tk | `misora.py` | 2570 | method | `MisoraApp._card_shortcut_wrap` | `self, w: tk.Text, open_t: str, close_t: str` |
-| UI / Tk | `misora.py` | 2573 | method | `MisoraApp._highlight_ngui_tags_for_widget` | `self, w: tk.Text` |
-| UI / Tk | `misora.py` | 2576 | method | `MisoraApp.on_copy_script` | `self` |
-| UI / Tk | `misora.py` | 2581 | method | `MisoraApp._reset_speaker_pin` | `self, notify: bool=False` |
-| UI / Tk | `misora.py` | 2584 | method | `MisoraApp._on_toggle_pin_speaker` | `self` |
-| UI / Tk | `misora.py` | 2587 | method | `MisoraApp.on_select_whole_story` | `self` |
-| UI / Tk | `misora.py` | 2590 | method | `MisoraApp.on_text_cut` | `self` |
-| UI / Tk | `misora.py` | 2593 | method | `MisoraApp.on_text_copy` | `self` |
-| UI / Tk | `misora.py` | 2596 | method | `MisoraApp.on_text_paste` | `self` |
-| UI / Tk | `misora.py` | 2599 | method | `MisoraApp._push_undo` | `self, label: str='Edit'` |
-| UI / Tk | `misora.py` | 2607 | method | `MisoraApp._mark_document_dirty` | `self, file_path: Optional[Union[str, Path]]` |
-| UI / Tk | `misora.py` | 2610 | method | `MisoraApp._reset_as_selection_anchor` | `self` |
-| AST / serialization | `misora.py` | 2613 | method | `MisoraApp._snapshot_selected_box_uids` | `self` |
-| AST / serialization | `misora.py` | 2616 | method | `MisoraApp._restore_selected_box_uids` | `self, selected_uids: Set[int], box0_selected: bool` |
-| UI / Tk | `misora.py` | 2619 | method | `MisoraApp._as_apply_shift_range` | `self, target_idx: int, *, move_pointer: bool` |
-| UI / Tk | `misora.py` | 2622 | method | `MisoraApp._on_as_shift_arrow` | `self, delta: int` |
-| UI / Tk | `misora.py` | 2625 | method | `MisoraApp._on_as_escape_clear_selection` | `self` |
-| UI / Tk | `misora.py` | 2628 | method | `MisoraApp._build_window_title` | `self` |
-| UI / Tk | `misora.py` | 2631 | method | `MisoraApp._dirty_state_changed` | `self` |
-| AST / serialization | `misora.py` | 2634 | method | `MisoraApp._record_saved_checkpoint` | `self, file_path: Optional[Union[str, Path]], doc: Optional[Any], plain_text: str=''` |
-| UI / Tk | `misora.py` | 2638 | method | `MisoraApp._evaluate_checkpoints_for_op` | `self, op: Any` |
-| AST / serialization | `misora.py` | 2641 | method | `MisoraApp._sync_clean_view_to_current_box` | `self` |
-| AST / serialization | `misora.py` | 2644 | method | `MisoraApp._track_modified_box_uid` | `self, box_or_index: Any` |
-| UI / Tk | `misora.py` | 2647 | method | `MisoraApp._sync_modified_uids_from_indices` | `self` |
-| AST / serialization | `misora.py` | 2650 | method | `MisoraApp.on_box_new` | `self` |
-| AST / serialization | `misora.py` | 2653 | method | `MisoraApp.on_insert_continuation_box` | `self` |
-| AST / serialization | `misora.py` | 2656 | method | `MisoraApp.on_delete_artificial_box` | `self` |
-| AST / serialization | `misora.py` | 2659 | method | `MisoraApp.on_box_copy` | `self` |
-| AST / serialization | `misora.py` | 2662 | method | `MisoraApp.on_box_cut` | `self` |
-| AST / serialization | `misora.py` | 2666 | method | `MisoraApp._clone_box_snapshot` | `snap: BoxSnapshot` |
-| AST / serialization | `misora.py` | 2669 | method | `MisoraApp._show_box_paste_mode_dialog` | `self, block_count: int, sp_desc: str, selected_targets: List[int], total_boxes: int, is_box0: bool=False` |
-| AST / serialization | `misora.py` | 2673 | method | `MisoraApp.on_box_paste` | `self, confirm: bool=True, mode: Optional[str]=None` |
-| UI / Tk | `misora.py` | 2676 | method | `MisoraApp._on_card_paste_caret` | `self, box_idx: int, txt_widget: tk.Text` |
-| UI / Tk | `misora.py` | 2679 | method | `MisoraApp._on_size_dropdown_clicked` | `self` |
-| UI / Tk | `misora.py` | 2682 | method | `MisoraApp.on_insert_font_size` | `self, size_val: Optional[str]` |
-| Search | `misora.py` | 2689 | method | `MisoraApp.on_hide_search` | `self, event=None` |
-| Search | `misora.py` | 2693 | method | `MisoraApp.on_clear_search_highlights` | `self, *, silent: bool=False` |
-| UI / Tk | `misora.py` | 2696 | method | `MisoraApp._highlight_dialogue_matches` | `self, explicit_span: Optional[Tuple[int, int]]=None, *, scroll_to_first: bool=True` |
-| UI / Tk | `misora.py` | 2706 | method | `MisoraApp._rebuild_quick_edit_widgets` | `self, box: Optional[Box], box_idx: Optional[int]` |
-| UI / Tk | `misora.py` | 2709 | method | `MisoraApp._refresh_quick_edit_pane` | `self, force: bool=False` |
-| UI / Tk | `misora.py` | 2712 | method | `MisoraApp._on_quick_edit_focus_out` | `self, _event: tk.Event` |
-| UI / Tk | `misora.py` | 2715 | method | `MisoraApp._on_quick_edit_changed` | `self` |
-| UI / Tk | `misora.py` | 2718 | method | `MisoraApp._flush_quick_edit_session` | `self, sync_from_widget: bool=True` |
-| UI / Tk | `misora.py` | 2721 | method | `MisoraApp._commit_speaker_edit` | `self, source: str='keyboard'` |
-| UI / Tk | `misora.py` | 2724 | method | `MisoraApp._on_speaker_edited` | `self` |
-| AST / serialization | `misora.py` | 2727 | method | `MisoraApp._refresh_continuous_box_header` | `self, box_idx: int` |
-| UI / Tk | `misora.py` | 2730 | method | `MisoraApp._on_dialogue_key_up` | `self, _event: tk.Event` |
-| UI / Tk | `misora.py` | 2733 | method | `MisoraApp._on_dialogue_key_down` | `self, _event: tk.Event` |
-| UI / Tk | `misora.py` | 2736 | method | `MisoraApp._commit_widget_edit` | `self, widget: Optional[tk.Widget]=None` |
-| UI / Tk | `misora.py` | 2739 | method | `MisoraApp._on_dialogue_edited` | `self` |
-| AST / serialization | `misora.py` | 2742 | method | `MisoraApp._update_box0_char_counter` | `self` |
-| AST / serialization | `misora.py` | 2745 | method | `MisoraApp._on_box0_metadata_edited` | `self` |
-| UI / Tk | `misora.py` | 2748 | method | `MisoraApp._navigate_pinned_speaker` | `self, direction: str` |
-| AST / serialization | `misora.py` | 2751 | method | `MisoraApp.on_prev_box` | `self` |
-| AST / serialization | `misora.py` | 2754 | method | `MisoraApp.on_next_box` | `self` |
-| AST / serialization | `misora.py` | 2757 | method | `MisoraApp.is_box_locked` | `self, box_idx: int` |
-| UI / Tk | `misora.py` | 2760 | method | `MisoraApp._on_toggle_card_lock` | `self, box_idx: int` |
-| AST / serialization | `misora.py` | 2763 | method | `MisoraApp.on_toggle_lock_current_box` | `self` |
-| AST / serialization | `misora.py` | 2766 | method | `MisoraApp._resync_box_indices_from_uids` | `self` |
-| UI / Tk | `misora.py` | 2769 | method | `MisoraApp._get_dialogue_measure_font` | `self` |
-| UI / Tk | `misora.py` | 2772 | method | `MisoraApp._get_ruler_measure_font` | `self` |
-| UI / Tk | `misora.py` | 2775 | method | `MisoraApp._get_tier_reference_widths` | `self` |
-| UI / Tk | `misora.py` | 2778 | method | `MisoraApp._get_54d_reference_safe_w` | `self` |
-| UI / Tk | `misora.py` | 2781 | method | `MisoraApp._adv_settings` | `self` |
-| UI / Tk | `misora.py` | 2784 | method | `MisoraApp._adv_facts` | `self` |
-| UI / Tk | `misora.py` | 2787 | method | `MisoraApp._adv_availability` | `self, command` |
-| UI / Tk | `misora.py` | 2790 | method | `MisoraApp._adv_flush` | `self` |
-| UI / Tk | `misora.py` | 2793 | method | `MisoraApp._adv_propose` | `self, command, value, scope=None` |
-| UI / Tk | `misora.py` | 2796 | method | `MisoraApp._adv_forecast` | `self, proposal` |
-| UI / Tk | `misora.py` | 2799 | method | `MisoraApp._refresh_native_adv` | `self` |
-| UI / Tk | `misora.py` | 2802 | method | `MisoraApp._apply_native_adv` | `self, proposal` |
-| UI / Tk | `misora.py` | 2805 | method | `MisoraApp._current_adv_state` | `self` |
-| UI / Tk | `misora.py` | 2808 | method | `MisoraApp._clear_dialogue_estimate` | `self` |
-| UI / Tk | `misora.py` | 2811 | method | `MisoraApp._measure_dialogue_metrics` | `self, text: str` |
-| UI / Tk | `misora.py` | 2814 | method | `MisoraApp._measure_clean_dialogue` | `self, text: str, state: BoxAdvState` |
-| UI / Tk | `misora.py` | 2817 | method | `MisoraApp._measure_dialogue_lines` | `self, text, f, tier_widths, state=None` |
-| UI / Tk | `misora.py` | 2820 | method | `MisoraApp._update_char_overflow_indicator` | `self, text: Optional[str]=None` |
-| UI / Tk | `misora.py` | 2824 | method | `MisoraApp._raise_dialogue_tags` | `widget: tk.Text` |
-| UI / Tk | `misora.py` | 2827 | method | `MisoraApp._apply_overflow_highlights` | `self, widget: Optional[tk.Text]` |
-| UI / Tk | `misora.py` | 2830 | method | `MisoraApp._apply_gutter_overflow_tag` | `self, gutter_widget: Optional[tk.Text]` |
-| UI / Tk | `misora.py` | 2833 | method | `MisoraApp._draw_single_pixel_ruler` | `self, canvas: tk.Canvas, x0: int, *, active_tier: int=1, active_vert_tier: int=1` |
-| UI / Tk | `misora.py` | 2837 | method | `MisoraApp._schedule_pixel_ruler_redraw` | `self` |
-| UI / Tk | `misora.py` | 2840 | method | `MisoraApp._redraw_pixel_rulers` | `self` |
-| AST / serialization | `misora.py` | 2843 | method | `MisoraApp.on_revert_box` | `self` |
-| UI / Tk | `misora.py` | 2846 | method | `MisoraApp.on_insert_playername` | `self` |
-| XUAT / text IO | `misora.py` | 2849 | method | `MisoraApp._build_xuat_batch_targets` | `self, doc: Any, boxes_or_indices: Iterable[Any], orig_jp_map: Dict[int, str]` |
-| XUAT / text IO | `misora.py` | 2854 | method | `MisoraApp._clearable_xuat_sets` | `result: BatchSyncResult, meta: Dict[str, Any], extra_uids: Optional[Set[int]]=None` |
-| AST / serialization | `misora.py` | 2857 | method | `MisoraApp._sync_modified_boxes_to_xuat` | `self, doc: Any, boxes_or_indices: Iterable[Any], orig_jp_map: Dict[int, str], backup_dir: Optional[Path]=None` |
-| AST / serialization | `misora.py` | 2865 | method | `MisoraApp._box_structural_signature` | `box: Any, text_override: Optional[str]=None` |
-| UI / Tk | `misora.py` | 2870 | method | `MisoraApp._build_doc_structural_signatures` | `cls, doc: Any, text_overrides: Optional[Dict[int, str]]=None` |
-| UI / Tk | `misora.py` | 2874 | method | `MisoraApp._snapshot_and_remap_doc_metadata` | `self, old_doc: Any, old_entry: Optional[Dict[str, Any]], new_doc: Any, expected_doc: Optional[Any]=None, allow_unlocked_mismatch: bool=False` |
-| Bundle / persistence | `misora.py` | 2879 | method | `MisoraApp._reload_diverged_entry_from_disk` | `self, file_path: Path, entry: Dict[str, Any]` |
-| Bundle / persistence | `misora.py` | 2882 | method | `MisoraApp._prompt_external_bundle_conflict` | `self, file_path: Path, entry: Optional[Dict[str, Any]], is_active: bool, is_missing: bool=False` |
-| Bundle / persistence | `misora.py` | 2886 | method | `MisoraApp._check_external_bundle_conflict_before_save` | `self, file_path: Path, entry: Optional[Dict[str, Any]], is_active: bool` |
-| Bundle / persistence | `misora.py` | 2890 | method | `MisoraApp._handle_stale_disk_diverged_before_save` | `self, file_path: Path, entry: Optional[Dict[str, Any]], is_active: bool` |
-| UI / Tk | `misora.py` | 2894 | method | `MisoraApp._sync_active_doc_from_widgets` | `self` |
-| Bundle / persistence | `misora.py` | 2897 | method | `MisoraApp.on_open_bundle_integrity_checker` | `self` |
-| UI / Tk | `misora.py` | 2900 | method | `MisoraApp.on_open_translation_inspector` | `self` |
-| UI / Tk | `misora.py` | 2903 | method | `MisoraApp._resolve_inject_destination_info` | `self` |
-| UI / Tk | `misora.py` | 2906 | method | `MisoraApp._collect_open_doc_descriptors` | `self, *, preferred_active: Optional[Union[str, Path]]=None` |
-| UI / Tk | `misora.py` | 2911 | method | `MisoraApp._inject_document_entry` | `self, path: Union[str, Path], *, dest_path: Path, is_active: bool` |
-| UI / Tk | `misora.py` | 2915 | method | `MisoraApp.on_inject` | `self, *, default_scope: Optional[str]=None, target_path: Optional[Union[str, Path]]=None` |
-| UI / Tk | `misora.py` | 2919 | method | `MisoraApp.on_inject_all` | `self` |
-| Bundle / persistence | `misora.py` | 2922 | method | `MisoraApp.on_save` | `self` |
-| Bundle / persistence | `misora.py` | 2925 | method | `MisoraApp._save_active_document_state` | `self` |
-| UI / Tk | `misora.py` | 2928 | method | `MisoraApp._find_open_doc_key` | `self, path: Union[str, Path]` |
-| Bundle / persistence | `misora.py` | 2931 | method | `MisoraApp._save_document_entry` | `self, path: Union[str, Path]` |
-| Bundle / persistence | `misora.py` | 2934 | method | `MisoraApp._has_pending_reload_edits` | `self` |
-| Bundle / persistence | `misora.py` | 2937 | method | `MisoraApp.on_reload` | `self` |
-| UI / Tk | `misora.py` | 2948 | method | `MisoraApp.on_open_file` | `self` |
-| UI / Tk | `misora.py` | 2951 | method | `MisoraApp.on_open_folder` | `self` |
-| AST / serialization | `misora.py` | 2958 | method | `MisoraApp._replace_box_preserving_segments` | `self, doc: Any, box_index: int, matcher: Callable[[str], List[Any]], replace_text: str, is_regex: bool=False, ignore_ws: bool=False, regex_pattern: Optional[re.Pattern]=None, count: int=0` |
-| UI / Tk | `misora.py` | 2963 | method | `MisoraApp._confirm_closed_files_for_op` | `self, op: Any, is_undo: bool=True` |
-| Search | `misora.py` | 2966 | method | `MisoraApp.on_replace_next` | `self` |
-| Search | `misora.py` | 2969 | method | `MisoraApp.on_replace_all` | `self` |
-| UI / Tk | `misora.py` | 2975 | method | `MisoraApp._restore_failed_undo_op` | `self, cur_fp: Optional[str], op: Any, was_undo: bool` |
-| UI / Tk | `misora.py` | 2978 | method | `MisoraApp._should_sync_clean_view_after_history` | `self` |
-| UI / Tk | `misora.py` | 2981 | method | `MisoraApp._after_undo_redo_jump` | `self, prev_target: int` |
-| UI / Tk | `misora.py` | 2984 | method | `MisoraApp.on_undo` | `self` |
-| UI / Tk | `misora.py` | 2987 | method | `MisoraApp.on_redo` | `self` |
-| Bundle / persistence | `misora.py` | 2991 | method | `MisoraApp._restore_bundle_atomic` | `src_bak_path: Union[str, Path], dst_path: Path` |
-| UI / Tk | `misora.py` | 2994 | method | `MisoraApp._ensure_delta_target_active` | `self, target_file: Optional[Path]` |
-| Bundle / persistence | `misora.py` | 2997 | method | `MisoraApp._sync_open_bundle_after_disk_restore` | `self, open_k: Path, fp: Path, active_k: Optional[Path]` |
-| UI / Tk | `misora.py` | 3002 | method | `MisoraApp._sync_open_text_after_disk_restore` | `self, open_k: Path, fp: Path, text_to_set: str, active_k: Optional[Path]` |
-| UI / Tk | `misora.py` | 3007 | method | `MisoraApp._apply_delta` | `self, delta: Any, reverse: bool=False, refresh_ui: bool=True` |
-| UI / Tk | `misora.py` | 3013 | method | `MisoraApp._switch_dock_tab` | `self, tab_name: str` |
-| UI / Tk | `misora.py` | 3032 | method | `MisoraApp._refresh_opened_files_list` | `self` |
-| UI / Tk | `misora.py` | 3035 | method | `MisoraApp._on_opened_files_click` | `self, event: tk.Event` |
-| UI / Tk | `misora.py` | 3038 | method | `MisoraApp._on_opened_files_step` | `self, delta: int` |
-| UI / Tk | `misora.py` | 3041 | method | `MisoraApp._on_opened_files_activate` | `self, _event: Optional[tk.Event]=None` |
-| UI / Tk | `misora.py` | 3044 | method | `MisoraApp._prune_document_caches` | `self, file_path: Optional[Union[str, Path]], doc: Optional[Any], extra_uids: Optional[Iterable[Any]]=None` |
-| UI / Tk | `misora.py` | 3048 | method | `MisoraApp._reset_editor_to_empty_state` | `self` |
-| UI / Tk | `misora.py` | 3051 | method | `MisoraApp.close_file` | `self, file_path: Path` |
-| UI / Tk | `misora.py` | 3054 | method | `MisoraApp.close_others` | `self, keep_path: Path` |
-| UI / Tk | `misora.py` | 3057 | method | `MisoraApp.close_all_unmodified` | `self` |
-| UI / Tk | `misora.py` | 3060 | method | `MisoraApp.close_all_files` | `self` |
-| UI / Tk | `misora.py` | 3063 | method | `MisoraApp._close_all_documents_without_prompt` | `self` |
-| Bundle / persistence | `misora.py` | 3066 | method | `MisoraApp.on_save_project` | `self, save_as: bool=False` |
-| Bundle / persistence | `misora.py` | 3070 | method | `MisoraApp._workspace_dirty` | `self` |
-| Bundle / persistence | `misora.py` | 3077 | method | `MisoraApp.save_project` | `self, workspace_path: Union[str, Path]` |
-| UI / Tk | `misora.py` | 3080 | method | `MisoraApp.on_open_project` | `self` |
-| UI / Tk | `misora.py` | 3083 | method | `MisoraApp.open_project` | `self, workspace_path: Union[str, Path]` |
-| UI / Tk | `misora.py` | 3098 | method | `MisoraApp.on_open_mtl_settings` | `self` |
-| UI / Tk | `misora.py` | 3101 | method | `MisoraApp.on_open_ai_prompt_settings` | `self` |
-| UI / Tk | `misora.py` | 3108 | method | `MisoraApp._on_mtl_drawer_apply_engine` | `self, engine_name: str` |
-| UI / Tk | `misora.py` | 3115 | method | `MisoraApp._cancel_mtl_all_batch` | `self` |
-| UI / Tk | `misora.py` | 3118 | method | `MisoraApp._on_mtl_all_script_apply_selected` | `self` |
-| UI / Tk | `misora.py` | 3121 | method | `MisoraApp._on_mtl_all_script_translate_all` | `self, *, verified_misses=None` |
-| UI / Tk | `misora.py` | 3124 | method | `MisoraApp._on_mtl_all_script_apply_all` | `self` |
-| AST / serialization | `misora.py` | 3127 | method | `MisoraApp.on_translate_current_box` | `self` |
-| UI / Tk | `misora.py` | 3130 | method | `MisoraApp._poll_mtl_queue` | `self` |
-| UI / Tk | `misora.py` | 3133 | method | `MisoraApp.on_batch_translate` | `self` |
-| UI / Tk | `misora.py` | 3139 | method | `MisoraApp._new_doc_lifetime_id` | `self` |
-| UI / Tk | `misora.py` | 3142 | method | `MisoraApp._get_glossary_config` | `self` |
-| UI / Tk | `misora.py` | 3145 | method | `MisoraApp._is_glossary_armed` | `self` |
-| UI / Tk | `misora.py` | 3148 | method | `MisoraApp._get_glossary_store` | `self` |
-| UI / Tk | `misora.py` | 3151 | method | `MisoraApp._invalidate_glossary_lifetime` | `self, lifetime_id: Optional[str]` |
-| UI / Tk | `misora.py` | 3154 | method | `MisoraApp._invalidate_doc_glossary_by_path` | `self, file_path: Optional[Union[str, Path]], *, reassign_active: bool=False` |
-| UI / Tk | `misora.py` | 3157 | method | `MisoraApp._has_active_glossary_session` | `self` |
-| UI / Tk | `misora.py` | 3160 | method | `MisoraApp._refresh_glossary_ui_surfaces` | `self` |
-| UI / Tk | `misora.py` | 3163 | method | `MisoraApp._commit_glossary_config` | `self, candidate: GlossaryConfig, *, parent: Optional[tk.Widget]=None` |
-| UI / Tk | `misora.py` | 3166 | method | `MisoraApp._on_toggle_glossary_from_panel` | `self, desired_enabled: bool` |
-| Bundle / persistence | `misora.py` | 3169 | method | `MisoraApp._guard_save_plain_text_xu003` | `self, content: str, file_path: Path` |
-| Bundle / persistence | `misora.py` | 3172 | method | `MisoraApp._guard_save_story_xu003` | `self, doc: Any, file_path: Path, *, serialized_v2_text: Optional[str]=None` |
-| UI / Tk | `misora.py` | 3175 | method | `MisoraApp._build_live_glossary_snapshots` | `self, doc: Any` |
-| UI / Tk | `misora.py` | 3178 | method | `MisoraApp.on_copy_ordinary_script` | `self` |
-| UI / Tk | `misora.py` | 3181 | method | `MisoraApp.on_copy_ai_prompt` | `self` |
-| UI / Tk | `misora.py` | 3184 | method | `MisoraApp.on_paste_ordinary_script` | `self, confirm: bool=True` |
-| UI / Tk | `misora.py` | 3187 | method | `MisoraApp.on_paste_glossary_response` | `self, script_text: Optional[str]=None, *, source_label: str='Glossary Clipboard', confirm: bool=True, auto_word_wrap: bool=False` |
-| Bundle / persistence | `misora.py` | 3192 | method | `MisoraApp._apply_glossary_candidates_atomically` | `self, vres: Any, gen: Any` |
-| UI / Tk | `misora.py` | 3195 | method | `MisoraApp._show_paste_preview_and_apply` | `self, script_text: str='', source_label: str='Script Paste', confirm: bool=True, auto_word_wrap: bool=False, _force_ordinary: bool=False, *, parsed_result: Optional[ParseResult]=None, start_box_index: Optional[int]=None` |
-| AST / serialization | `misora.py` | 3200 | method | `MisoraApp.on_paste_cross_box` | `self, confirm: bool=True` |
-| UI / Tk | `misora.py` | 3203 | method | `MisoraApp.on_import_script` | `self, file_path: Optional[Union[str, Path]]=None, confirm: bool=True` |
-| Bundle / persistence | `misora.py` | 3206 | method | `MisoraApp._is_point_in_editor_workspace` | `self, drop_screen_xy: Optional[Tuple[int, int]]` |
-| Bundle / persistence | `misora.py` | 3209 | method | `MisoraApp._handle_workspace_unity3d_drop` | `self, bundle_path: Path, drop_screen_xy: Optional[Tuple[int, int]]` |
-| UI / Tk | `misora.py` | 3213 | method | `MisoraApp.on_import_from_unity3d` | `self, file_path: Optional[Union[str, Path]]=None, confirm: bool=True` |
-| XUAT / text IO | `misora.py` | 3217 | method | `MisoraApp._xuat_candidates` | `self` |
-| XUAT / text IO | `misora.py` | 3220 | method | `MisoraApp._get_xuat_index_roots` | `self` |
-| UI / Tk | `misora.py` | 3223 | method | `MisoraApp._cache_sources` | `self, include_disabled=False` |
-| XUAT / text IO | `misora.py` | 3226 | method | `MisoraApp._supersede_xuat_build` | `self` |
-| XUAT / text IO | `misora.py` | 3229 | method | `MisoraApp._publish_xuat` | `self, snapshot, *, unavailable=CacheState.FAILED` |
-| XUAT / text IO | `misora.py` | 3232 | method | `MisoraApp._refresh_xuat_index_async` | `self, on_ready: Optional[Callable[[Optional[XuatIndex], Optional[str]], None]]=None, show_progress: bool=True, on_superseded: Optional[Callable[[], None]]=None` |
-| XUAT / text IO | `misora.py` | 3236 | method | `MisoraApp._poll_xuat_index_queue` | `self` |
-| XUAT / text IO | `misora.py` | 3239 | method | `MisoraApp._get_or_build_xuat_index` | `self, force_rebuild: bool=False` |
-| XUAT / text IO | `misora.py` | 3242 | method | `MisoraApp.on_import_from_xuat` | `self, xuat_index: Optional[XuatIndex]=None` |
-| XUAT / text IO | `misora.py` | 3245 | method | `MisoraApp._get_xuat_archive_dir` | `self` |
-| Bundle / persistence | `misora.py` | 3248 | method | `MisoraApp._on_toggle_xuat_safety_backup` | `self` |
-| XUAT / text IO | `misora.py` | 3251 | method | `MisoraApp._on_xuat_cleanup_settings_dialog` | `self` |
-| XUAT / text IO | `misora.py` | 3254 | method | `MisoraApp._close_existing_xuat_cleanup_dialog` | `self` |
-| XUAT / text IO | `misora.py` | 3257 | method | `MisoraApp.on_clean_archive_xuat` | `self, xuat_index: Optional[XuatIndex]=None` |
-| UI / Tk | `misora.py` | 3260 | method | `MisoraApp.on_export_script` | `self, file_path: Optional[Union[str, Path]]=None` |
-| UI / Tk | `misora.py` | 3266 | method | `MisoraApp._get_word_wrap_params` | `self` |
-| UI / Tk | `misora.py` | 3269 | method | `MisoraApp.apply_auto_word_wrap` | `self, scope: str='all', reflow_existing_breaks: bool=False, *, allow_tier2_tolerance: bool=False, auto_insert_boxes: bool=False` |
-| UI / Tk | `misora.py` | 3274 | method | `MisoraApp.revert_auto_word_wrap` | `self, scope: str='all', *, merge_continuations: bool=True, preserve_blank_paragraphs: bool=True` |
-| UI / Tk | `misora.py` | 3279 | method | `MisoraApp.on_open_auto_word_wrap` | `self` |
-| UI / Tk | `misora.py` | 3282 | method | `MisoraApp.on_clear_dialogue_skeleton` | `self` |
-| UI / Tk | `misora.py` | 3285 | method | `MisoraApp.on_about` | `self` |
-| UI / Tk | `misora.py` | 3396 | method | `MisoraApp.on_support_me` | `self` |
-| UI / Tk | `misora.py` | 3428 | function | `main` | `` |
+| Bundle / persistence | `misora.py` | 471 | function | `write_atomic_utf8` | `path: Union[str, Path], content: str, encoding: str='utf-8', has_bom: bool=False, newline: Optional[str]=None, *, expected_source_sha256: Optional[str]=None, verify_postimage: bool=False` |
+| Bundle / persistence | `misora.py` | 494 | function | `make_collision_resistant_backup_path` | `source_path: Union[str, Path], backup_dir: Union[str, Path], tag: str='bak'` |
+| UI / Tk | `misora.py` | 525 | function | `_commit_adv_change` | `app, delta, *, label=None, reverse=False` |
+| AST / serialization | `misora.py` | 529 | function | `_get_box_uid` | `box: Any` |
+| UI / Tk | `misora.py` | 541 | function | `_safe_host_attr` | `obj: Any, name: str, default: Any=None` |
+| AST / serialization | `misora.py` | 556 | function | `_resolve_edited_box_index` | `boxes: List[Any], uid: Optional[int], fallback: int` |
+| UI / Tk | `misora.py` | 566 | function | `_document_edit_checkpoint` | `app: Any` |
+| UI / Tk | `misora.py` | 619 | function | `_hash_mtl_source` | `text: str` |
+| UI / Tk | `misora.py` | 623 | function | `compute_stable_lock_key` | `box_ordinal: int, original_jp_text: str` |
+| UI / Tk | `misora.py` | 627 | function | `get_document_stable_locks` | `doc: Any, locked_uids: Set[int], original_jp_by_uid: Dict[int, str]` |
+| UI / Tk | `misora.py` | 631 | function | `restore_stable_locks` | `doc: Any, stable_locks: Iterable[Tuple[int, str]], original_jp_by_uid: Optional[Dict[int, str]]=None` |
+| UI / Tk | `misora.py` | 636 | class | `MisoraApp` | `` |
+| UI / Tk | `misora.py` | 639 | method | `MisoraApp.__init__` | `self, initial_path: Optional[str]=None, show_splash: bool=True, _progress_callback=None, restore_session: bool=True, allow_first_run_wizard: bool=False` |
+| UI / Tk | `misora.py` | 1142 | method | `MisoraApp._close_splash_safely` | `self` |
+| UI / Tk | `misora.py` | 1145 | method | `MisoraApp.withdraw` | `self` |
+| UI / Tk | `misora.py` | 1148 | method | `MisoraApp.deiconify` | `self` |
+| UI / Tk | `misora.py` | 1151 | method | `MisoraApp._apply_windows_title_bar_theme` | `self, window: Any=None` |
+| UI / Tk | `misora.py` | 1154 | method | `MisoraApp._on_toplevel_map_win_chrome` | `self, event: Any` |
+| UI / Tk | `misora.py` | 1157 | method | `MisoraApp._clamp_window_to_work_area` | `self` |
+| UI / Tk | `misora.py` | 1160 | method | `MisoraApp.get_icon` | `self, name: str, size: Tuple[int, int]=(20, 20), dpi_aware: bool=False` |
+| UI / Tk | `misora.py` | 1163 | method | `MisoraApp._is_tk_clipboard_method_patched` | `self, *names: str` |
+| UI / Tk | `misora.py` | 1179 | method | `MisoraApp.safe_clipboard_get` | `self` |
+| UI / Tk | `misora.py` | 1199 | method | `MisoraApp.safe_clipboard_set` | `self, text: str` |
+| UI / Tk | `misora.py` | 1239 | method | `MisoraApp._install_exception_hooks` | `self` |
+| UI / Tk | `misora.py` | 1242 | method | `MisoraApp.report_callback_exception` | `self, exc, val, tb` |
+| UI / Tk | `misora.py` | 1245 | method | `MisoraApp._on_app_exit` | `self` |
+| UI / Tk | `misora.py` | 1260 | method | `MisoraApp._teardown_app_resources` | `self` |
+| UI / Tk | `misora.py` | 1263 | method | `MisoraApp._on_root_destroy` | `self, event: tk.Event` |
+| UI / Tk | `misora.py` | 1266 | method | `MisoraApp.destroy` | `self` |
+| UI / Tk | `misora.py` | 1272 | method | `MisoraApp._cleanup_config_tmp_file` | `self, tmp_path: Path` |
+| Bundle / persistence | `misora.py` | 1275 | method | `MisoraApp._load_user_prefs` | `self` |
+| UI / Tk | `misora.py` | 1279 | method | `MisoraApp._migrate_legacy_localhost_url` | `raw_url: str` |
+| AST / serialization | `misora.py` | 1282 | method | `MisoraApp._cancel_mtl_box_requests` | `self` |
+| UI / Tk | `misora.py` | 1285 | method | `MisoraApp._schedule_mecab_poll` | `self` |
+| UI / Tk | `misora.py` | 1288 | method | `MisoraApp._poll_mecab_queue` | `self` |
+| UI / Tk | `misora.py` | 1291 | method | `MisoraApp._on_mecab_config_committed` | `self` |
+| Bundle / persistence | `misora.py` | 1294 | method | `MisoraApp._save_user_prefs` | `self, silent: bool=False, *, mtl_config_override: Optional[MTLConfig]=None, mecab_config_override: Optional[MecabConfig]=None, glossary_config_override: Optional[GlossaryConfig]=None, adv_command_editing_override: Optional[bool]=None, story_workflow_updates: Optional[Mapping[str, Any]]=None` |
+| UI / Tk | `misora.py` | 1302 | method | `MisoraApp.get_cdn_folder` | `self` |
+| UI / Tk | `misora.py` | 1305 | method | `MisoraApp.set_cdn_folder` | `self, folder: Optional[Union[str, Path]]` |
+| UI / Tk | `misora.py` | 1308 | method | `MisoraApp._maybe_open_first_run_wizard` | `self` |
+| UI / Tk | `misora.py` | 1311 | method | `MisoraApp.on_open_setup_wizard` | `self, *, first_run: bool=False, from_options: bool=False` |
+| UI / Tk | `misora.py` | 1315 | method | `MisoraApp._apply_setup_wizard_result` | `self, res: Optional[SetupWizardResult], *, from_options: bool=False` |
+| UI / Tk | `misora.py` | 1319 | method | `MisoraApp._detect_active_preset_name` | `self` |
+| UI / Tk | `misora.py` | 1323 | method | `MisoraApp._is_dark_color` | `hex_color: str` |
+| UI / Tk | `misora.py` | 1326 | method | `MisoraApp._is_light_theme` | `self` |
+| UI / Tk | `misora.py` | 1330 | method | `MisoraApp._shift_hex` | `hex_color: str, delta: int` |
+| UI / Tk | `misora.py` | 1333 | method | `MisoraApp._tag_role` | `self, widget: tk.Widget, role: str` |
+| UI / Tk | `misora.py` | 1337 | method | `MisoraApp.dialogue_font_family` | `self` |
+| UI / Tk | `misora.py` | 1341 | method | `MisoraApp.dialogue_font_family` | `self, value: str` |
+| UI / Tk | `misora.py` | 1345 | method | `MisoraApp.dialogue_font_size` | `self` |
+| UI / Tk | `misora.py` | 1349 | method | `MisoraApp.dialogue_font_size` | `self, value: int` |
+| UI / Tk | `misora.py` | 1352 | method | `MisoraApp._get_available_font_families` | `self` |
+| UI / Tk | `misora.py` | 1355 | method | `MisoraApp._resolve_active_dialogue_font_parts` | `self` |
+| UI / Tk | `misora.py` | 1358 | method | `MisoraApp._get_dialogue_font_tuple` | `self, size: Optional[int]=None, *styles: str` |
+| UI / Tk | `misora.py` | 1361 | method | `MisoraApp._apply_theme_and_fonts_live` | `self, save: bool=True` |
+| UI / Tk | `misora.py` | 1364 | method | `MisoraApp._apply_theme_preset` | `self, preset_name: str` |
+| UI / Tk | `misora.py` | 1367 | method | `MisoraApp._sweep_cstyle_tags` | `self, widget: Optional[tk.Text]` |
+| UI / Tk | `misora.py` | 1370 | method | `MisoraApp._configure_editor_rich_tags` | `self, widget: tk.Text, d_fam: str, d_sz: int` |
+| UI / Tk | `misora.py` | 1376 | method | `MisoraApp.on_force_open_file` | `self` |
+| UI / Tk | `misora.py` | 1379 | method | `MisoraApp._process_opened_folder` | `self, folder: Path, source_label: str='Folder'` |
+| UI / Tk | `misora.py` | 1385 | method | `MisoraApp._set_project_folder` | `self, folder: Union[str, Path]` |
+| XUAT / text IO | `misora.py` | 1388 | method | `MisoraApp._resolve_xuat_text_root` | `self, proj_dir: Optional[Path]` |
+| UI / Tk | `misora.py` | 1391 | method | `MisoraApp._detect_environment` | `self` |
+| Bundle / persistence | `misora.py` | 1394 | method | `MisoraApp._get_backup_dir` | `self` |
+| UI / Tk | `misora.py` | 1397 | method | `MisoraApp._apply_styles` | `self` |
+| UI / Tk | `misora.py` | 1414 | method | `MisoraApp._on_debug_settings_changed` | `self` |
+| UI / Tk | `misora.py` | 1417 | method | `MisoraApp._on_clear_debug_log_file` | `self` |
+| UI / Tk | `misora.py` | 1423 | method | `MisoraApp._get_monitor_work_area` | `self, x: int, y: int` |
+| AST / serialization | `misora.py` | 1426 | method | `MisoraApp._assign_speaker_to_current_box` | `self, new_speaker: str` |
+| UI / Tk | `misora.py` | 1429 | method | `MisoraApp._append_speaker_attribute` | `self, attr_suffix: str` |
+| UI / Tk | `misora.py` | 1432 | method | `MisoraApp._prompt_append_speaker_attribute` | `self` |
+| UI / Tk | `misora.py` | 1439 | method | `MisoraApp._is_widget_packed` | `w: tk.Widget` |
+| UI / Tk | `misora.py` | 1442 | method | `MisoraApp._on_toggle_edit_ribbon` | `self` |
+| UI / Tk | `misora.py` | 1445 | method | `MisoraApp._on_toggle_line_numbers` | `self` |
+| UI / Tk | `misora.py` | 1448 | method | `MisoraApp._on_toggle_column_ruler` | `self` |
+| UI / Tk | `misora.py` | 1451 | method | `MisoraApp._update_gutter_clean` | `self` |
+| UI / Tk | `misora.py` | 1454 | method | `MisoraApp._highlight_secret_whitespace` | `self, text_widget: tk.Text` |
+| UI / Tk | `misora.py` | 1460 | method | `MisoraApp._shortcut_wrap` | `self, open_tag: str, close_tag: str` |
+| UI / Tk | `misora.py` | 1464 | method | `MisoraApp._shortcut_undo` | `self` |
+| UI / Tk | `misora.py` | 1468 | method | `MisoraApp._shortcut_redo` | `self` |
+| UI / Tk | `misora.py` | 1472 | method | `MisoraApp.apply_ngui_wrapper` | `self, open_tag: str, close_tag: str, default_inner: str=''` |
+| UI / Tk | `misora.py` | 1501 | method | `MisoraApp._hide_dialogue_preview_and_restore_editor` | `self` |
+| UI / Tk | `misora.py` | 1504 | method | `MisoraApp._render_dialogue_preview_frame` | `self, speaker: str, raw_text: str` |
+| UI / Tk | `misora.py` | 1507 | method | `MisoraApp._on_toggle_preview_compiled` | `self` |
+| UI / Tk | `misora.py` | 1602 | method | `MisoraApp._get_or_create_compiled_style_tag` | `self, widget: tk.Text, bold: bool, italic: bool, underline: bool, strike: bool, sub_mode: int, fg_color: Optional[str], font_scale: float=1.0` |
+| UI / Tk | `misora.py` | 1607 | method | `MisoraApp._insert_compiled_ngui_text` | `self, widget: tk.Text, insert_pos: str, raw_text: str, base_tags: Tuple[str, ...]=()` |
+| UI / Tk | `misora.py` | 1611 | method | `MisoraApp._insert_text_wrapper` | `self, open_tag: str, close_tag: str, default_inner: str='', *, replace_selection: bool=False` |
+| UI / Tk | `misora.py` | 1681 | method | `MisoraApp.on_insert_ruby` | `self` |
+| UI / Tk | `misora.py` | 1831 | method | `MisoraApp._highlight_ngui_tags` | `self` |
+| UI / Tk | `misora.py` | 1834 | method | `MisoraApp._sync_gd_scroll_bounds` | `self, _event: Optional[tk.Event]=None` |
+| UI / Tk | `misora.py` | 1837 | method | `MisoraApp._on_gd_scrollbar` | `self, *args: Any` |
+| UI / Tk | `misora.py` | 1840 | method | `MisoraApp._on_gd_mousewheel` | `self, event: tk.Event` |
+| AST / serialization | `misora.py` | 1843 | method | `MisoraApp._auto_resize_dialogue_box` | `self` |
+| UI / Tk | `misora.py` | 1850 | method | `MisoraApp._get_active_text_widget` | `self` |
+| UI / Tk | `misora.py` | 1903 | method | `MisoraApp._get_card_text_widget` | `self, box_idx: int` |
+| UI / Tk | `misora.py` | 1919 | method | `MisoraApp._install_shortcuts_bindtag` | `self, widget: tk.Widget` |
+| UI / Tk | `misora.py` | 1928 | method | `MisoraApp._is_auxiliary_input_widget` | `self, widget: Any` |
+| UI / Tk | `misora.py` | 1959 | method | `MisoraApp._is_readonly_viewer_widget` | `self, widget: Any` |
+| UI / Tk | `misora.py` | 1979 | method | `MisoraApp._guard_root_shortcut` | `self, event: Optional[tk.Event], callback: Callable[[], Any], *, allow_alt: bool=False, block_auxiliary: bool=False, return_break: bool=False` |
+| UI / Tk | `misora.py` | 2009 | method | `MisoraApp._on_misora_shortcut` | `self, event: tk.Event` |
+| UI / Tk | `misora.py` | 2195 | method | `MisoraApp._show_csif_paste_chooser` | `self, clip_text: str` |
+| UI / Tk | `misora.py` | 2198 | method | `MisoraApp._handle_editor_csif_paste` | `self, widget: tk.Widget, clip_text: str` |
+| UI / Tk | `misora.py` | 2202 | method | `MisoraApp._clamp_text_selection_before_eof` | `widget: tk.Text` |
+| UI / Tk | `misora.py` | 2213 | method | `MisoraApp._on_text_select_all` | `self, event: tk.Event` |
+| UI / Tk | `misora.py` | 2231 | method | `MisoraApp._on_text_copy` | `self, event: tk.Event` |
+| UI / Tk | `misora.py` | 2249 | method | `MisoraApp._on_text_cut` | `self, event: tk.Event` |
+| UI / Tk | `misora.py` | 2271 | method | `MisoraApp._on_entry_select_all` | `self, event: tk.Event` |
+| UI / Tk | `misora.py` | 2287 | method | `MisoraApp._bind_shortcuts` | `self` |
+| UI / Tk | `misora.py` | 2411 | method | `MisoraApp._on_ctrl_h` | `self, _e: Optional[tk.Event]=None` |
+| UI / Tk | `misora.py` | 2421 | method | `MisoraApp._on_ctrl_f` | `self, _e: Optional[tk.Event]=None` |
+| UI / Tk | `misora.py` | 2435 | method | `MisoraApp._on_ctrl_shift_f` | `self, _e: Optional[tk.Event]=None` |
+| AST / serialization | `misora.py` | 2452 | method | `MisoraApp._clear_hidden_box0_widgets` | `self` |
+| UI / Tk | `misora.py` | 2455 | method | `MisoraApp._expected_widget_owner` | `self, kind: str` |
+| UI / Tk | `misora.py` | 2458 | method | `MisoraApp._stamp_widget_owner` | `self, kind: str, owner: Optional[Tuple[Any, Any, str]]` |
+| UI / Tk | `misora.py` | 2461 | method | `MisoraApp._clear_widget_owners` | `self, *kinds: str` |
+| UI / Tk | `misora.py` | 2464 | method | `MisoraApp._widget_owner_matches` | `self, kind: str` |
+| UI / Tk | `misora.py` | 2467 | method | `MisoraApp.on_restore_original_source` | `self` |
+| Bundle / persistence | `misora.py` | 2471 | method | `MisoraApp.on_xuat_backup` | `self` |
+| UI / Tk | `misora.py` | 2475 | method | `MisoraApp._tier2_original` | `self, index: int` |
+| UI / Tk | `misora.py` | 2479 | method | `MisoraApp._flush_active_widget` | `self` |
+| UI / Tk | `misora.py` | 2483 | method | `MisoraApp._norm_meta_path_key` | `fp: Optional[Union[str, Path]]` |
+| Bundle / persistence | `misora.py` | 2486 | method | `MisoraApp._extract_or_compute_bundle_fingerprint` | `self, doc: Any, file_path: Path` |
+| UI / Tk | `misora.py` | 2492 | method | `MisoraApp._is_lipsync_doc` | `doc: Any` |
+| UI / Tk | `misora.py` | 2496 | method | `MisoraApp._lipsync_context_tag` | `cls, doc: Any` |
+| AST / serialization | `misora.py` | 2500 | method | `MisoraApp._snapshot_box` | `box: Any` |
+| UI / Tk | `misora.py` | 2508 | method | `MisoraApp._doc_checkpoint_content` | `doc: Any, plain_text: str=''` |
+| Bundle / persistence | `misora.py` | 2512 | method | `MisoraApp._load_supported_bundle` | `cls, file_path: Path` |
+| Bundle / persistence | `misora.py` | 2517 | method | `MisoraApp._save_bundle_for_doc` | `self, env: Any, obj: Any, doc: Any, out_path: Union[str, Path], *, backup_dir: Optional[Path]=None, expected_source_sha256: Optional[str]=None` |
+| UI / Tk | `misora.py` | 2522 | method | `MisoraApp._sync_speaker_controls_for_doc` | `self, doc: Any, box: Any` |
+| UI / Tk | `misora.py` | 2525 | method | `MisoraApp._reject_unsupported_structural_op` | `self, op_label: str` |
+| UI / Tk | `misora.py` | 2528 | method | `MisoraApp._refresh_entry_source_fingerprint` | `self, entry: Optional[Dict[str, Any]], file_path: Path` |
+| AST / serialization | `misora.py` | 2533 | method | `MisoraApp._get_artificial_box_registry_path` | `self` |
+| UI / Tk | `misora.py` | 2536 | method | `MisoraApp._get_file_sha256_safe` | `self, file_path: Path, entry: Optional[Dict[str, Any]]=None` |
+| UI / Tk | `misora.py` | 2539 | method | `MisoraApp.open_file` | `self, file_path: Union[str, Path], reload_from_disk: bool=False, refresh_ui: bool=True` |
+| UI / Tk | `misora.py` | 2542 | method | `MisoraApp._update_views` | `self` |
+| UI / Tk | `misora.py` | 2545 | method | `MisoraApp._update_raw_view` | `self` |
+| UI / Tk | `misora.py` | 2548 | method | `MisoraApp._sync_raw_edit_buttons` | `self` |
+| UI / Tk | `misora.py` | 2551 | method | `MisoraApp._exit_raw_edit_mode` | `self, refresh: bool=True` |
+| UI / Tk | `misora.py` | 2554 | method | `MisoraApp.on_enter_raw_edit_mode` | `self` |
+| UI / Tk | `misora.py` | 2557 | method | `MisoraApp.on_cancel_raw_edit_mode` | `self` |
+| AST / serialization | `misora.py` | 2561 | method | `MisoraApp._parse_and_validate_raw_v2` | `v2_text: str` |
+| UI / Tk | `misora.py` | 2564 | method | `MisoraApp._remap_locks_and_jp_keys` | `self, stable_locks: List[Tuple[int, str]], old_jp_by_ordinal: Dict[int, Optional[str]], old_clean_by_ordinal: Dict[int, str], old_boxes: Optional[List[Any]]=None, old_locked_uids: Optional[Set[int]]=None` |
+| UI / Tk | `misora.py` | 2569 | method | `MisoraApp.on_apply_raw_commands` | `self, *, confirm: bool=True, preserve_draft_on_error: bool=False` |
+| UI / Tk | `misora.py` | 2577 | method | `MisoraApp._flush_continuous_card_edits` | `self` |
+| UI / Tk | `misora.py` | 2580 | method | `MisoraApp._on_card_text_edited` | `self, box_idx: int, txt_w: tk.Text, gutter: Optional[tk.Text]=None` |
+| UI / Tk | `misora.py` | 2583 | method | `MisoraApp._on_card_focus_in` | `self, box_idx: int` |
+| UI / Tk | `misora.py` | 2586 | method | `MisoraApp._clear_card_registry` | `self` |
+| UI / Tk | `misora.py` | 2589 | method | `MisoraApp._highlight_active_card_header` | `self, active_idx: int` |
+| UI / Tk | `misora.py` | 2592 | method | `MisoraApp._sync_header_controls_for_card` | `self, box_idx: int` |
+| UI / Tk | `misora.py` | 2595 | method | `MisoraApp._copy_single_card_dialogue` | `self, box_idx: int` |
+| UI / Tk | `misora.py` | 2598 | method | `MisoraApp._card_shortcut_wrap` | `self, w: tk.Text, open_t: str, close_t: str` |
+| UI / Tk | `misora.py` | 2601 | method | `MisoraApp._highlight_ngui_tags_for_widget` | `self, w: tk.Text` |
+| UI / Tk | `misora.py` | 2604 | method | `MisoraApp.on_copy_script` | `self` |
+| UI / Tk | `misora.py` | 2609 | method | `MisoraApp._reset_speaker_pin` | `self, notify: bool=False` |
+| UI / Tk | `misora.py` | 2612 | method | `MisoraApp._on_toggle_pin_speaker` | `self` |
+| UI / Tk | `misora.py` | 2615 | method | `MisoraApp.on_select_whole_story` | `self` |
+| UI / Tk | `misora.py` | 2618 | method | `MisoraApp.on_text_cut` | `self` |
+| UI / Tk | `misora.py` | 2621 | method | `MisoraApp.on_text_copy` | `self` |
+| UI / Tk | `misora.py` | 2624 | method | `MisoraApp.on_text_paste` | `self` |
+| UI / Tk | `misora.py` | 2627 | method | `MisoraApp._push_undo` | `self, label: str='Edit'` |
+| UI / Tk | `misora.py` | 2635 | method | `MisoraApp._mark_document_dirty` | `self, file_path: Optional[Union[str, Path]]` |
+| UI / Tk | `misora.py` | 2638 | method | `MisoraApp._reset_as_selection_anchor` | `self` |
+| AST / serialization | `misora.py` | 2641 | method | `MisoraApp._snapshot_selected_box_uids` | `self` |
+| AST / serialization | `misora.py` | 2644 | method | `MisoraApp._restore_selected_box_uids` | `self, selected_uids: Set[int], box0_selected: bool` |
+| UI / Tk | `misora.py` | 2647 | method | `MisoraApp._as_apply_shift_range` | `self, target_idx: int, *, move_pointer: bool` |
+| UI / Tk | `misora.py` | 2650 | method | `MisoraApp._on_as_shift_arrow` | `self, delta: int` |
+| UI / Tk | `misora.py` | 2653 | method | `MisoraApp._on_as_escape_clear_selection` | `self` |
+| UI / Tk | `misora.py` | 2656 | method | `MisoraApp._build_window_title` | `self` |
+| UI / Tk | `misora.py` | 2659 | method | `MisoraApp._dirty_state_changed` | `self` |
+| AST / serialization | `misora.py` | 2662 | method | `MisoraApp._record_saved_checkpoint` | `self, file_path: Optional[Union[str, Path]], doc: Optional[Any], plain_text: str=''` |
+| UI / Tk | `misora.py` | 2666 | method | `MisoraApp._evaluate_checkpoints_for_op` | `self, op: Any` |
+| AST / serialization | `misora.py` | 2669 | method | `MisoraApp._sync_clean_view_to_current_box` | `self` |
+| AST / serialization | `misora.py` | 2672 | method | `MisoraApp._track_modified_box_uid` | `self, box_or_index: Any` |
+| UI / Tk | `misora.py` | 2675 | method | `MisoraApp._sync_modified_uids_from_indices` | `self` |
+| AST / serialization | `misora.py` | 2678 | method | `MisoraApp.on_box_new` | `self` |
+| AST / serialization | `misora.py` | 2681 | method | `MisoraApp.on_insert_continuation_box` | `self` |
+| AST / serialization | `misora.py` | 2684 | method | `MisoraApp.on_delete_artificial_box` | `self` |
+| AST / serialization | `misora.py` | 2687 | method | `MisoraApp.on_box_copy` | `self` |
+| AST / serialization | `misora.py` | 2690 | method | `MisoraApp.on_box_cut` | `self` |
+| AST / serialization | `misora.py` | 2694 | method | `MisoraApp._clone_box_snapshot` | `snap: BoxSnapshot` |
+| AST / serialization | `misora.py` | 2697 | method | `MisoraApp._show_box_paste_mode_dialog` | `self, block_count: int, sp_desc: str, selected_targets: List[int], total_boxes: int, is_box0: bool=False` |
+| AST / serialization | `misora.py` | 2701 | method | `MisoraApp.on_box_paste` | `self, confirm: bool=True, mode: Optional[str]=None` |
+| UI / Tk | `misora.py` | 2704 | method | `MisoraApp._on_card_paste_caret` | `self, box_idx: int, txt_widget: tk.Text` |
+| UI / Tk | `misora.py` | 2707 | method | `MisoraApp._on_size_dropdown_clicked` | `self` |
+| UI / Tk | `misora.py` | 2710 | method | `MisoraApp.on_insert_font_size` | `self, size_val: Optional[str]` |
+| Search | `misora.py` | 2717 | method | `MisoraApp.on_hide_search` | `self, event=None` |
+| Search | `misora.py` | 2721 | method | `MisoraApp.on_clear_search_highlights` | `self, *, silent: bool=False` |
+| UI / Tk | `misora.py` | 2724 | method | `MisoraApp._highlight_dialogue_matches` | `self, explicit_span: Optional[Tuple[int, int]]=None, *, scroll_to_first: bool=True` |
+| UI / Tk | `misora.py` | 2734 | method | `MisoraApp._rebuild_quick_edit_widgets` | `self, box: Optional[Box], box_idx: Optional[int]` |
+| UI / Tk | `misora.py` | 2737 | method | `MisoraApp._refresh_quick_edit_pane` | `self, force: bool=False` |
+| UI / Tk | `misora.py` | 2740 | method | `MisoraApp._on_quick_edit_focus_out` | `self, _event: tk.Event` |
+| UI / Tk | `misora.py` | 2743 | method | `MisoraApp._on_quick_edit_changed` | `self` |
+| UI / Tk | `misora.py` | 2746 | method | `MisoraApp._flush_quick_edit_session` | `self, sync_from_widget: bool=True` |
+| UI / Tk | `misora.py` | 2749 | method | `MisoraApp._commit_speaker_edit` | `self, source: str='keyboard'` |
+| UI / Tk | `misora.py` | 2752 | method | `MisoraApp._on_speaker_edited` | `self` |
+| AST / serialization | `misora.py` | 2755 | method | `MisoraApp._refresh_continuous_box_header` | `self, box_idx: int` |
+| UI / Tk | `misora.py` | 2758 | method | `MisoraApp._on_dialogue_key_up` | `self, _event: tk.Event` |
+| UI / Tk | `misora.py` | 2761 | method | `MisoraApp._on_dialogue_key_down` | `self, _event: tk.Event` |
+| UI / Tk | `misora.py` | 2764 | method | `MisoraApp._commit_widget_edit` | `self, widget: Optional[tk.Widget]=None` |
+| UI / Tk | `misora.py` | 2767 | method | `MisoraApp._on_dialogue_edited` | `self` |
+| AST / serialization | `misora.py` | 2770 | method | `MisoraApp._update_box0_char_counter` | `self` |
+| AST / serialization | `misora.py` | 2773 | method | `MisoraApp._on_box0_metadata_edited` | `self` |
+| UI / Tk | `misora.py` | 2776 | method | `MisoraApp._navigate_pinned_speaker` | `self, direction: str` |
+| AST / serialization | `misora.py` | 2779 | method | `MisoraApp.on_prev_box` | `self` |
+| AST / serialization | `misora.py` | 2782 | method | `MisoraApp.on_next_box` | `self` |
+| AST / serialization | `misora.py` | 2785 | method | `MisoraApp.is_box_locked` | `self, box_idx: int` |
+| UI / Tk | `misora.py` | 2788 | method | `MisoraApp._on_toggle_card_lock` | `self, box_idx: int` |
+| AST / serialization | `misora.py` | 2791 | method | `MisoraApp.on_toggle_lock_current_box` | `self` |
+| AST / serialization | `misora.py` | 2794 | method | `MisoraApp._resync_box_indices_from_uids` | `self` |
+| UI / Tk | `misora.py` | 2797 | method | `MisoraApp._get_dialogue_measure_font` | `self` |
+| UI / Tk | `misora.py` | 2800 | method | `MisoraApp._get_ruler_measure_font` | `self` |
+| UI / Tk | `misora.py` | 2803 | method | `MisoraApp._get_tier_reference_widths` | `self` |
+| UI / Tk | `misora.py` | 2806 | method | `MisoraApp._get_54d_reference_safe_w` | `self` |
+| UI / Tk | `misora.py` | 2809 | method | `MisoraApp._adv_settings` | `self` |
+| UI / Tk | `misora.py` | 2812 | method | `MisoraApp._adv_facts` | `self` |
+| UI / Tk | `misora.py` | 2815 | method | `MisoraApp._adv_availability` | `self, command` |
+| UI / Tk | `misora.py` | 2818 | method | `MisoraApp._adv_flush` | `self` |
+| UI / Tk | `misora.py` | 2821 | method | `MisoraApp._adv_propose` | `self, command, value, scope=None` |
+| UI / Tk | `misora.py` | 2824 | method | `MisoraApp._adv_forecast` | `self, proposal` |
+| UI / Tk | `misora.py` | 2827 | method | `MisoraApp._refresh_native_adv` | `self` |
+| UI / Tk | `misora.py` | 2830 | method | `MisoraApp._apply_native_adv` | `self, proposal` |
+| UI / Tk | `misora.py` | 2833 | method | `MisoraApp._current_adv_state` | `self` |
+| UI / Tk | `misora.py` | 2836 | method | `MisoraApp._clear_dialogue_estimate` | `self` |
+| UI / Tk | `misora.py` | 2839 | method | `MisoraApp._measure_dialogue_metrics` | `self, text: str` |
+| UI / Tk | `misora.py` | 2842 | method | `MisoraApp._measure_clean_dialogue` | `self, text: str, state: BoxAdvState` |
+| UI / Tk | `misora.py` | 2845 | method | `MisoraApp._measure_dialogue_lines` | `self, text, f, tier_widths, state=None` |
+| UI / Tk | `misora.py` | 2848 | method | `MisoraApp._update_char_overflow_indicator` | `self, text: Optional[str]=None` |
+| UI / Tk | `misora.py` | 2852 | method | `MisoraApp._raise_dialogue_tags` | `widget: tk.Text` |
+| UI / Tk | `misora.py` | 2855 | method | `MisoraApp._apply_overflow_highlights` | `self, widget: Optional[tk.Text]` |
+| UI / Tk | `misora.py` | 2858 | method | `MisoraApp._apply_gutter_overflow_tag` | `self, gutter_widget: Optional[tk.Text]` |
+| UI / Tk | `misora.py` | 2861 | method | `MisoraApp._draw_single_pixel_ruler` | `self, canvas: tk.Canvas, x0: int, *, active_tier: int=1, active_vert_tier: int=1` |
+| UI / Tk | `misora.py` | 2865 | method | `MisoraApp._schedule_pixel_ruler_redraw` | `self` |
+| UI / Tk | `misora.py` | 2868 | method | `MisoraApp._redraw_pixel_rulers` | `self` |
+| AST / serialization | `misora.py` | 2871 | method | `MisoraApp.on_revert_box` | `self` |
+| UI / Tk | `misora.py` | 2874 | method | `MisoraApp.on_insert_playername` | `self` |
+| XUAT / text IO | `misora.py` | 2877 | method | `MisoraApp._build_xuat_batch_targets` | `self, doc: Any, boxes_or_indices: Iterable[Any], orig_jp_map: Dict[int, str]` |
+| XUAT / text IO | `misora.py` | 2882 | method | `MisoraApp._clearable_xuat_sets` | `result: BatchSyncResult, meta: Dict[str, Any], extra_uids: Optional[Set[int]]=None` |
+| AST / serialization | `misora.py` | 2885 | method | `MisoraApp._sync_modified_boxes_to_xuat` | `self, doc: Any, boxes_or_indices: Iterable[Any], orig_jp_map: Dict[int, str], backup_dir: Optional[Path]=None` |
+| AST / serialization | `misora.py` | 2893 | method | `MisoraApp._box_structural_signature` | `box: Any, text_override: Optional[str]=None` |
+| UI / Tk | `misora.py` | 2898 | method | `MisoraApp._build_doc_structural_signatures` | `cls, doc: Any, text_overrides: Optional[Dict[int, str]]=None` |
+| UI / Tk | `misora.py` | 2902 | method | `MisoraApp._snapshot_and_remap_doc_metadata` | `self, old_doc: Any, old_entry: Optional[Dict[str, Any]], new_doc: Any, expected_doc: Optional[Any]=None, allow_unlocked_mismatch: bool=False` |
+| Bundle / persistence | `misora.py` | 2907 | method | `MisoraApp._reload_diverged_entry_from_disk` | `self, file_path: Path, entry: Dict[str, Any]` |
+| UI / Tk | `misora.py` | 2910 | method | `MisoraApp._prompt_external_text_conflict` | `self, file_path: Path, entry: Optional[Dict[str, Any]], is_active: bool, is_missing: bool=False` |
+| Bundle / persistence | `misora.py` | 2914 | method | `MisoraApp._check_external_text_conflict_before_save` | `self, file_path: Path, entry: Optional[Dict[str, Any]], is_active: bool` |
+| Bundle / persistence | `misora.py` | 2918 | method | `MisoraApp._prompt_external_bundle_conflict` | `self, file_path: Path, entry: Optional[Dict[str, Any]], is_active: bool, is_missing: bool=False` |
+| Bundle / persistence | `misora.py` | 2922 | method | `MisoraApp._check_external_bundle_conflict_before_save` | `self, file_path: Path, entry: Optional[Dict[str, Any]], is_active: bool` |
+| Bundle / persistence | `misora.py` | 2926 | method | `MisoraApp._handle_stale_disk_diverged_before_save` | `self, file_path: Path, entry: Optional[Dict[str, Any]], is_active: bool` |
+| UI / Tk | `misora.py` | 2930 | method | `MisoraApp._sync_active_doc_from_widgets` | `self` |
+| Bundle / persistence | `misora.py` | 2933 | method | `MisoraApp.on_open_bundle_integrity_checker` | `self` |
+| UI / Tk | `misora.py` | 2936 | method | `MisoraApp.on_open_translation_inspector` | `self` |
+| UI / Tk | `misora.py` | 2939 | method | `MisoraApp._resolve_inject_destination_info` | `self` |
+| UI / Tk | `misora.py` | 2942 | method | `MisoraApp._collect_open_doc_descriptors` | `self, *, preferred_active: Optional[Union[str, Path]]=None` |
+| UI / Tk | `misora.py` | 2947 | method | `MisoraApp._inject_document_entry` | `self, path: Union[str, Path], *, dest_path: Path, is_active: bool` |
+| UI / Tk | `misora.py` | 2951 | method | `MisoraApp.on_inject` | `self, *, default_scope: Optional[str]=None, target_path: Optional[Union[str, Path]]=None` |
+| UI / Tk | `misora.py` | 2955 | method | `MisoraApp.on_inject_all` | `self` |
+| Bundle / persistence | `misora.py` | 2958 | method | `MisoraApp.on_save` | `self` |
+| Bundle / persistence | `misora.py` | 2961 | method | `MisoraApp._save_active_document_state` | `self` |
+| UI / Tk | `misora.py` | 2964 | method | `MisoraApp._find_open_doc_key` | `self, path: Union[str, Path]` |
+| Bundle / persistence | `misora.py` | 2967 | method | `MisoraApp._save_document_entry` | `self, path: Union[str, Path]` |
+| Bundle / persistence | `misora.py` | 2970 | method | `MisoraApp._has_pending_reload_edits` | `self` |
+| Bundle / persistence | `misora.py` | 2973 | method | `MisoraApp.on_reload` | `self` |
+| UI / Tk | `misora.py` | 2984 | method | `MisoraApp.on_open_file` | `self` |
+| UI / Tk | `misora.py` | 2987 | method | `MisoraApp.on_open_folder` | `self` |
+| AST / serialization | `misora.py` | 2994 | method | `MisoraApp._replace_box_preserving_segments` | `self, doc: Any, box_index: int, matcher: Callable[[str], List[Any]], replace_text: str, is_regex: bool=False, ignore_ws: bool=False, regex_pattern: Optional[re.Pattern]=None, count: int=0` |
+| UI / Tk | `misora.py` | 2999 | method | `MisoraApp._confirm_closed_files_for_op` | `self, op: Any, is_undo: bool=True` |
+| Search | `misora.py` | 3002 | method | `MisoraApp.on_replace_next` | `self` |
+| Search | `misora.py` | 3005 | method | `MisoraApp.on_replace_all` | `self` |
+| UI / Tk | `misora.py` | 3011 | method | `MisoraApp._restore_failed_undo_op` | `self, cur_fp: Optional[str], op: Any, was_undo: bool` |
+| UI / Tk | `misora.py` | 3014 | method | `MisoraApp._should_sync_clean_view_after_history` | `self` |
+| UI / Tk | `misora.py` | 3017 | method | `MisoraApp._after_undo_redo_jump` | `self, prev_target: int` |
+| UI / Tk | `misora.py` | 3020 | method | `MisoraApp.on_undo` | `self` |
+| UI / Tk | `misora.py` | 3023 | method | `MisoraApp.on_redo` | `self` |
+| Bundle / persistence | `misora.py` | 3027 | method | `MisoraApp._restore_bundle_atomic` | `src_bak_path: Union[str, Path], dst_path: Path, *, expected_source_sha256: Optional[str]=None, verify_postimage_sha256: Optional[str]=None` |
+| UI / Tk | `misora.py` | 3041 | method | `MisoraApp._ensure_delta_target_active` | `self, target_file: Optional[Path]` |
+| Bundle / persistence | `misora.py` | 3044 | method | `MisoraApp._sync_open_bundle_after_disk_restore` | `self, open_k: Path, fp: Path, active_k: Optional[Path]` |
+| UI / Tk | `misora.py` | 3049 | method | `MisoraApp._sync_open_text_after_disk_restore` | `self, open_k: Path, fp: Path, text_to_set: str, active_k: Optional[Path]` |
+| UI / Tk | `misora.py` | 3054 | method | `MisoraApp._apply_delta` | `self, delta: Any, reverse: bool=False, refresh_ui: bool=True` |
+| UI / Tk | `misora.py` | 3060 | method | `MisoraApp._switch_dock_tab` | `self, tab_name: str` |
+| UI / Tk | `misora.py` | 3079 | method | `MisoraApp._refresh_opened_files_list` | `self` |
+| UI / Tk | `misora.py` | 3082 | method | `MisoraApp._on_opened_files_click` | `self, event: tk.Event` |
+| UI / Tk | `misora.py` | 3085 | method | `MisoraApp._on_opened_files_step` | `self, delta: int` |
+| UI / Tk | `misora.py` | 3088 | method | `MisoraApp._on_opened_files_activate` | `self, _event: Optional[tk.Event]=None` |
+| UI / Tk | `misora.py` | 3091 | method | `MisoraApp._prune_document_caches` | `self, file_path: Optional[Union[str, Path]], doc: Optional[Any], extra_uids: Optional[Iterable[Any]]=None` |
+| UI / Tk | `misora.py` | 3095 | method | `MisoraApp._reset_editor_to_empty_state` | `self` |
+| UI / Tk | `misora.py` | 3098 | method | `MisoraApp.close_file` | `self, file_path: Path` |
+| UI / Tk | `misora.py` | 3101 | method | `MisoraApp.close_others` | `self, keep_path: Path` |
+| UI / Tk | `misora.py` | 3104 | method | `MisoraApp.close_all_unmodified` | `self` |
+| UI / Tk | `misora.py` | 3107 | method | `MisoraApp.close_all_files` | `self` |
+| UI / Tk | `misora.py` | 3110 | method | `MisoraApp._close_all_documents_without_prompt` | `self` |
+| Bundle / persistence | `misora.py` | 3113 | method | `MisoraApp.on_save_project` | `self, save_as: bool=False` |
+| Bundle / persistence | `misora.py` | 3117 | method | `MisoraApp._workspace_dirty` | `self` |
+| Bundle / persistence | `misora.py` | 3124 | method | `MisoraApp.save_project` | `self, workspace_path: Union[str, Path]` |
+| UI / Tk | `misora.py` | 3127 | method | `MisoraApp.on_open_project` | `self` |
+| UI / Tk | `misora.py` | 3130 | method | `MisoraApp.open_project` | `self, workspace_path: Union[str, Path]` |
+| UI / Tk | `misora.py` | 3145 | method | `MisoraApp.on_open_mtl_settings` | `self` |
+| UI / Tk | `misora.py` | 3148 | method | `MisoraApp.on_open_ai_prompt_settings` | `self` |
+| UI / Tk | `misora.py` | 3155 | method | `MisoraApp._on_mtl_drawer_apply_engine` | `self, engine_name: str` |
+| UI / Tk | `misora.py` | 3162 | method | `MisoraApp._cancel_mtl_all_batch` | `self` |
+| UI / Tk | `misora.py` | 3165 | method | `MisoraApp._on_mtl_all_script_apply_selected` | `self` |
+| UI / Tk | `misora.py` | 3168 | method | `MisoraApp._on_mtl_all_script_translate_all` | `self, *, verified_misses=None` |
+| UI / Tk | `misora.py` | 3171 | method | `MisoraApp._on_mtl_all_script_apply_all` | `self` |
+| AST / serialization | `misora.py` | 3174 | method | `MisoraApp.on_translate_current_box` | `self` |
+| UI / Tk | `misora.py` | 3177 | method | `MisoraApp._poll_mtl_queue` | `self` |
+| UI / Tk | `misora.py` | 3180 | method | `MisoraApp.on_batch_translate` | `self` |
+| UI / Tk | `misora.py` | 3186 | method | `MisoraApp._new_doc_lifetime_id` | `self` |
+| UI / Tk | `misora.py` | 3189 | method | `MisoraApp._get_glossary_config` | `self` |
+| UI / Tk | `misora.py` | 3192 | method | `MisoraApp._is_glossary_armed` | `self` |
+| UI / Tk | `misora.py` | 3195 | method | `MisoraApp._get_glossary_store` | `self` |
+| UI / Tk | `misora.py` | 3198 | method | `MisoraApp._invalidate_glossary_lifetime` | `self, lifetime_id: Optional[str]` |
+| UI / Tk | `misora.py` | 3201 | method | `MisoraApp._invalidate_doc_glossary_by_path` | `self, file_path: Optional[Union[str, Path]], *, reassign_active: bool=False` |
+| UI / Tk | `misora.py` | 3204 | method | `MisoraApp._has_active_glossary_session` | `self` |
+| UI / Tk | `misora.py` | 3207 | method | `MisoraApp._refresh_glossary_ui_surfaces` | `self` |
+| UI / Tk | `misora.py` | 3210 | method | `MisoraApp._commit_glossary_config` | `self, candidate: GlossaryConfig, *, parent: Optional[tk.Widget]=None` |
+| UI / Tk | `misora.py` | 3213 | method | `MisoraApp._on_toggle_glossary_from_panel` | `self, desired_enabled: bool` |
+| Bundle / persistence | `misora.py` | 3216 | method | `MisoraApp._guard_save_plain_text_xu003` | `self, content: str, file_path: Path` |
+| Bundle / persistence | `misora.py` | 3219 | method | `MisoraApp._guard_save_story_xu003` | `self, doc: Any, file_path: Path, *, serialized_v2_text: Optional[str]=None` |
+| UI / Tk | `misora.py` | 3222 | method | `MisoraApp._build_live_glossary_snapshots` | `self, doc: Any` |
+| UI / Tk | `misora.py` | 3225 | method | `MisoraApp.on_copy_ordinary_script` | `self` |
+| UI / Tk | `misora.py` | 3228 | method | `MisoraApp.on_copy_ai_prompt` | `self` |
+| UI / Tk | `misora.py` | 3231 | method | `MisoraApp.on_paste_ordinary_script` | `self, confirm: bool=True` |
+| UI / Tk | `misora.py` | 3234 | method | `MisoraApp.on_paste_glossary_response` | `self, script_text: Optional[str]=None, *, source_label: str='Glossary Clipboard', confirm: bool=True, auto_word_wrap: bool=False` |
+| Bundle / persistence | `misora.py` | 3239 | method | `MisoraApp._apply_glossary_candidates_atomically` | `self, vres: Any, gen: Any` |
+| UI / Tk | `misora.py` | 3242 | method | `MisoraApp._show_paste_preview_and_apply` | `self, script_text: str='', source_label: str='Script Paste', confirm: bool=True, auto_word_wrap: bool=False, _force_ordinary: bool=False, *, parsed_result: Optional[ParseResult]=None, start_box_index: Optional[int]=None` |
+| AST / serialization | `misora.py` | 3247 | method | `MisoraApp.on_paste_cross_box` | `self, confirm: bool=True` |
+| UI / Tk | `misora.py` | 3250 | method | `MisoraApp.on_import_script` | `self, file_path: Optional[Union[str, Path]]=None, confirm: bool=True` |
+| Bundle / persistence | `misora.py` | 3253 | method | `MisoraApp._is_point_in_editor_workspace` | `self, drop_screen_xy: Optional[Tuple[int, int]]` |
+| Bundle / persistence | `misora.py` | 3256 | method | `MisoraApp._handle_workspace_unity3d_drop` | `self, bundle_path: Path, drop_screen_xy: Optional[Tuple[int, int]]` |
+| UI / Tk | `misora.py` | 3260 | method | `MisoraApp.on_import_from_unity3d` | `self, file_path: Optional[Union[str, Path]]=None, confirm: bool=True` |
+| XUAT / text IO | `misora.py` | 3264 | method | `MisoraApp._xuat_candidates` | `self` |
+| XUAT / text IO | `misora.py` | 3267 | method | `MisoraApp._get_xuat_index_roots` | `self` |
+| UI / Tk | `misora.py` | 3270 | method | `MisoraApp._cache_sources` | `self, include_disabled=False` |
+| XUAT / text IO | `misora.py` | 3273 | method | `MisoraApp._supersede_xuat_build` | `self` |
+| XUAT / text IO | `misora.py` | 3276 | method | `MisoraApp._publish_xuat` | `self, snapshot, *, unavailable=CacheState.FAILED` |
+| XUAT / text IO | `misora.py` | 3279 | method | `MisoraApp._refresh_xuat_index_async` | `self, on_ready: Optional[Callable[[Optional[XuatIndex], Optional[str]], None]]=None, show_progress: bool=True, on_superseded: Optional[Callable[[], None]]=None` |
+| XUAT / text IO | `misora.py` | 3283 | method | `MisoraApp._poll_xuat_index_queue` | `self` |
+| XUAT / text IO | `misora.py` | 3286 | method | `MisoraApp._get_or_build_xuat_index` | `self, force_rebuild: bool=False` |
+| XUAT / text IO | `misora.py` | 3289 | method | `MisoraApp.on_import_from_xuat` | `self, xuat_index: Optional[XuatIndex]=None` |
+| XUAT / text IO | `misora.py` | 3292 | method | `MisoraApp._get_xuat_archive_dir` | `self` |
+| Bundle / persistence | `misora.py` | 3295 | method | `MisoraApp._on_toggle_xuat_safety_backup` | `self` |
+| XUAT / text IO | `misora.py` | 3298 | method | `MisoraApp._on_xuat_cleanup_settings_dialog` | `self` |
+| XUAT / text IO | `misora.py` | 3301 | method | `MisoraApp._close_existing_xuat_cleanup_dialog` | `self` |
+| XUAT / text IO | `misora.py` | 3304 | method | `MisoraApp.on_clean_archive_xuat` | `self, xuat_index: Optional[XuatIndex]=None` |
+| UI / Tk | `misora.py` | 3307 | method | `MisoraApp.on_export_script` | `self, file_path: Optional[Union[str, Path]]=None` |
+| UI / Tk | `misora.py` | 3313 | method | `MisoraApp._get_word_wrap_params` | `self` |
+| UI / Tk | `misora.py` | 3316 | method | `MisoraApp.apply_auto_word_wrap` | `self, scope: str='all', reflow_existing_breaks: bool=False, *, allow_tier2_tolerance: bool=False, auto_insert_boxes: bool=False` |
+| UI / Tk | `misora.py` | 3321 | method | `MisoraApp.revert_auto_word_wrap` | `self, scope: str='all', *, merge_continuations: bool=True, preserve_blank_paragraphs: bool=True` |
+| UI / Tk | `misora.py` | 3326 | method | `MisoraApp.on_open_auto_word_wrap` | `self` |
+| UI / Tk | `misora.py` | 3329 | method | `MisoraApp.on_clear_dialogue_skeleton` | `self` |
+| UI / Tk | `misora.py` | 3332 | method | `MisoraApp.on_about` | `self` |
+| UI / Tk | `misora.py` | 3443 | method | `MisoraApp.on_support_me` | `self` |
+| UI / Tk | `misora.py` | 3475 | function | `main` | `` |
 | UI / Tk | `ui/adv_inspector.py` | 13 | function | `describe_sources` | `state: BoxAdvState, command: int, changed=()` |
 | UI / Tk | `ui/adv_inspector.py` | 34 | function | `ruler_help` | `metrics: dict` |
 | UI / Tk | `ui/adv_inspector.py` | 75 | class | `AdvInspector` | `` |
@@ -1959,122 +2325,124 @@
 | UI / Tk | `ui/dark_menubar.py` | 94 | method | `DarkMenuBar.mnemonic` | `self, header` |
 | UI / Tk | `ui/dark_menubar.py` | 105 | method | `DarkMenuBar.open_header` | `self, header` |
 | UI / Tk | `ui/dark_menubar.py` | 109 | method | `DarkMenuBar.show` | `self, menu, x, y, header=None` |
-| UI / Tk | `ui/dark_menubar.py` | 169 | method | `DarkMenuBar.populate` | `self, menu` |
-| UI / Tk | `ui/dark_menubar.py` | 217 | method | `DarkMenuBar.choose` | `self, row` |
-| UI / Tk | `ui/dark_menubar.py` | 224 | method | `DarkMenuBar.motion` | `self, event` |
-| UI / Tk | `ui/dark_menubar.py` | 231 | method | `DarkMenuBar.click` | `self, event` |
-| UI / Tk | `ui/dark_menubar.py` | 261 | method | `DarkMenuBar.activate` | `self` |
-| UI / Tk | `ui/dark_menubar.py` | 274 | method | `DarkMenuBar.key` | `self, event` |
-| UI / Tk | `ui/dark_menubar.py` | 294 | method | `DarkMenuBar.check_focus` | `self` |
-| UI / Tk | `ui/dark_menubar.py` | 303 | method | `DarkMenuBar.dismiss` | `self, restore=True` |
+| UI / Tk | `ui/dark_menubar.py` | 170 | method | `DarkMenuBar.populate` | `self, menu` |
+| UI / Tk | `ui/dark_menubar.py` | 218 | method | `DarkMenuBar.choose` | `self, row` |
+| UI / Tk | `ui/dark_menubar.py` | 225 | method | `DarkMenuBar.motion` | `self, event` |
+| UI / Tk | `ui/dark_menubar.py` | 232 | method | `DarkMenuBar.click` | `self, event` |
+| UI / Tk | `ui/dark_menubar.py` | 251 | method | `DarkMenuBar.activate` | `self` |
+| UI / Tk | `ui/dark_menubar.py` | 264 | method | `DarkMenuBar.key` | `self, event` |
+| UI / Tk | `ui/dark_menubar.py` | 284 | method | `DarkMenuBar.check_focus` | `self` |
+| UI / Tk | `ui/dark_menubar.py` | 293 | method | `DarkMenuBar.dismiss` | `self, restore=True` |
 | UI / Tk | `ui/dialogs/bundle_audit_common.py` | 35 | function | `_execute` | `job, selection, row, option, cancel, progress` |
-| UI / Tk | `ui/dialogs/bundle_audit_common.py` | 94 | function | `_worker` | `events, generation, cancel, job, selection, row, option` |
-| UI / Tk | `ui/dialogs/bundle_audit_common.py` | 114 | function | `_backup_label` | `i, backup` |
-| UI / Tk | `ui/dialogs/bundle_audit_common.py` | 122 | class | `BundleAuditDialog` | `` |
-| UI / Tk | `ui/dialogs/bundle_audit_common.py` | 125 | method | `BundleAuditDialog.__init__` | `self, app` |
-| UI / Tk | `ui/dialogs/bundle_audit_common.py` | 155 | method | `BundleAuditDialog._build` | `self` |
-| UI / Tk | `ui/dialogs/bundle_audit_common.py` | 245 | method | `BundleAuditDialog.apply_theme` | `self` |
-| UI / Tk | `ui/dialogs/bundle_audit_common.py` | 261 | method | `BundleAuditDialog.show` | `self, scope=None` |
-| UI / Tk | `ui/dialogs/bundle_audit_common.py` | 279 | method | `BundleAuditDialog._browse` | `self` |
-| UI / Tk | `ui/dialogs/bundle_audit_common.py` | 286 | method | `BundleAuditDialog._scope_changed` | `self` |
-| UI / Tk | `ui/dialogs/bundle_audit_common.py` | 290 | method | `BundleAuditDialog._resolve` | `self` |
-| UI / Tk | `ui/dialogs/bundle_audit_common.py` | 307 | method | `BundleAuditDialog._cross` | `self` |
-| UI / Tk | `ui/dialogs/bundle_audit_common.py` | 316 | method | `BundleAuditDialog.invalidate` | `self, message, *, rename=None` |
-| UI / Tk | `ui/dialogs/bundle_audit_common.py` | 327 | method | `BundleAuditDialog._filter` | `self` |
-| UI / Tk | `ui/dialogs/bundle_audit_common.py` | 339 | method | `BundleAuditDialog._page` | `self, delta` |
-| UI / Tk | `ui/dialogs/bundle_audit_common.py` | 355 | method | `BundleAuditDialog._selected_rows` | `self` |
-| UI / Tk | `ui/dialogs/bundle_audit_common.py` | 358 | method | `BundleAuditDialog._row` | `self` |
-| UI / Tk | `ui/dialogs/bundle_audit_common.py` | 362 | method | `BundleAuditDialog._selected` | `self` |
-| UI / Tk | `ui/dialogs/bundle_audit_common.py` | 406 | method | `BundleAuditDialog._backups` | `self, row` |
-| UI / Tk | `ui/dialogs/bundle_audit_common.py` | 409 | method | `BundleAuditDialog._controls` | `self` |
-| UI / Tk | `ui/dialogs/bundle_audit_common.py` | 457 | method | `BundleAuditDialog._open` | `self` |
-| UI / Tk | `ui/dialogs/bundle_audit_common.py` | 464 | method | `BundleAuditDialog._scan_or_cancel` | `self` |
-| UI / Tk | `ui/dialogs/bundle_audit_common.py` | 476 | method | `BundleAuditDialog._clear` | `self` |
-| UI / Tk | `ui/dialogs/bundle_audit_common.py` | 486 | method | `BundleAuditDialog._request` | `self, action` |
-| UI / Tk | `ui/dialogs/bundle_audit_common.py` | 548 | method | `BundleAuditDialog._confirm` | `self, row, action, option` |
-| UI / Tk | `ui/dialogs/bundle_audit_common.py` | 563 | method | `BundleAuditDialog._start` | `self, job, row=None, option=None` |
-| UI / Tk | `ui/dialogs/bundle_audit_common.py` | 614 | method | `BundleAuditDialog._poll` | `self` |
-| UI / Tk | `ui/dialogs/bundle_audit_common.py` | 636 | method | `BundleAuditDialog._complete` | `self, payload, error` |
-| UI / Tk | `ui/dialogs/bundle_audit_common.py` | 724 | method | `BundleAuditDialog._destroyed` | `self, event` |
-| UI / Tk | `ui/dialogs/bundle_audit_common.py` | 728 | method | `BundleAuditDialog.close` | `self, *, shutdown=False, destroyed=False` |
+| UI / Tk | `ui/dialogs/bundle_audit_common.py` | 97 | function | `_worker` | `events, generation, cancel, job, selection, row, option` |
+| UI / Tk | `ui/dialogs/bundle_audit_common.py` | 117 | function | `_backup_label` | `i, backup` |
+| UI / Tk | `ui/dialogs/bundle_audit_common.py` | 125 | class | `BundleAuditDialog` | `` |
+| UI / Tk | `ui/dialogs/bundle_audit_common.py` | 128 | method | `BundleAuditDialog.__init__` | `self, app` |
+| UI / Tk | `ui/dialogs/bundle_audit_common.py` | 158 | method | `BundleAuditDialog._build` | `self` |
+| UI / Tk | `ui/dialogs/bundle_audit_common.py` | 248 | method | `BundleAuditDialog.apply_theme` | `self` |
+| UI / Tk | `ui/dialogs/bundle_audit_common.py` | 264 | method | `BundleAuditDialog.show` | `self, scope=None` |
+| UI / Tk | `ui/dialogs/bundle_audit_common.py` | 282 | method | `BundleAuditDialog._browse` | `self` |
+| UI / Tk | `ui/dialogs/bundle_audit_common.py` | 289 | method | `BundleAuditDialog._scope_changed` | `self` |
+| UI / Tk | `ui/dialogs/bundle_audit_common.py` | 293 | method | `BundleAuditDialog._resolve` | `self` |
+| UI / Tk | `ui/dialogs/bundle_audit_common.py` | 310 | method | `BundleAuditDialog._cross` | `self` |
+| UI / Tk | `ui/dialogs/bundle_audit_common.py` | 319 | method | `BundleAuditDialog.invalidate` | `self, message, *, rename=None` |
+| UI / Tk | `ui/dialogs/bundle_audit_common.py` | 330 | method | `BundleAuditDialog._filter` | `self` |
+| UI / Tk | `ui/dialogs/bundle_audit_common.py` | 342 | method | `BundleAuditDialog._page` | `self, delta` |
+| UI / Tk | `ui/dialogs/bundle_audit_common.py` | 358 | method | `BundleAuditDialog._selected_rows` | `self` |
+| UI / Tk | `ui/dialogs/bundle_audit_common.py` | 361 | method | `BundleAuditDialog._row` | `self` |
+| UI / Tk | `ui/dialogs/bundle_audit_common.py` | 365 | method | `BundleAuditDialog._selected` | `self` |
+| UI / Tk | `ui/dialogs/bundle_audit_common.py` | 410 | method | `BundleAuditDialog._backups` | `self, row` |
+| UI / Tk | `ui/dialogs/bundle_audit_common.py` | 413 | method | `BundleAuditDialog._controls` | `self` |
+| UI / Tk | `ui/dialogs/bundle_audit_common.py` | 461 | method | `BundleAuditDialog._open` | `self` |
+| UI / Tk | `ui/dialogs/bundle_audit_common.py` | 468 | method | `BundleAuditDialog._scan_or_cancel` | `self` |
+| UI / Tk | `ui/dialogs/bundle_audit_common.py` | 480 | method | `BundleAuditDialog._clear` | `self` |
+| UI / Tk | `ui/dialogs/bundle_audit_common.py` | 490 | method | `BundleAuditDialog._request` | `self, action` |
+| UI / Tk | `ui/dialogs/bundle_audit_common.py` | 554 | method | `BundleAuditDialog._confirm` | `self, row, action, option` |
+| UI / Tk | `ui/dialogs/bundle_audit_common.py` | 571 | method | `BundleAuditDialog._start` | `self, job, row=None, option=None` |
+| UI / Tk | `ui/dialogs/bundle_audit_common.py` | 623 | method | `BundleAuditDialog._poll` | `self` |
+| UI / Tk | `ui/dialogs/bundle_audit_common.py` | 645 | method | `BundleAuditDialog._complete` | `self, payload, error` |
+| UI / Tk | `ui/dialogs/bundle_audit_common.py` | 735 | method | `BundleAuditDialog._destroyed` | `self, event` |
+| UI / Tk | `ui/dialogs/bundle_audit_common.py` | 739 | method | `BundleAuditDialog.close` | `self, *, shutdown=False, destroyed=False` |
 | UI / Tk | `ui/dialogs/bundle_integrity_dialog.py` | 6 | class | `BundleIntegrityDialog` | `` |
 | UI / Tk | `ui/dialogs/bundle_integrity_dialog.py` | 16 | method | `BundleIntegrityDialog.allowed` | `self, row` |
 | UI / Tk | `ui/dialogs/bundle_integrity_dialog.py` | 35 | method | `BundleIntegrityDialog.counts` | `self, rows` |
-| UI / Tk | `ui/dialogs/bundle_integrity_dialog.py` | 45 | method | `BundleIntegrityDialog.values` | `self, row` |
-| UI / Tk | `ui/dialogs/bundle_integrity_dialog.py` | 49 | method | `BundleIntegrityDialog.details` | `self, row` |
-| UI / Tk | `ui/dialogs/common.py` | 37 | function | `_resolve_show_paypal_button` | `` |
-| UI / Tk | `ui/dialogs/common.py` | 45 | function | `safe_grab_release` | `dialog: Optional[tk.Toplevel]` |
-| UI / Tk | `ui/dialogs/common.py` | 55 | function | `ask_workspace_bundle_drop_action` | `parent: Any, bundle_path: Path, active_file_path: Path, *, active_kind_label: str='ADV Story'` |
-| UI / Tk | `ui/dialogs/common.py` | 180 | class | `ProjectDiffDialog` | `` |
-| UI / Tk | `ui/dialogs/common.py` | 183 | method | `ProjectDiffDialog.__init__` | `self, parent: 'MisoraApp', diff_entries: List[WorkspaceDiffEntry], target_name: str=''` |
-| UI / Tk | `ui/dialogs/common.py` | 300 | class | `SupportMeDialog` | `` |
-| UI / Tk | `ui/dialogs/common.py` | 303 | method | `SupportMeDialog.__init__` | `self, parent: 'MisoraApp', gif_path: Optional[Path]=None` |
-| UI / Tk | `ui/dialogs/common.py` | 411 | method | `SupportMeDialog._hex_to_rgb` | `hex_color: str` |
-| UI / Tk | `ui/dialogs/common.py` | 421 | method | `SupportMeDialog._open_external_url` | `url: str` |
-| UI / Tk | `ui/dialogs/common.py` | 424 | method | `SupportMeDialog._init_gif_player` | `self` |
-| UI / Tk | `ui/dialogs/common.py` | 439 | method | `SupportMeDialog._render_static_fallback` | `self` |
-| UI / Tk | `ui/dialogs/common.py` | 459 | method | `SupportMeDialog._render_gif_frame` | `self, frame_idx: int` |
-| UI / Tk | `ui/dialogs/common.py` | 500 | method | `SupportMeDialog._advance_gif_frame` | `self` |
-| UI / Tk | `ui/dialogs/common.py` | 512 | method | `SupportMeDialog._close_gif_handle` | `self` |
-| UI / Tk | `ui/dialogs/common.py` | 526 | method | `SupportMeDialog._cleanup_resources` | `self` |
-| UI / Tk | `ui/dialogs/common.py` | 540 | method | `SupportMeDialog.close` | `self` |
-| UI / Tk | `ui/dialogs/common.py` | 548 | method | `SupportMeDialog.destroy` | `self` |
-| UI / Tk | `ui/dialogs/common.py` | 555 | class | `ScriptPastePreviewDialog` | `` |
-| UI / Tk | `ui/dialogs/common.py` | 558 | method | `ScriptPastePreviewDialog.__init__` | `self, parent: 'MisoraApp', parsed_result, start_idx: int, source_label: str='Script Paste'` |
-| UI / Tk | `ui/dialogs/common.py` | 630 | method | `ScriptPastePreviewDialog._build_ui` | `self, t: dict, fg_panel: str, fg_editor: str, total_doc_boxes: int, blocks: list, has_meta: bool` |
-| UI / Tk | `ui/dialogs/common.py` | 791 | method | `ScriptPastePreviewDialog._populate_tree` | `self` |
-| UI / Tk | `ui/dialogs/common.py` | 853 | method | `ScriptPastePreviewDialog.on_apply` | `self` |
-| UI / Tk | `ui/dialogs/common.py` | 861 | method | `ScriptPastePreviewDialog.on_cancel` | `self` |
-| UI / Tk | `ui/dialogs/common.py` | 869 | class | `AutoWordWrapDialog` | `` |
-| UI / Tk | `ui/dialogs/common.py` | 872 | method | `AutoWordWrapDialog.__init__` | `self, parent: 'MisoraApp'` |
-| UI / Tk | `ui/dialogs/common.py` | 929 | method | `AutoWordWrapDialog._build_ui` | `self, t: dict, sel_count: int, is_box0: bool, total_boxes: int, supports_structural: bool=True` |
-| UI / Tk | `ui/dialogs/common.py` | 1146 | method | `AutoWordWrapDialog._sync_action_state` | `self` |
-| UI / Tk | `ui/dialogs/common.py` | 1160 | method | `AutoWordWrapDialog._on_apply` | `self` |
-| UI / Tk | `ui/dialogs/common.py` | 1183 | method | `AutoWordWrapDialog._on_close` | `self` |
-| UI / Tk | `ui/dialogs/continuation_warning.py` | 24 | function | `_compute_dialog_palette` | `theme: dict[str, str]` |
-| UI / Tk | `ui/dialogs/continuation_warning.py` | 99 | class | `ContinuationWarningDialog` | `` |
-| UI / Tk | `ui/dialogs/continuation_warning.py` | 102 | method | `ContinuationWarningDialog.__init__` | `self, parent: Any, *, source_box_idx: int, total_boxes: int, hazards: Sequence[str]=(), speaker: str='', kind: str='print', auto_grab: bool=True` |
+| UI / Tk | `ui/dialogs/bundle_integrity_dialog.py` | 48 | method | `BundleIntegrityDialog.values` | `self, row` |
+| UI / Tk | `ui/dialogs/bundle_integrity_dialog.py` | 52 | method | `BundleIntegrityDialog.details` | `self, row` |
+| UI / Tk | `ui/dialogs/common.py` | 38 | function | `_resolve_show_paypal_button` | `` |
+| UI / Tk | `ui/dialogs/common.py` | 46 | function | `safe_grab_release` | `dialog: Optional[tk.Toplevel]` |
+| UI / Tk | `ui/dialogs/common.py` | 56 | function | `ask_workspace_bundle_drop_action` | `parent: Any, bundle_path: Path, active_file_path: Path, *, active_kind_label: str='ADV Story'` |
+| UI / Tk | `ui/dialogs/common.py` | 178 | class | `ProjectDiffDialog` | `` |
+| UI / Tk | `ui/dialogs/common.py` | 181 | method | `ProjectDiffDialog.__init__` | `self, parent: 'MisoraApp', diff_entries: List[WorkspaceDiffEntry], target_name: str=''` |
+| UI / Tk | `ui/dialogs/common.py` | 295 | class | `SupportMeDialog` | `` |
+| UI / Tk | `ui/dialogs/common.py` | 298 | method | `SupportMeDialog.__init__` | `self, parent: 'MisoraApp', gif_path: Optional[Path]=None` |
+| UI / Tk | `ui/dialogs/common.py` | 403 | method | `SupportMeDialog._hex_to_rgb` | `hex_color: str` |
+| UI / Tk | `ui/dialogs/common.py` | 413 | method | `SupportMeDialog._open_external_url` | `url: str` |
+| UI / Tk | `ui/dialogs/common.py` | 416 | method | `SupportMeDialog._init_gif_player` | `self` |
+| UI / Tk | `ui/dialogs/common.py` | 431 | method | `SupportMeDialog._render_static_fallback` | `self` |
+| UI / Tk | `ui/dialogs/common.py` | 451 | method | `SupportMeDialog._render_gif_frame` | `self, frame_idx: int` |
+| UI / Tk | `ui/dialogs/common.py` | 492 | method | `SupportMeDialog._advance_gif_frame` | `self` |
+| UI / Tk | `ui/dialogs/common.py` | 504 | method | `SupportMeDialog._close_gif_handle` | `self` |
+| UI / Tk | `ui/dialogs/common.py` | 518 | method | `SupportMeDialog._cleanup_resources` | `self` |
+| UI / Tk | `ui/dialogs/common.py` | 532 | method | `SupportMeDialog.close` | `self` |
+| UI / Tk | `ui/dialogs/common.py` | 540 | method | `SupportMeDialog.destroy` | `self` |
+| UI / Tk | `ui/dialogs/common.py` | 547 | class | `ScriptPastePreviewDialog` | `` |
+| UI / Tk | `ui/dialogs/common.py` | 550 | method | `ScriptPastePreviewDialog.__init__` | `self, parent: 'MisoraApp', parsed_result, start_idx: int, source_label: str='Script Paste'` |
+| UI / Tk | `ui/dialogs/common.py` | 619 | method | `ScriptPastePreviewDialog._build_ui` | `self, t: dict, fg_panel: str, fg_editor: str, total_doc_boxes: int, blocks: list, has_meta: bool` |
+| UI / Tk | `ui/dialogs/common.py` | 780 | method | `ScriptPastePreviewDialog._populate_tree` | `self` |
+| UI / Tk | `ui/dialogs/common.py` | 842 | method | `ScriptPastePreviewDialog.on_apply` | `self` |
+| UI / Tk | `ui/dialogs/common.py` | 850 | method | `ScriptPastePreviewDialog.on_cancel` | `self` |
+| UI / Tk | `ui/dialogs/common.py` | 858 | class | `AutoWordWrapDialog` | `` |
+| UI / Tk | `ui/dialogs/common.py` | 861 | method | `AutoWordWrapDialog.__init__` | `self, parent: 'MisoraApp'` |
+| UI / Tk | `ui/dialogs/common.py` | 916 | method | `AutoWordWrapDialog._build_ui` | `self, t: dict, sel_count: int, is_box0: bool, total_boxes: int, supports_structural: bool=True` |
+| UI / Tk | `ui/dialogs/common.py` | 1133 | method | `AutoWordWrapDialog._sync_action_state` | `self` |
+| UI / Tk | `ui/dialogs/common.py` | 1148 | method | `AutoWordWrapDialog._on_apply` | `self` |
+| UI / Tk | `ui/dialogs/common.py` | 1175 | method | `AutoWordWrapDialog._on_close` | `self` |
+| UI / Tk | `ui/dialogs/continuation_warning.py` | 26 | function | `_compute_dialog_palette` | `theme: dict[str, str]` |
+| UI / Tk | `ui/dialogs/continuation_warning.py` | 101 | class | `ContinuationWarningDialog` | `` |
+| UI / Tk | `ui/dialogs/continuation_warning.py` | 104 | method | `ContinuationWarningDialog.__init__` | `self, parent: Any, *, source_box_idx: int, total_boxes: int, hazards: Sequence[str]=(), speaker: str='', kind: str='print', auto_grab: bool=True` |
 | UI / Tk | `ui/dialogs/continuation_warning.py` | 335 | method | `ContinuationWarningDialog._fit_and_center` | `self, parent: Any` |
-| UI / Tk | `ui/dialogs/continuation_warning.py` | 362 | method | `ContinuationWarningDialog._close` | `self` |
-| UI / Tk | `ui/dialogs/continuation_warning.py` | 390 | method | `ContinuationWarningDialog._on_confirm` | `self` |
-| UI / Tk | `ui/dialogs/continuation_warning.py` | 398 | method | `ContinuationWarningDialog._on_cancel` | `self` |
-| UI / Tk | `ui/dialogs/continuation_warning.py` | 404 | function | `ask_continuation_box_confirmation` | `parent: Any, *, source_box_idx: int, total_boxes: int, hazards: Sequence[str]=(), speaker: str='', kind: str='print'` |
+| UI / Tk | `ui/dialogs/continuation_warning.py` | 365 | method | `ContinuationWarningDialog._close` | `self` |
+| UI / Tk | `ui/dialogs/continuation_warning.py` | 393 | method | `ContinuationWarningDialog._on_confirm` | `self` |
+| UI / Tk | `ui/dialogs/continuation_warning.py` | 401 | method | `ContinuationWarningDialog._on_cancel` | `self` |
+| UI / Tk | `ui/dialogs/continuation_warning.py` | 407 | function | `ask_continuation_box_confirmation` | `parent: Any, *, source_box_idx: int, total_boxes: int, hazards: Sequence[str]=(), speaker: str='', kind: str='print'` |
 | UI / Tk | `ui/dialogs/debug_console.py` | 16 | function | `filter_log_entries` | `entries: Iterable[Any], level: str='All', query: str=''` |
 | UI / Tk | `ui/dialogs/debug_console.py` | 38 | function | `_entry_key` | `entry: Any` |
-| UI / Tk | `ui/dialogs/debug_console.py` | 47 | class | `DebugConsoleController` | `` |
-| UI / Tk | `ui/dialogs/debug_console.py` | 50 | method | `DebugConsoleController.__init__` | `self, app: Any, logger: Any, log_path: Any, view_factory: Any=None, window_factory: Any=None` |
-| UI / Tk | `ui/dialogs/debug_console.py` | 67 | method | `DebugConsoleController.attach` | `self, view: Any` |
-| UI / Tk | `ui/dialogs/debug_console.py` | 77 | method | `DebugConsoleController.detach` | `self, view: Any` |
-| UI / Tk | `ui/dialogs/debug_console.py` | 83 | method | `DebugConsoleController._schedule` | `self` |
-| UI / Tk | `ui/dialogs/debug_console.py` | 91 | method | `DebugConsoleController.start` | `self` |
-| UI / Tk | `ui/dialogs/debug_console.py` | 108 | method | `DebugConsoleController._poll` | `self` |
-| UI / Tk | `ui/dialogs/debug_console.py` | 122 | method | `DebugConsoleController._append` | `self, items: Iterable[Any]` |
-| UI / Tk | `ui/dialogs/debug_console.py` | 128 | method | `DebugConsoleController._broadcast` | `self` |
-| UI / Tk | `ui/dialogs/debug_console.py` | 138 | method | `DebugConsoleController.set_paused` | `self, paused: bool` |
-| UI / Tk | `ui/dialogs/debug_console.py` | 155 | method | `DebugConsoleController.toggle_pause` | `self` |
-| UI / Tk | `ui/dialogs/debug_console.py` | 158 | method | `DebugConsoleController.clear_display` | `self` |
-| UI / Tk | `ui/dialogs/debug_console.py` | 164 | method | `DebugConsoleController.open_popout` | `self, master: Any=None` |
-| UI / Tk | `ui/dialogs/debug_console.py` | 207 | method | `DebugConsoleController.close_popout` | `self` |
-| UI / Tk | `ui/dialogs/debug_console.py` | 221 | method | `DebugConsoleController.open_log` | `self` |
-| UI / Tk | `ui/dialogs/debug_console.py` | 235 | method | `DebugConsoleController.apply_theme` | `self, theme: Any` |
-| UI / Tk | `ui/dialogs/debug_console.py` | 253 | method | `DebugConsoleController.shutdown` | `self` |
-| UI / Tk | `ui/dialogs/debug_console.py` | 279 | class | `DebugConsoleView` | `` |
-| UI / Tk | `ui/dialogs/debug_console.py` | 282 | method | `DebugConsoleView.__init__` | `self, parent: Any, controller: DebugConsoleController, is_popout: bool=False` |
-| UI / Tk | `ui/dialogs/debug_console.py` | 295 | method | `DebugConsoleView._attach_tooltip` | `self, widget: Any, text: str` |
-| UI / Tk | `ui/dialogs/debug_console.py` | 303 | method | `DebugConsoleView._build` | `self` |
-| UI / Tk | `ui/dialogs/debug_console.py` | 384 | method | `DebugConsoleView._apply_level_button_styles` | `self, theme: Any=None` |
-| UI / Tk | `ui/dialogs/debug_console.py` | 410 | method | `DebugConsoleView._set_level` | `self, level: str` |
-| UI / Tk | `ui/dialogs/debug_console.py` | 416 | method | `DebugConsoleView.apply_theme` | `self, theme: Any` |
-| UI / Tk | `ui/dialogs/debug_console.py` | 475 | method | `DebugConsoleView.set_entries` | `self, entries: Iterable[Any]` |
-| UI / Tk | `ui/dialogs/debug_console.py` | 479 | method | `DebugConsoleView.set_paused` | `self, paused: bool` |
-| UI / Tk | `ui/dialogs/debug_console.py` | 485 | method | `DebugConsoleView._render` | `self` |
-| UI / Tk | `ui/dialogs/debug_console.py` | 514 | method | `DebugConsoleView._toggle_pause` | `self` |
-| UI / Tk | `ui/dialogs/debug_console.py` | 518 | method | `DebugConsoleView._clear` | `self` |
-| UI / Tk | `ui/dialogs/debug_console.py` | 522 | method | `DebugConsoleView._copy` | `self` |
-| UI / Tk | `ui/dialogs/debug_console.py` | 533 | method | `DebugConsoleView._open_log` | `self` |
-| UI / Tk | `ui/dialogs/debug_console.py` | 537 | method | `DebugConsoleView._pop_out` | `self` |
-| UI / Tk | `ui/dialogs/debug_console.py` | 541 | method | `DebugConsoleView._re_dock` | `self` |
-| UI / Tk | `ui/dialogs/debug_console.py` | 545 | method | `DebugConsoleView._on_destroy` | `self, event: Any=None` |
+| UI / Tk | `ui/dialogs/debug_console.py` | 43 | class | `DebugConsoleController` | `` |
+| UI / Tk | `ui/dialogs/debug_console.py` | 46 | method | `DebugConsoleController.__init__` | `self, app: Any, logger: Any, log_path: Any, view_factory: Any=None, window_factory: Any=None` |
+| UI / Tk | `ui/dialogs/debug_console.py` | 64 | method | `DebugConsoleController.attach` | `self, view: Any` |
+| UI / Tk | `ui/dialogs/debug_console.py` | 74 | method | `DebugConsoleController.detach` | `self, view: Any` |
+| UI / Tk | `ui/dialogs/debug_console.py` | 80 | method | `DebugConsoleController._schedule` | `self` |
+| UI / Tk | `ui/dialogs/debug_console.py` | 88 | method | `DebugConsoleController.start` | `self` |
+| UI / Tk | `ui/dialogs/debug_console.py` | 105 | method | `DebugConsoleController._poll` | `self` |
+| UI / Tk | `ui/dialogs/debug_console.py` | 121 | method | `DebugConsoleController._append` | `self, items: Iterable[Any]` |
+| UI / Tk | `ui/dialogs/debug_console.py` | 127 | method | `DebugConsoleController._detach_if_closed` | `self, view` |
+| UI / Tk | `ui/dialogs/debug_console.py` | 134 | method | `DebugConsoleController._broadcast` | `self, batch=None` |
+| UI / Tk | `ui/dialogs/debug_console.py` | 148 | method | `DebugConsoleController.set_paused` | `self, paused: bool` |
+| UI / Tk | `ui/dialogs/debug_console.py` | 170 | method | `DebugConsoleController.toggle_pause` | `self` |
+| UI / Tk | `ui/dialogs/debug_console.py` | 173 | method | `DebugConsoleController.clear_display` | `self` |
+| UI / Tk | `ui/dialogs/debug_console.py` | 179 | method | `DebugConsoleController.open_popout` | `self, master: Any=None` |
+| UI / Tk | `ui/dialogs/debug_console.py` | 228 | method | `DebugConsoleController.close_popout` | `self` |
+| UI / Tk | `ui/dialogs/debug_console.py` | 242 | method | `DebugConsoleController.open_log` | `self` |
+| UI / Tk | `ui/dialogs/debug_console.py` | 256 | method | `DebugConsoleController.apply_theme` | `self, theme: Any` |
+| UI / Tk | `ui/dialogs/debug_console.py` | 274 | method | `DebugConsoleController.shutdown` | `self` |
+| UI / Tk | `ui/dialogs/debug_console.py` | 300 | class | `DebugConsoleView` | `` |
+| UI / Tk | `ui/dialogs/debug_console.py` | 303 | method | `DebugConsoleView.__init__` | `self, parent: Any, controller: DebugConsoleController, is_popout: bool=False` |
+| UI / Tk | `ui/dialogs/debug_console.py` | 316 | method | `DebugConsoleView._attach_tooltip` | `self, widget: Any, text: str` |
+| UI / Tk | `ui/dialogs/debug_console.py` | 324 | method | `DebugConsoleView._build` | `self` |
+| UI / Tk | `ui/dialogs/debug_console.py` | 405 | method | `DebugConsoleView._apply_level_button_styles` | `self, theme: Any=None` |
+| UI / Tk | `ui/dialogs/debug_console.py` | 431 | method | `DebugConsoleView._set_level` | `self, level: str` |
+| UI / Tk | `ui/dialogs/debug_console.py` | 437 | method | `DebugConsoleView.apply_theme` | `self, theme: Any` |
+| UI / Tk | `ui/dialogs/debug_console.py` | 496 | method | `DebugConsoleView.set_entries` | `self, entries: Iterable[Any]` |
+| UI / Tk | `ui/dialogs/debug_console.py` | 500 | method | `DebugConsoleView.append_entries` | `self, batch, snapshot` |
+| UI / Tk | `ui/dialogs/debug_console.py` | 508 | method | `DebugConsoleView.set_paused` | `self, paused: bool` |
+| UI / Tk | `ui/dialogs/debug_console.py` | 514 | method | `DebugConsoleView._render` | `self, batch=None` |
+| UI / Tk | `ui/dialogs/debug_console.py` | 546 | method | `DebugConsoleView._toggle_pause` | `self` |
+| UI / Tk | `ui/dialogs/debug_console.py` | 550 | method | `DebugConsoleView._clear` | `self` |
+| UI / Tk | `ui/dialogs/debug_console.py` | 554 | method | `DebugConsoleView._copy` | `self` |
+| UI / Tk | `ui/dialogs/debug_console.py` | 565 | method | `DebugConsoleView._open_log` | `self` |
+| UI / Tk | `ui/dialogs/debug_console.py` | 569 | method | `DebugConsoleView._pop_out` | `self` |
+| UI / Tk | `ui/dialogs/debug_console.py` | 573 | method | `DebugConsoleView._re_dock` | `self` |
+| UI / Tk | `ui/dialogs/debug_console.py` | 577 | method | `DebugConsoleView._on_destroy` | `self, event: Any=None` |
 | UI / Tk | `ui/dialogs/glossary_preview.py` | 24 | class | `GlossaryResponsePreviewDialog` | `` |
 | UI / Tk | `ui/dialogs/glossary_preview.py` | 27 | method | `GlossaryResponsePreviewDialog.__init__` | `self, parent: Any, verification: ResponseVerificationResult, *, source_label: str='Glossary Response', auto_word_wrap: bool=False, reverify_fn: Optional[Callable[[bool], ResponseVerificationResult]]=None` |
 | UI / Tk | `ui/dialogs/glossary_preview.py` | 80 | method | `GlossaryResponsePreviewDialog._build_ui` | `self, theme: dict[str, str]` |
@@ -2097,53 +2465,54 @@
 | UI / Tk | `ui/dialogs/inject_dialog.py` | 582 | method | `InjectDialog._on_cancel` | `self, _event: Optional[tk.Event]=None` |
 | UI / Tk | `ui/dialogs/inject_dialog.py` | 586 | method | `InjectDialog._teardown` | `self` |
 | UI / Tk | `ui/dialogs/inject_dialog.py` | 605 | function | `ask_inject_plan` | `parent: tk.Misc, *, docs: Sequence[OpenDocDescriptor], initial_scope: Optional[str]=None, initial_mode: str='destination', dest_info: Optional[InjectDestinationInfo]=None, theme: Optional[dict[str, str]]=None` |
-| UI / Tk | `ui/dialogs/mtl_assistant_dialog.py` | 38 | function | `_resolve_legacy_callable` | `name: str, fallback: Callable[..., Any]` |
-| UI / Tk | `ui/dialogs/mtl_assistant_dialog.py` | 43 | function | `_fallback_get_box_uid` | `box: Any` |
-| UI / Tk | `ui/dialogs/mtl_assistant_dialog.py` | 55 | function | `_fallback_hash_mtl_source` | `text: str` |
-| UI / Tk | `ui/dialogs/mtl_assistant_dialog.py` | 60 | function | `_fallback_put_queue_cancellable` | `q: queue.Queue, item: Any, cancel_event: Optional[threading.Event]=None, legacy_flag_getter: Optional[Callable[[], bool]]=None` |
-| UI / Tk | `ui/dialogs/mtl_assistant_dialog.py` | 82 | function | `_safe_inst_get` | `obj: Any, attr: str, default: Any=None` |
-| UI / Tk | `ui/dialogs/mtl_assistant_dialog.py` | 91 | function | `_resolve_translate_async` | `` |
-| UI / Tk | `ui/dialogs/mtl_assistant_dialog.py` | 95 | function | `_resolve_get_box_uid` | `` |
-| UI / Tk | `ui/dialogs/mtl_assistant_dialog.py` | 99 | function | `_resolve_hash_mtl_source` | `` |
-| UI / Tk | `ui/dialogs/mtl_assistant_dialog.py` | 103 | function | `_resolve_put_queue_cancellable` | `` |
-| UI / Tk | `ui/dialogs/mtl_assistant_dialog.py` | 107 | function | `_fallback_norm_meta_path_key` | `fp: Optional[Union[str, Path]]` |
-| UI / Tk | `ui/dialogs/mtl_assistant_dialog.py` | 117 | function | `_resolve_mtl_engine` | `` |
-| UI / Tk | `ui/dialogs/mtl_assistant_dialog.py` | 121 | function | `_resolve_norm_meta_path_key` | `app: Any, fp: Optional[Union[str, Path]]` |
-| UI / Tk | `ui/dialogs/mtl_assistant_dialog.py` | 137 | function | `_diff_affected_engines` | `prev_cfg: MTLConfig, new_cfg: MTLConfig` |
-| UI / Tk | `ui/dialogs/mtl_assistant_dialog.py` | 193 | function | `_sync_drawer_cards_readiness` | `app: Any, engines: set[str]` |
-| UI / Tk | `ui/dialogs/mtl_assistant_dialog.py` | 226 | function | `commit_mtl_config_transaction` | `app: Any, prev_cfg: MTLConfig, draft: MTLConfig, *, on_persisted: Optional[Callable[[], None]]=None` |
-| UI / Tk | `ui/dialogs/mtl_assistant_dialog.py` | 339 | class | `_DialogSource` | `` |
-| UI / Tk | `ui/dialogs/mtl_assistant_dialog.py` | 348 | method | `_DialogSource.current` | `self, app, box` |
-| UI / Tk | `ui/dialogs/mtl_assistant_dialog.py` | 357 | method | `_DialogSource.cue` | `self` |
-| UI / Tk | `ui/dialogs/mtl_assistant_dialog.py` | 361 | function | `_prepare_sources` | `dialog, indices, *, enabled, proceed` |
-| UI / Tk | `ui/dialogs/mtl_assistant_dialog.py` | 420 | class | `TranslatorAssistantDialog` | `` |
-| UI / Tk | `ui/dialogs/mtl_assistant_dialog.py` | 425 | method | `TranslatorAssistantDialog.__init__` | `self, parent: 'MisoraApp'` |
-| UI / Tk | `ui/dialogs/mtl_assistant_dialog.py` | 563 | method | `TranslatorAssistantDialog._toggle_pin_top` | `self` |
-| UI / Tk | `ui/dialogs/mtl_assistant_dialog.py` | 570 | method | `TranslatorAssistantDialog._schedule_poll` | `self` |
-| UI / Tk | `ui/dialogs/mtl_assistant_dialog.py` | 580 | method | `TranslatorAssistantDialog._poll_worker_queue` | `self` |
-| UI / Tk | `ui/dialogs/mtl_assistant_dialog.py` | 646 | method | `TranslatorAssistantDialog._cancel_active_requests` | `self` |
-| UI / Tk | `ui/dialogs/mtl_assistant_dialog.py` | 655 | method | `TranslatorAssistantDialog._on_close` | `self` |
-| UI / Tk | `ui/dialogs/mtl_assistant_dialog.py` | 671 | method | `TranslatorAssistantDialog._request_current` | `self, meta` |
-| UI / Tk | `ui/dialogs/mtl_assistant_dialog.py` | 689 | method | `TranslatorAssistantDialog._on_engine_change` | `self, _event=None` |
-| UI / Tk | `ui/dialogs/mtl_assistant_dialog.py` | 695 | method | `TranslatorAssistantDialog.refresh_box` | `self` |
-| UI / Tk | `ui/dialogs/mtl_assistant_dialog.py` | 735 | method | `TranslatorAssistantDialog._on_prev` | `self` |
-| UI / Tk | `ui/dialogs/mtl_assistant_dialog.py` | 739 | method | `TranslatorAssistantDialog._on_next` | `self` |
-| UI / Tk | `ui/dialogs/mtl_assistant_dialog.py` | 743 | method | `TranslatorAssistantDialog._on_translate` | `self` |
-| UI / Tk | `ui/dialogs/mtl_assistant_dialog.py` | 811 | method | `TranslatorAssistantDialog._on_fetch_all` | `self` |
-| UI / Tk | `ui/dialogs/mtl_assistant_dialog.py` | 935 | method | `TranslatorAssistantDialog._use_comp_text` | `self, text: str, meta` |
-| UI / Tk | `ui/dialogs/mtl_assistant_dialog.py` | 944 | method | `TranslatorAssistantDialog._on_apply` | `self` |
-| UI / Tk | `ui/dialogs/mtl_assistant_dialog.py` | 997 | method | `TranslatorAssistantDialog._on_apply_and_next` | `self` |
-| UI / Tk | `ui/dialogs/mtl_assistant_dialog.py` | 1001 | method | `TranslatorAssistantDialog._on_copy` | `self` |
+| UI / Tk | `ui/dialogs/mtl_assistant_dialog.py` | 39 | function | `_resolve_legacy_callable` | `name: str, fallback: Callable[..., Any]` |
+| UI / Tk | `ui/dialogs/mtl_assistant_dialog.py` | 44 | function | `_fallback_get_box_uid` | `box: Any` |
+| UI / Tk | `ui/dialogs/mtl_assistant_dialog.py` | 56 | function | `_fallback_hash_mtl_source` | `text: str` |
+| UI / Tk | `ui/dialogs/mtl_assistant_dialog.py` | 61 | function | `_fallback_put_queue_cancellable` | `q: queue.Queue, item: Any, cancel_event: Optional[threading.Event]=None, legacy_flag_getter: Optional[Callable[[], bool]]=None` |
+| UI / Tk | `ui/dialogs/mtl_assistant_dialog.py` | 83 | function | `_safe_inst_get` | `obj: Any, attr: str, default: Any=None` |
+| UI / Tk | `ui/dialogs/mtl_assistant_dialog.py` | 92 | function | `_resolve_translate_async` | `` |
+| UI / Tk | `ui/dialogs/mtl_assistant_dialog.py` | 96 | function | `_resolve_get_box_uid` | `` |
+| UI / Tk | `ui/dialogs/mtl_assistant_dialog.py` | 100 | function | `_resolve_hash_mtl_source` | `` |
+| UI / Tk | `ui/dialogs/mtl_assistant_dialog.py` | 104 | function | `_resolve_put_queue_cancellable` | `` |
+| UI / Tk | `ui/dialogs/mtl_assistant_dialog.py` | 108 | function | `_fallback_norm_meta_path_key` | `fp: Optional[Union[str, Path]]` |
+| UI / Tk | `ui/dialogs/mtl_assistant_dialog.py` | 118 | function | `_resolve_mtl_engine` | `` |
+| UI / Tk | `ui/dialogs/mtl_assistant_dialog.py` | 122 | function | `_resolve_norm_meta_path_key` | `app: Any, fp: Optional[Union[str, Path]]` |
+| UI / Tk | `ui/dialogs/mtl_assistant_dialog.py` | 138 | function | `_diff_affected_engines` | `prev_cfg: MTLConfig, new_cfg: MTLConfig` |
+| UI / Tk | `ui/dialogs/mtl_assistant_dialog.py` | 194 | function | `_sync_drawer_cards_readiness` | `app: Any, engines: set[str]` |
+| UI / Tk | `ui/dialogs/mtl_assistant_dialog.py` | 227 | function | `commit_mtl_config_transaction` | `app: Any, prev_cfg: MTLConfig, draft: MTLConfig, *, on_persisted: Optional[Callable[[], None]]=None` |
+| UI / Tk | `ui/dialogs/mtl_assistant_dialog.py` | 340 | class | `_DialogSource` | `` |
+| UI / Tk | `ui/dialogs/mtl_assistant_dialog.py` | 349 | method | `_DialogSource.current` | `self, app, box` |
+| UI / Tk | `ui/dialogs/mtl_assistant_dialog.py` | 358 | method | `_DialogSource.cue` | `self` |
+| UI / Tk | `ui/dialogs/mtl_assistant_dialog.py` | 362 | function | `_prepare_sources` | `dialog, indices, *, enabled, proceed` |
+| UI / Tk | `ui/dialogs/mtl_assistant_dialog.py` | 421 | class | `TranslatorAssistantDialog` | `` |
+| UI / Tk | `ui/dialogs/mtl_assistant_dialog.py` | 426 | method | `TranslatorAssistantDialog.__init__` | `self, parent: 'MisoraApp'` |
+| UI / Tk | `ui/dialogs/mtl_assistant_dialog.py` | 566 | method | `TranslatorAssistantDialog._toggle_pin_top` | `self` |
+| UI / Tk | `ui/dialogs/mtl_assistant_dialog.py` | 573 | method | `TranslatorAssistantDialog._schedule_poll` | `self` |
+| UI / Tk | `ui/dialogs/mtl_assistant_dialog.py` | 583 | method | `TranslatorAssistantDialog._poll_worker_queue` | `self` |
+| UI / Tk | `ui/dialogs/mtl_assistant_dialog.py` | 649 | method | `TranslatorAssistantDialog._cancel_active_requests` | `self` |
+| UI / Tk | `ui/dialogs/mtl_assistant_dialog.py` | 658 | method | `TranslatorAssistantDialog._on_close` | `self` |
+| UI / Tk | `ui/dialogs/mtl_assistant_dialog.py` | 674 | method | `TranslatorAssistantDialog._request_current` | `self, meta` |
+| UI / Tk | `ui/dialogs/mtl_assistant_dialog.py` | 692 | method | `TranslatorAssistantDialog._on_engine_change` | `self, _event=None` |
+| UI / Tk | `ui/dialogs/mtl_assistant_dialog.py` | 697 | method | `TranslatorAssistantDialog._commit_engine` | `self` |
+| UI / Tk | `ui/dialogs/mtl_assistant_dialog.py` | 705 | method | `TranslatorAssistantDialog.refresh_box` | `self` |
+| UI / Tk | `ui/dialogs/mtl_assistant_dialog.py` | 745 | method | `TranslatorAssistantDialog._on_prev` | `self` |
+| UI / Tk | `ui/dialogs/mtl_assistant_dialog.py` | 749 | method | `TranslatorAssistantDialog._on_next` | `self` |
+| UI / Tk | `ui/dialogs/mtl_assistant_dialog.py` | 753 | method | `TranslatorAssistantDialog._on_translate` | `self` |
+| UI / Tk | `ui/dialogs/mtl_assistant_dialog.py` | 821 | method | `TranslatorAssistantDialog._on_fetch_all` | `self` |
+| UI / Tk | `ui/dialogs/mtl_assistant_dialog.py` | 952 | method | `TranslatorAssistantDialog._use_comp_text` | `self, text: str, meta` |
+| UI / Tk | `ui/dialogs/mtl_assistant_dialog.py` | 961 | method | `TranslatorAssistantDialog._on_apply` | `self` |
+| UI / Tk | `ui/dialogs/mtl_assistant_dialog.py` | 1017 | method | `TranslatorAssistantDialog._on_apply_and_next` | `self` |
+| UI / Tk | `ui/dialogs/mtl_assistant_dialog.py` | 1021 | method | `TranslatorAssistantDialog._on_copy` | `self` |
 | UI / Tk | `ui/dialogs/mtl_batch_dialog.py` | 34 | class | `BatchTranslateDialog` | `` |
 | UI / Tk | `ui/dialogs/mtl_batch_dialog.py` | 36 | method | `BatchTranslateDialog.__init__` | `self, parent: 'MisoraApp'` |
-| UI / Tk | `ui/dialogs/mtl_batch_dialog.py` | 115 | method | `BatchTranslateDialog._end_undo_batch` | `self` |
-| UI / Tk | `ui/dialogs/mtl_batch_dialog.py` | 124 | method | `BatchTranslateDialog._is_target_doc_active` | `self, msg_norm_path: Optional[str]=None, msg_doc_id: Optional[int]=None` |
-| UI / Tk | `ui/dialogs/mtl_batch_dialog.py` | 141 | method | `BatchTranslateDialog._schedule_poll` | `self` |
-| UI / Tk | `ui/dialogs/mtl_batch_dialog.py` | 151 | method | `BatchTranslateDialog._on_close` | `self` |
-| UI / Tk | `ui/dialogs/mtl_batch_dialog.py` | 174 | method | `BatchTranslateDialog.destroy` | `self` |
-| UI / Tk | `ui/dialogs/mtl_batch_dialog.py` | 195 | method | `BatchTranslateDialog._start_batch` | `self` |
-| UI / Tk | `ui/dialogs/mtl_batch_dialog.py` | 234 | method | `BatchTranslateDialog._begin_batch` | `self, doc, targets, skipped_locked, cfg, sources` |
-| UI / Tk | `ui/dialogs/mtl_batch_dialog.py` | 358 | method | `BatchTranslateDialog._poll_worker_queue` | `self` |
+| UI / Tk | `ui/dialogs/mtl_batch_dialog.py` | 116 | method | `BatchTranslateDialog._end_undo_batch` | `self` |
+| UI / Tk | `ui/dialogs/mtl_batch_dialog.py` | 125 | method | `BatchTranslateDialog._is_target_doc_active` | `self, msg_norm_path: Optional[str]=None, msg_doc_id: Optional[int]=None` |
+| UI / Tk | `ui/dialogs/mtl_batch_dialog.py` | 142 | method | `BatchTranslateDialog._schedule_poll` | `self` |
+| UI / Tk | `ui/dialogs/mtl_batch_dialog.py` | 152 | method | `BatchTranslateDialog._on_close` | `self` |
+| UI / Tk | `ui/dialogs/mtl_batch_dialog.py` | 177 | method | `BatchTranslateDialog.destroy` | `self` |
+| UI / Tk | `ui/dialogs/mtl_batch_dialog.py` | 199 | method | `BatchTranslateDialog._start_batch` | `self` |
+| UI / Tk | `ui/dialogs/mtl_batch_dialog.py` | 238 | method | `BatchTranslateDialog._begin_batch` | `self, doc, targets, skipped_locked, cfg, sources` |
+| UI / Tk | `ui/dialogs/mtl_batch_dialog.py` | 383 | method | `BatchTranslateDialog._poll_worker_queue` | `self` |
 | UI / Tk | `ui/dialogs/mtl_settings_dialog.py` | 40 | function | `run_atlas_detect_worker` | `out_queue: queue.Queue, seq: int` |
 | UI / Tk | `ui/dialogs/mtl_settings_dialog.py` | 49 | class | `MTLSettingsDialog` | `` |
 | UI / Tk | `ui/dialogs/mtl_settings_dialog.py` | 51 | method | `MTLSettingsDialog.__init__` | `self, parent: 'MisoraApp'` |
@@ -2181,101 +2550,101 @@
 | UI / Tk | `ui/dialogs/options_modal.py` | 46 | function | `_default_prefs` | `` |
 | UI / Tk | `ui/dialogs/options_modal.py` | 57 | class | `OptionsSettingsModal` | `` |
 | UI / Tk | `ui/dialogs/options_modal.py` | 60 | method | `OptionsSettingsModal.__init__` | `self, app: Any, category: str='appearance', theme_presets: Optional[dict[str, Any]]=None` |
-| UI / Tk | `ui/dialogs/options_modal.py` | 208 | method | `OptionsSettingsModal._role` | `widget: Any, role: str` |
-| UI / Tk | `ui/dialogs/options_modal.py` | 212 | method | `OptionsSettingsModal._refresh_modal_theme` | `self` |
-| UI / Tk | `ui/dialogs/options_modal.py` | 271 | method | `OptionsSettingsModal._load_pa03_icon` | `self, target: str, *, is_dark: bool` |
-| UI / Tk | `ui/dialogs/options_modal.py` | 274 | method | `OptionsSettingsModal._refresh_quick_launch_icons` | `self` |
-| UI / Tk | `ui/dialogs/options_modal.py` | 277 | method | `OptionsSettingsModal._track_tooltip` | `self, widget: tk.Widget, text: str` |
-| UI / Tk | `ui/dialogs/options_modal.py` | 283 | method | `OptionsSettingsModal._track_trace` | `self, variable: Any, callback: Any` |
-| UI / Tk | `ui/dialogs/options_modal.py` | 290 | method | `OptionsSettingsModal.focus_adv_editing` | `self` |
-| UI / Tk | `ui/dialogs/options_modal.py` | 295 | method | `OptionsSettingsModal._clear_page` | `self` |
-| UI / Tk | `ui/dialogs/options_modal.py` | 377 | method | `OptionsSettingsModal.show_category` | `self, category: str` |
-| UI / Tk | `ui/dialogs/options_modal.py` | 411 | method | `OptionsSettingsModal._section_title` | `self, parent: tk.Widget, title: str, description: str=''` |
-| UI / Tk | `ui/dialogs/options_modal.py` | 432 | method | `OptionsSettingsModal._build_appearance` | `self, parent: tk.Frame` |
-| UI / Tk | `ui/dialogs/options_modal.py` | 435 | method | `OptionsSettingsModal._display_font_name` | `self, family: str` |
-| UI / Tk | `ui/dialogs/options_modal.py` | 438 | method | `OptionsSettingsModal._normalized_font_name` | `self` |
-| UI / Tk | `ui/dialogs/options_modal.py` | 441 | method | `OptionsSettingsModal._active_preset` | `self` |
-| UI / Tk | `ui/dialogs/options_modal.py` | 444 | method | `OptionsSettingsModal._apply_preset_to_vars` | `self` |
-| UI / Tk | `ui/dialogs/options_modal.py` | 447 | method | `OptionsSettingsModal._normalize_color` | `self, key: str` |
-| UI / Tk | `ui/dialogs/options_modal.py` | 450 | method | `OptionsSettingsModal._active_preset_for_values` | `self` |
-| UI / Tk | `ui/dialogs/options_modal.py` | 453 | method | `OptionsSettingsModal._choose_color` | `self, key: str` |
-| UI / Tk | `ui/dialogs/options_modal.py` | 456 | method | `OptionsSettingsModal._sync_swatch` | `self, key: str` |
-| UI / Tk | `ui/dialogs/options_modal.py` | 459 | method | `OptionsSettingsModal._on_live_preview_toggled` | `self` |
-| UI / Tk | `ui/dialogs/options_modal.py` | 462 | method | `OptionsSettingsModal._on_appearance_changed` | `self, *_args: Any` |
-| UI / Tk | `ui/dialogs/options_modal.py` | 465 | method | `OptionsSettingsModal._resolve_preview_font_tuple` | `self` |
-| UI / Tk | `ui/dialogs/options_modal.py` | 468 | method | `OptionsSettingsModal._update_preview_sample` | `self` |
-| UI / Tk | `ui/dialogs/options_modal.py` | 471 | method | `OptionsSettingsModal._collect_appearance` | `self` |
-| UI / Tk | `ui/dialogs/options_modal.py` | 474 | method | `OptionsSettingsModal._apply_appearance` | `self, *, save: bool` |
-| UI / Tk | `ui/dialogs/options_modal.py` | 477 | method | `OptionsSettingsModal._restore_original_appearance` | `self` |
-| UI / Tk | `ui/dialogs/options_modal.py` | 480 | method | `OptionsSettingsModal.reset_defaults` | `self` |
-| UI / Tk | `ui/dialogs/options_modal.py` | 483 | method | `OptionsSettingsModal.apply_and_save` | `self` |
-| UI / Tk | `ui/dialogs/options_modal.py` | 514 | method | `OptionsSettingsModal.open_fonts_folder` | `self` |
-| UI / Tk | `ui/dialogs/options_modal.py` | 517 | method | `OptionsSettingsModal._button_grid` | `self, parent: tk.Widget, heading: str, specs: tuple[tuple[str, Any], ...], *, columns: int=2, pady_top: int=10` |
-| UI / Tk | `ui/dialogs/options_modal.py` | 528 | method | `OptionsSettingsModal._build_paths` | `self, parent: tk.Frame` |
-| UI / Tk | `ui/dialogs/options_modal.py` | 531 | method | `OptionsSettingsModal._sync_external_editor_row` | `self` |
-| UI / Tk | `ui/dialogs/options_modal.py` | 534 | method | `OptionsSettingsModal._on_browse_external_editor` | `self` |
-| UI / Tk | `ui/dialogs/options_modal.py` | 537 | method | `OptionsSettingsModal._on_clear_external_editor` | `self` |
-| UI / Tk | `ui/dialogs/options_modal.py` | 540 | method | `OptionsSettingsModal._sync_inject_dest_row` | `self` |
-| UI / Tk | `ui/dialogs/options_modal.py` | 543 | method | `OptionsSettingsModal._on_auto_inject_dest` | `self` |
-| UI / Tk | `ui/dialogs/options_modal.py` | 546 | method | `OptionsSettingsModal._on_browse_inject_dest` | `self` |
-| UI / Tk | `ui/dialogs/options_modal.py` | 549 | method | `OptionsSettingsModal._on_clear_inject_dest` | `self` |
-| UI / Tk | `ui/dialogs/options_modal.py` | 552 | method | `OptionsSettingsModal._sync_cdn_folder_row` | `self` |
-| UI / Tk | `ui/dialogs/options_modal.py` | 555 | method | `OptionsSettingsModal._on_browse_cdn_folder` | `self` |
-| UI / Tk | `ui/dialogs/options_modal.py` | 558 | method | `OptionsSettingsModal._on_clear_cdn_folder` | `self` |
-| UI / Tk | `ui/dialogs/options_modal.py` | 561 | method | `OptionsSettingsModal._sync_story_workflow_section` | `self` |
-| UI / Tk | `ui/dialogs/options_modal.py` | 564 | method | `OptionsSettingsModal._on_save_story_workflow` | `self` |
-| UI / Tk | `ui/dialogs/options_modal.py` | 567 | method | `OptionsSettingsModal._on_browse_story_folder` | `self, key: str, title: str` |
-| UI / Tk | `ui/dialogs/options_modal.py` | 570 | method | `OptionsSettingsModal._on_clear_story_folder` | `self, key: str` |
-| UI / Tk | `ui/dialogs/options_modal.py` | 573 | method | `OptionsSettingsModal._on_run_setup_wizard` | `self` |
-| UI / Tk | `ui/dialogs/options_modal.py` | 576 | method | `OptionsSettingsModal._path_row` | `self, parent: tk.Widget, label: str, value: Any` |
-| UI / Tk | `ui/dialogs/options_modal.py` | 579 | method | `OptionsSettingsModal._bind_scoped_mousewheel` | `self, canvas: tk.Canvas, root_widget: tk.Widget` |
-| UI / Tk | `ui/dialogs/options_modal.py` | 606 | method | `OptionsSettingsModal._cancel_mtl_background_tasks` | `self` |
-| UI / Tk | `ui/dialogs/options_modal.py` | 609 | method | `OptionsSettingsModal._reset_mtl_page_refs` | `self` |
-| UI / Tk | `ui/dialogs/options_modal.py` | 612 | method | `OptionsSettingsModal.select_mtl_engine` | `self, engine_name: str` |
-| UI / Tk | `ui/dialogs/options_modal.py` | 615 | method | `OptionsSettingsModal._current_mtl_tab_engine_id` | `self` |
-| UI / Tk | `ui/dialogs/options_modal.py` | 618 | method | `OptionsSettingsModal._build_mtl_xuat` | `self, parent: tk.Frame` |
-| UI / Tk | `ui/dialogs/options_modal.py` | 621 | method | `OptionsSettingsModal._build_mtl_providers_section` | `self, body: tk.Frame` |
-| UI / Tk | `ui/dialogs/options_modal.py` | 624 | method | `OptionsSettingsModal._on_mtl_tab_changed` | `self` |
-| UI / Tk | `ui/dialogs/options_modal.py` | 627 | method | `OptionsSettingsModal._on_edit_mtl_llm_prompt` | `self` |
-| UI / Tk | `ui/dialogs/options_modal.py` | 630 | method | `OptionsSettingsModal._on_mtl_browse_atlas_py` | `self` |
-| UI / Tk | `ui/dialogs/options_modal.py` | 633 | method | `OptionsSettingsModal._on_mtl_browse_atlas_dir` | `self` |
-| UI / Tk | `ui/dialogs/options_modal.py` | 636 | method | `OptionsSettingsModal._schedule_mtl_atlas_validation` | `self` |
-| UI / Tk | `ui/dialogs/options_modal.py` | 639 | method | `OptionsSettingsModal._normalize_and_validate_mtl_atlas` | `self, *, apply_norm: bool=True` |
-| UI / Tk | `ui/dialogs/options_modal.py` | 642 | method | `OptionsSettingsModal._on_mtl_atlas_auto_detect` | `self` |
-| UI / Tk | `ui/dialogs/options_modal.py` | 645 | method | `OptionsSettingsModal._build_mtl_draft_config` | `self` |
-| UI / Tk | `ui/dialogs/options_modal.py` | 648 | method | `OptionsSettingsModal._mtl_has_unsaved_edits` | `self` |
-| UI / Tk | `ui/dialogs/options_modal.py` | 651 | method | `OptionsSettingsModal._mtl_tab_test_gate_reason` | `self, tab_engine_id: str` |
-| UI / Tk | `ui/dialogs/options_modal.py` | 654 | method | `OptionsSettingsModal._set_mtl_status` | `self, text: str, *, role: str='fg_muted'` |
-| UI / Tk | `ui/dialogs/options_modal.py` | 657 | method | `OptionsSettingsModal._sync_mtl_action_bar` | `self` |
-| UI / Tk | `ui/dialogs/options_modal.py` | 660 | method | `OptionsSettingsModal._save_mtl_settings` | `self` |
-| UI / Tk | `ui/dialogs/options_modal.py` | 663 | method | `OptionsSettingsModal._on_mtl_save_or_test` | `self` |
-| UI / Tk | `ui/dialogs/options_modal.py` | 666 | method | `OptionsSettingsModal._build_mecab_section` | `self, body: tk.Frame` |
-| UI / Tk | `ui/dialogs/options_modal.py` | 669 | method | `OptionsSettingsModal._set_mecab_spawn_hold` | `self, held: bool, *, refresh_on_release: bool=True` |
-| UI / Tk | `ui/dialogs/options_modal.py` | 674 | method | `OptionsSettingsModal._refresh_mecab_surfaces_after_hold_release` | `self` |
-| UI / Tk | `ui/dialogs/options_modal.py` | 677 | method | `OptionsSettingsModal._set_mecab_status` | `self, text: str, *, role: str='fg_muted'` |
-| UI / Tk | `ui/dialogs/options_modal.py` | 680 | method | `OptionsSettingsModal._build_mecab_candidate_config` | `self` |
-| UI / Tk | `ui/dialogs/options_modal.py` | 683 | method | `OptionsSettingsModal._mecab_draft_matches_committed` | `self` |
-| UI / Tk | `ui/dialogs/options_modal.py` | 686 | method | `OptionsSettingsModal._sync_mecab_controls_state` | `self` |
-| UI / Tk | `ui/dialogs/options_modal.py` | 689 | method | `OptionsSettingsModal._on_mecab_path_draft_edited` | `self, *_args: Any` |
-| UI / Tk | `ui/dialogs/options_modal.py` | 692 | method | `OptionsSettingsModal._on_mecab_option_draft_changed` | `self, *_args: Any` |
-| UI / Tk | `ui/dialogs/options_modal.py` | 695 | method | `OptionsSettingsModal._on_browse_mecab_exe` | `self` |
-| UI / Tk | `ui/dialogs/options_modal.py` | 698 | method | `OptionsSettingsModal._on_browse_mecab_dic` | `self` |
-| UI / Tk | `ui/dialogs/options_modal.py` | 701 | method | `OptionsSettingsModal._cancel_mecab_test` | `self` |
-| UI / Tk | `ui/dialogs/options_modal.py` | 704 | method | `OptionsSettingsModal._save_mecab_settings` | `self` |
-| UI / Tk | `ui/dialogs/options_modal.py` | 707 | method | `OptionsSettingsModal._test_mecab_settings` | `self` |
-| UI / Tk | `ui/dialogs/options_modal.py` | 710 | method | `OptionsSettingsModal._build_glossary_section` | `self, body: tk.Frame` |
-| UI / Tk | `ui/dialogs/options_modal.py` | 713 | method | `OptionsSettingsModal._on_browse_glossary_dir` | `self` |
-| UI / Tk | `ui/dialogs/options_modal.py` | 716 | method | `OptionsSettingsModal.refresh_glossary_status` | `self` |
-| UI / Tk | `ui/dialogs/options_modal.py` | 719 | method | `OptionsSettingsModal._save_glossary_settings` | `self` |
-| UI / Tk | `ui/dialogs/options_modal.py` | 722 | method | `OptionsSettingsModal._build_ai_quick_launch` | `self, parent: tk.Frame` |
-| UI / Tk | `ui/dialogs/options_modal.py` | 725 | method | `OptionsSettingsModal._set_ql_feedback` | `self, text: str, *, role: str` |
-| UI / Tk | `ui/dialogs/options_modal.py` | 728 | method | `OptionsSettingsModal._validate_quick_launch_row` | `self, target: str` |
-| UI / Tk | `ui/dialogs/options_modal.py` | 731 | method | `OptionsSettingsModal._validate_all_quick_launch_rows` | `self, *, update_feedback: bool=False, single_target: Optional[str]=None` |
-| UI / Tk | `ui/dialogs/options_modal.py` | 741 | method | `OptionsSettingsModal._reset_quick_launch_defaults` | `self` |
-| UI / Tk | `ui/dialogs/options_modal.py` | 744 | method | `OptionsSettingsModal._save_quick_launch_urls` | `self` |
-| UI / Tk | `ui/dialogs/options_modal.py` | 747 | method | `OptionsSettingsModal._build_debug` | `self, parent: tk.Frame` |
-| UI / Tk | `ui/dialogs/options_modal.py` | 750 | method | `OptionsSettingsModal._popout_debug_console` | `self` |
-| UI / Tk | `ui/dialogs/options_modal.py` | 753 | method | `OptionsSettingsModal.close` | `self, commit: bool=False, from_app: bool=False` |
+| UI / Tk | `ui/dialogs/options_modal.py` | 211 | method | `OptionsSettingsModal._role` | `widget: Any, role: str` |
+| UI / Tk | `ui/dialogs/options_modal.py` | 215 | method | `OptionsSettingsModal._refresh_modal_theme` | `self` |
+| UI / Tk | `ui/dialogs/options_modal.py` | 274 | method | `OptionsSettingsModal._load_pa03_icon` | `self, target: str, *, is_dark: bool` |
+| UI / Tk | `ui/dialogs/options_modal.py` | 277 | method | `OptionsSettingsModal._refresh_quick_launch_icons` | `self` |
+| UI / Tk | `ui/dialogs/options_modal.py` | 280 | method | `OptionsSettingsModal._track_tooltip` | `self, widget: tk.Widget, text: str` |
+| UI / Tk | `ui/dialogs/options_modal.py` | 286 | method | `OptionsSettingsModal._track_trace` | `self, variable: Any, callback: Any` |
+| UI / Tk | `ui/dialogs/options_modal.py` | 293 | method | `OptionsSettingsModal.focus_adv_editing` | `self` |
+| UI / Tk | `ui/dialogs/options_modal.py` | 298 | method | `OptionsSettingsModal._clear_page` | `self` |
+| UI / Tk | `ui/dialogs/options_modal.py` | 380 | method | `OptionsSettingsModal.show_category` | `self, category: str` |
+| UI / Tk | `ui/dialogs/options_modal.py` | 428 | method | `OptionsSettingsModal._section_title` | `self, parent: tk.Widget, title: str, description: str=''` |
+| UI / Tk | `ui/dialogs/options_modal.py` | 449 | method | `OptionsSettingsModal._build_appearance` | `self, parent: tk.Frame` |
+| UI / Tk | `ui/dialogs/options_modal.py` | 452 | method | `OptionsSettingsModal._display_font_name` | `self, family: str` |
+| UI / Tk | `ui/dialogs/options_modal.py` | 455 | method | `OptionsSettingsModal._normalized_font_name` | `self` |
+| UI / Tk | `ui/dialogs/options_modal.py` | 458 | method | `OptionsSettingsModal._active_preset` | `self` |
+| UI / Tk | `ui/dialogs/options_modal.py` | 461 | method | `OptionsSettingsModal._apply_preset_to_vars` | `self` |
+| UI / Tk | `ui/dialogs/options_modal.py` | 464 | method | `OptionsSettingsModal._normalize_color` | `self, key: str` |
+| UI / Tk | `ui/dialogs/options_modal.py` | 467 | method | `OptionsSettingsModal._active_preset_for_values` | `self` |
+| UI / Tk | `ui/dialogs/options_modal.py` | 470 | method | `OptionsSettingsModal._choose_color` | `self, key: str` |
+| UI / Tk | `ui/dialogs/options_modal.py` | 473 | method | `OptionsSettingsModal._sync_swatch` | `self, key: str` |
+| UI / Tk | `ui/dialogs/options_modal.py` | 476 | method | `OptionsSettingsModal._on_live_preview_toggled` | `self` |
+| UI / Tk | `ui/dialogs/options_modal.py` | 479 | method | `OptionsSettingsModal._on_appearance_changed` | `self, *_args: Any` |
+| UI / Tk | `ui/dialogs/options_modal.py` | 482 | method | `OptionsSettingsModal._resolve_preview_font_tuple` | `self` |
+| UI / Tk | `ui/dialogs/options_modal.py` | 485 | method | `OptionsSettingsModal._update_preview_sample` | `self` |
+| UI / Tk | `ui/dialogs/options_modal.py` | 488 | method | `OptionsSettingsModal._collect_appearance` | `self` |
+| UI / Tk | `ui/dialogs/options_modal.py` | 491 | method | `OptionsSettingsModal._apply_appearance` | `self, *, save: bool` |
+| UI / Tk | `ui/dialogs/options_modal.py` | 494 | method | `OptionsSettingsModal._restore_original_appearance` | `self` |
+| UI / Tk | `ui/dialogs/options_modal.py` | 497 | method | `OptionsSettingsModal.reset_defaults` | `self` |
+| UI / Tk | `ui/dialogs/options_modal.py` | 500 | method | `OptionsSettingsModal.apply_and_save` | `self` |
+| UI / Tk | `ui/dialogs/options_modal.py` | 531 | method | `OptionsSettingsModal.open_fonts_folder` | `self` |
+| UI / Tk | `ui/dialogs/options_modal.py` | 534 | method | `OptionsSettingsModal._button_grid` | `self, parent: tk.Widget, heading: str, specs: tuple[tuple[str, Any], ...], *, columns: int=2, pady_top: int=10` |
+| UI / Tk | `ui/dialogs/options_modal.py` | 545 | method | `OptionsSettingsModal._build_paths` | `self, parent: tk.Frame` |
+| UI / Tk | `ui/dialogs/options_modal.py` | 548 | method | `OptionsSettingsModal._sync_external_editor_row` | `self` |
+| UI / Tk | `ui/dialogs/options_modal.py` | 551 | method | `OptionsSettingsModal._on_browse_external_editor` | `self` |
+| UI / Tk | `ui/dialogs/options_modal.py` | 554 | method | `OptionsSettingsModal._on_clear_external_editor` | `self` |
+| UI / Tk | `ui/dialogs/options_modal.py` | 557 | method | `OptionsSettingsModal._sync_inject_dest_row` | `self` |
+| UI / Tk | `ui/dialogs/options_modal.py` | 560 | method | `OptionsSettingsModal._on_auto_inject_dest` | `self` |
+| UI / Tk | `ui/dialogs/options_modal.py` | 563 | method | `OptionsSettingsModal._on_browse_inject_dest` | `self` |
+| UI / Tk | `ui/dialogs/options_modal.py` | 566 | method | `OptionsSettingsModal._on_clear_inject_dest` | `self` |
+| UI / Tk | `ui/dialogs/options_modal.py` | 569 | method | `OptionsSettingsModal._sync_cdn_folder_row` | `self` |
+| UI / Tk | `ui/dialogs/options_modal.py` | 572 | method | `OptionsSettingsModal._on_browse_cdn_folder` | `self` |
+| UI / Tk | `ui/dialogs/options_modal.py` | 575 | method | `OptionsSettingsModal._on_clear_cdn_folder` | `self` |
+| UI / Tk | `ui/dialogs/options_modal.py` | 578 | method | `OptionsSettingsModal._sync_story_workflow_section` | `self` |
+| UI / Tk | `ui/dialogs/options_modal.py` | 581 | method | `OptionsSettingsModal._on_save_story_workflow` | `self` |
+| UI / Tk | `ui/dialogs/options_modal.py` | 584 | method | `OptionsSettingsModal._on_browse_story_folder` | `self, key: str, title: str` |
+| UI / Tk | `ui/dialogs/options_modal.py` | 587 | method | `OptionsSettingsModal._on_clear_story_folder` | `self, key: str` |
+| UI / Tk | `ui/dialogs/options_modal.py` | 590 | method | `OptionsSettingsModal._on_run_setup_wizard` | `self` |
+| UI / Tk | `ui/dialogs/options_modal.py` | 593 | method | `OptionsSettingsModal._path_row` | `self, parent: tk.Widget, label: str, value: Any` |
+| UI / Tk | `ui/dialogs/options_modal.py` | 596 | method | `OptionsSettingsModal._bind_scoped_mousewheel` | `self, canvas: tk.Canvas, root_widget: tk.Widget` |
+| UI / Tk | `ui/dialogs/options_modal.py` | 623 | method | `OptionsSettingsModal._cancel_mtl_background_tasks` | `self` |
+| UI / Tk | `ui/dialogs/options_modal.py` | 626 | method | `OptionsSettingsModal._reset_mtl_page_refs` | `self` |
+| UI / Tk | `ui/dialogs/options_modal.py` | 629 | method | `OptionsSettingsModal.select_mtl_engine` | `self, engine_name: str` |
+| UI / Tk | `ui/dialogs/options_modal.py` | 632 | method | `OptionsSettingsModal._current_mtl_tab_engine_id` | `self` |
+| UI / Tk | `ui/dialogs/options_modal.py` | 635 | method | `OptionsSettingsModal._build_mtl_xuat` | `self, parent: tk.Frame` |
+| UI / Tk | `ui/dialogs/options_modal.py` | 638 | method | `OptionsSettingsModal._build_mtl_providers_section` | `self, body: tk.Frame` |
+| UI / Tk | `ui/dialogs/options_modal.py` | 641 | method | `OptionsSettingsModal._on_mtl_tab_changed` | `self` |
+| UI / Tk | `ui/dialogs/options_modal.py` | 644 | method | `OptionsSettingsModal._on_edit_mtl_llm_prompt` | `self` |
+| UI / Tk | `ui/dialogs/options_modal.py` | 647 | method | `OptionsSettingsModal._on_mtl_browse_atlas_py` | `self` |
+| UI / Tk | `ui/dialogs/options_modal.py` | 650 | method | `OptionsSettingsModal._on_mtl_browse_atlas_dir` | `self` |
+| UI / Tk | `ui/dialogs/options_modal.py` | 653 | method | `OptionsSettingsModal._schedule_mtl_atlas_validation` | `self` |
+| UI / Tk | `ui/dialogs/options_modal.py` | 656 | method | `OptionsSettingsModal._normalize_and_validate_mtl_atlas` | `self, *, apply_norm: bool=True` |
+| UI / Tk | `ui/dialogs/options_modal.py` | 659 | method | `OptionsSettingsModal._on_mtl_atlas_auto_detect` | `self` |
+| UI / Tk | `ui/dialogs/options_modal.py` | 662 | method | `OptionsSettingsModal._build_mtl_draft_config` | `self` |
+| UI / Tk | `ui/dialogs/options_modal.py` | 665 | method | `OptionsSettingsModal._mtl_has_unsaved_edits` | `self` |
+| UI / Tk | `ui/dialogs/options_modal.py` | 668 | method | `OptionsSettingsModal._mtl_tab_test_gate_reason` | `self, tab_engine_id: str` |
+| UI / Tk | `ui/dialogs/options_modal.py` | 671 | method | `OptionsSettingsModal._set_mtl_status` | `self, text: str, *, role: str='fg_muted'` |
+| UI / Tk | `ui/dialogs/options_modal.py` | 674 | method | `OptionsSettingsModal._sync_mtl_action_bar` | `self` |
+| UI / Tk | `ui/dialogs/options_modal.py` | 677 | method | `OptionsSettingsModal._save_mtl_settings` | `self` |
+| UI / Tk | `ui/dialogs/options_modal.py` | 680 | method | `OptionsSettingsModal._on_mtl_save_or_test` | `self` |
+| UI / Tk | `ui/dialogs/options_modal.py` | 683 | method | `OptionsSettingsModal._build_mecab_section` | `self, body: tk.Frame` |
+| UI / Tk | `ui/dialogs/options_modal.py` | 686 | method | `OptionsSettingsModal._set_mecab_spawn_hold` | `self, held: bool, *, refresh_on_release: bool=True` |
+| UI / Tk | `ui/dialogs/options_modal.py` | 691 | method | `OptionsSettingsModal._refresh_mecab_surfaces_after_hold_release` | `self` |
+| UI / Tk | `ui/dialogs/options_modal.py` | 694 | method | `OptionsSettingsModal._set_mecab_status` | `self, text: str, *, role: str='fg_muted'` |
+| UI / Tk | `ui/dialogs/options_modal.py` | 697 | method | `OptionsSettingsModal._build_mecab_candidate_config` | `self` |
+| UI / Tk | `ui/dialogs/options_modal.py` | 700 | method | `OptionsSettingsModal._mecab_draft_matches_committed` | `self` |
+| UI / Tk | `ui/dialogs/options_modal.py` | 703 | method | `OptionsSettingsModal._sync_mecab_controls_state` | `self` |
+| UI / Tk | `ui/dialogs/options_modal.py` | 706 | method | `OptionsSettingsModal._on_mecab_path_draft_edited` | `self, *_args: Any` |
+| UI / Tk | `ui/dialogs/options_modal.py` | 709 | method | `OptionsSettingsModal._on_mecab_option_draft_changed` | `self, *_args: Any` |
+| UI / Tk | `ui/dialogs/options_modal.py` | 712 | method | `OptionsSettingsModal._on_browse_mecab_exe` | `self` |
+| UI / Tk | `ui/dialogs/options_modal.py` | 715 | method | `OptionsSettingsModal._on_browse_mecab_dic` | `self` |
+| UI / Tk | `ui/dialogs/options_modal.py` | 718 | method | `OptionsSettingsModal._cancel_mecab_test` | `self` |
+| UI / Tk | `ui/dialogs/options_modal.py` | 721 | method | `OptionsSettingsModal._save_mecab_settings` | `self` |
+| UI / Tk | `ui/dialogs/options_modal.py` | 724 | method | `OptionsSettingsModal._test_mecab_settings` | `self` |
+| UI / Tk | `ui/dialogs/options_modal.py` | 727 | method | `OptionsSettingsModal._build_glossary_section` | `self, body: tk.Frame` |
+| UI / Tk | `ui/dialogs/options_modal.py` | 730 | method | `OptionsSettingsModal._on_browse_glossary_dir` | `self` |
+| UI / Tk | `ui/dialogs/options_modal.py` | 733 | method | `OptionsSettingsModal.refresh_glossary_status` | `self` |
+| UI / Tk | `ui/dialogs/options_modal.py` | 736 | method | `OptionsSettingsModal._save_glossary_settings` | `self` |
+| UI / Tk | `ui/dialogs/options_modal.py` | 739 | method | `OptionsSettingsModal._build_ai_quick_launch` | `self, parent: tk.Frame` |
+| UI / Tk | `ui/dialogs/options_modal.py` | 742 | method | `OptionsSettingsModal._set_ql_feedback` | `self, text: str, *, role: str` |
+| UI / Tk | `ui/dialogs/options_modal.py` | 745 | method | `OptionsSettingsModal._validate_quick_launch_row` | `self, target: str` |
+| UI / Tk | `ui/dialogs/options_modal.py` | 748 | method | `OptionsSettingsModal._validate_all_quick_launch_rows` | `self, *, update_feedback: bool=False, single_target: Optional[str]=None` |
+| UI / Tk | `ui/dialogs/options_modal.py` | 758 | method | `OptionsSettingsModal._reset_quick_launch_defaults` | `self` |
+| UI / Tk | `ui/dialogs/options_modal.py` | 761 | method | `OptionsSettingsModal._save_quick_launch_urls` | `self` |
+| UI / Tk | `ui/dialogs/options_modal.py` | 764 | method | `OptionsSettingsModal._build_debug` | `self, parent: tk.Frame` |
+| UI / Tk | `ui/dialogs/options_modal.py` | 767 | method | `OptionsSettingsModal._popout_debug_console` | `self` |
+| UI / Tk | `ui/dialogs/options_modal.py` | 770 | method | `OptionsSettingsModal.close` | `self, commit: bool=False, from_app: bool=False` |
 | UI / Tk | `ui/dialogs/options_tabs/ai_log_tab.py` | 28 | function | `_load_pa03_icon` | `self, target: str, *, is_dark: bool` |
 | UI / Tk | `ui/dialogs/options_tabs/ai_log_tab.py` | 50 | function | `_refresh_quick_launch_icons` | `self` |
 | UI / Tk | `ui/dialogs/options_tabs/ai_log_tab.py` | 76 | function | `_build_ai_quick_launch` | `self, parent: tk.Frame` |
@@ -2284,8 +2653,8 @@
 | UI / Tk | `ui/dialogs/options_tabs/ai_log_tab.py` | 208 | function | `_validate_all_quick_launch_rows` | `self, *, update_feedback: bool=False, single_target: Optional[str]=None` |
 | UI / Tk | `ui/dialogs/options_tabs/ai_log_tab.py` | 241 | function | `_reset_quick_launch_defaults` | `self` |
 | UI / Tk | `ui/dialogs/options_tabs/ai_log_tab.py` | 253 | function | `_save_quick_launch_urls` | `self` |
-| UI / Tk | `ui/dialogs/options_tabs/ai_log_tab.py` | 280 | function | `_build_debug` | `self, parent: tk.Frame` |
-| UI / Tk | `ui/dialogs/options_tabs/ai_log_tab.py` | 346 | function | `_popout_debug_console` | `self` |
+| UI / Tk | `ui/dialogs/options_tabs/ai_log_tab.py` | 288 | function | `_build_debug` | `self, parent: tk.Frame` |
+| UI / Tk | `ui/dialogs/options_tabs/ai_log_tab.py` | 354 | function | `_popout_debug_console` | `self` |
 | UI / Tk | `ui/dialogs/options_tabs/appearance_tab.py` | 27 | function | `_build_appearance` | `self, parent: tk.Frame` |
 | UI / Tk | `ui/dialogs/options_tabs/appearance_tab.py` | 178 | function | `_display_font_name` | `self, family: str` |
 | UI / Tk | `ui/dialogs/options_tabs/appearance_tab.py` | 186 | function | `_normalized_font_name` | `self` |
@@ -2489,26 +2858,26 @@
 | UI / Tk | `ui/dual_view.py` | 454 | method | `DualViewController._on_transform_changed` | `self, *_args: Any` |
 | UI / Tk | `ui/dual_view.py` | 478 | method | `DualViewController._on_mode_changed` | `self, *_args: Any` |
 | UI / Tk | `ui/dual_view.py` | 481 | method | `DualViewController._set_active` | `self, enabled: bool` |
-| UI / Tk | `ui/dual_view.py` | 548 | method | `DualViewController._update_button_state` | `self` |
-| UI / Tk | `ui/dual_view.py` | 566 | method | `DualViewController._hide_raw_tab` | `self` |
-| UI / Tk | `ui/dual_view.py` | 582 | method | `DualViewController._restore_raw_tab_visibility` | `self` |
-| UI / Tk | `ui/dual_view.py` | 605 | method | `DualViewController._snapshot_for_index` | `self, box_index: int` |
-| UI / Tk | `ui/dual_view.py` | 662 | method | `DualViewController._format_original` | `self, original: Any, box_index: int` |
-| UI / Tk | `ui/dual_view.py` | 683 | method | `DualViewController._original_box0_metadata` | `self` |
-| UI / Tk | `ui/dual_view.py` | 712 | method | `DualViewController._set_readonly_entry_text` | `entry: Any, text: str` |
-| UI / Tk | `ui/dual_view.py` | 725 | method | `DualViewController._set_source_body_mode` | `self, mode: str` |
-| UI / Tk | `ui/dual_view.py` | 765 | method | `DualViewController._apply_source_ruby_theme` | `self` |
-| UI / Tk | `ui/dual_view.py` | 790 | method | `DualViewController.refresh_source` | `self` |
-| UI / Tk | `ui/dual_view.py` | 993 | method | `DualViewController.restore_current` | `self` |
-| UI / Tk | `ui/dual_view.py` | 1004 | method | `DualViewController._resolve_source_palette` | `self` |
-| UI / Tk | `ui/dual_view.py` | 1018 | method | `DualViewController.apply_theme` | `self, *, sync_pool: bool=True` |
-| UI / Tk | `ui/dual_view.py` | 1092 | method | `DualViewController._apply_pool_card_dual_layout` | `self, card: Any, dual_active: bool` |
-| UI / Tk | `ui/dual_view.py` | 1156 | method | `DualViewController._pool_slot_key` | `card: Any` |
-| UI / Tk | `ui/dual_view.py` | 1160 | method | `DualViewController.populate_pool_card_source` | `self, card: Any, box_index: int` |
-| UI / Tk | `ui/dual_view.py` | 1343 | method | `DualViewController._apply_box0_card_dual_layout` | `self, box0: Any, dual_active: bool` |
-| UI / Tk | `ui/dual_view.py` | 1379 | method | `DualViewController.populate_box0_card_source` | `self, box0: Any` |
-| UI / Tk | `ui/dual_view.py` | 1433 | method | `DualViewController._sync_pool_cards` | `self` |
-| UI / Tk | `ui/dual_view.py` | 1470 | method | `DualViewController.destroy` | `self` |
+| UI / Tk | `ui/dual_view.py` | 549 | method | `DualViewController._update_button_state` | `self` |
+| UI / Tk | `ui/dual_view.py` | 567 | method | `DualViewController._hide_raw_tab` | `self` |
+| UI / Tk | `ui/dual_view.py` | 583 | method | `DualViewController._restore_raw_tab_visibility` | `self` |
+| UI / Tk | `ui/dual_view.py` | 606 | method | `DualViewController._snapshot_for_index` | `self, box_index: int` |
+| UI / Tk | `ui/dual_view.py` | 656 | method | `DualViewController._format_original` | `self, original: Any, box_index: int` |
+| UI / Tk | `ui/dual_view.py` | 677 | method | `DualViewController._original_box0_metadata` | `self` |
+| UI / Tk | `ui/dual_view.py` | 706 | method | `DualViewController._set_readonly_entry_text` | `entry: Any, text: str` |
+| UI / Tk | `ui/dual_view.py` | 719 | method | `DualViewController._set_source_body_mode` | `self, mode: str` |
+| UI / Tk | `ui/dual_view.py` | 759 | method | `DualViewController._apply_source_ruby_theme` | `self` |
+| UI / Tk | `ui/dual_view.py` | 784 | method | `DualViewController.refresh_source` | `self` |
+| UI / Tk | `ui/dual_view.py` | 987 | method | `DualViewController.restore_current` | `self` |
+| UI / Tk | `ui/dual_view.py` | 998 | method | `DualViewController._resolve_source_palette` | `self` |
+| UI / Tk | `ui/dual_view.py` | 1012 | method | `DualViewController.apply_theme` | `self, *, sync_pool: bool=True` |
+| UI / Tk | `ui/dual_view.py` | 1086 | method | `DualViewController._apply_pool_card_dual_layout` | `self, card: Any, dual_active: bool` |
+| UI / Tk | `ui/dual_view.py` | 1150 | method | `DualViewController._pool_slot_key` | `card: Any` |
+| UI / Tk | `ui/dual_view.py` | 1154 | method | `DualViewController.populate_pool_card_source` | `self, card: Any, box_index: int` |
+| UI / Tk | `ui/dual_view.py` | 1338 | method | `DualViewController._apply_box0_card_dual_layout` | `self, box0: Any, dual_active: bool` |
+| UI / Tk | `ui/dual_view.py` | 1374 | method | `DualViewController.populate_box0_card_source` | `self, box0: Any` |
+| UI / Tk | `ui/dual_view.py` | 1428 | method | `DualViewController._sync_pool_cards` | `self` |
+| UI / Tk | `ui/dual_view.py` | 1465 | method | `DualViewController.destroy` | `self` |
 | UI / Tk | `ui/geometry.py` | 10 | function | `_get_work_area` | `x: int, y: int, fallback_widget: Optional[tk.Widget]=None` |
 | UI / Tk | `ui/geometry.py` | 70 | function | `init_process_dpi_awareness` | `` |
 | UI / Tk | `ui/geometry.py` | 95 | function | `_parse_tk_geometry` | `geom_str: str` |
@@ -2531,65 +2900,65 @@
 | UI / Tk | `ui/kernels/adv_host_kernel.py` | 369 | function | `_highlight_dialogue_matches` | `self, explicit_span: Optional[Tuple[int, int]]=None, *, scroll_to_first: bool=True` |
 | UI / Tk | `ui/kernels/adv_host_kernel.py` | 420 | function | `_rebuild_quick_edit_widgets` | `self, box: Optional[host.Box], box_idx: Optional[int]` |
 | UI / Tk | `ui/kernels/adv_host_kernel.py` | 499 | function | `_refresh_quick_edit_pane` | `self, force: bool=False` |
-| UI / Tk | `ui/kernels/adv_host_kernel.py` | 588 | function | `_on_quick_edit_focus_out` | `self, _event: host.tk.Event` |
-| UI / Tk | `ui/kernels/adv_host_kernel.py` | 606 | function | `_on_quick_edit_changed` | `self` |
-| UI / Tk | `ui/kernels/adv_host_kernel.py` | 709 | function | `_flush_quick_edit_session` | `self, sync_from_widget: bool=True` |
-| UI / Tk | `ui/kernels/adv_host_kernel.py` | 778 | function | `_refresh_continuous_box_header` | `self, box_idx: int` |
-| UI / Tk | `ui/kernels/adv_host_kernel.py` | 794 | function | `_on_dialogue_key_up` | `self, _event: host.tk.Event` |
-| UI / Tk | `ui/kernels/adv_host_kernel.py` | 808 | function | `_on_dialogue_key_down` | `self, _event: host.tk.Event` |
-| UI / Tk | `ui/kernels/adv_host_kernel.py` | 822 | function | `_update_box0_char_counter` | `self` |
-| UI / Tk | `ui/kernels/adv_host_kernel.py` | 833 | function | `_navigate_pinned_speaker` | `self, direction: str` |
-| UI / Tk | `ui/kernels/adv_host_kernel.py` | 872 | function | `on_prev_box` | `self` |
-| UI / Tk | `ui/kernels/adv_host_kernel.py` | 914 | function | `on_next_box` | `self` |
-| UI / Tk | `ui/kernels/adv_host_kernel.py` | 953 | function | `record_saved_baseline` | `self, key: str, doc: Any` |
-| UI / Tk | `ui/kernels/adv_host_kernel.py` | 976 | function | `_adv_settings` | `self` |
-| UI / Tk | `ui/kernels/adv_host_kernel.py` | 982 | function | `_adv_facts` | `self` |
-| UI / Tk | `ui/kernels/adv_host_kernel.py` | 999 | function | `_adv_availability` | `self, command` |
-| UI / Tk | `ui/kernels/adv_host_kernel.py` | 1008 | function | `_adv_flush` | `self` |
-| UI / Tk | `ui/kernels/adv_host_kernel.py` | 1041 | function | `_adv_propose` | `self, command, value, scope=None` |
-| UI / Tk | `ui/kernels/adv_host_kernel.py` | 1063 | function | `_adv_forecast` | `self, proposal` |
-| UI / Tk | `ui/kernels/adv_host_kernel.py` | 1074 | function | `_refresh_native_adv` | `self` |
-| UI / Tk | `ui/kernels/adv_host_kernel.py` | 1090 | function | `_apply_native_adv` | `self, proposal` |
-| UI / Tk | `ui/kernels/adv_host_kernel.py` | 1134 | function | `_current_adv_state` | `self` |
-| UI / Tk | `ui/kernels/adv_host_kernel.py` | 1150 | function | `_clear_dialogue_estimate` | `self` |
-| UI / Tk | `ui/kernels/adv_host_kernel.py` | 1166 | function | `_measure_dialogue_metrics` | `self, text: str` |
-| UI / Tk | `ui/kernels/adv_host_kernel.py` | 1172 | function | `_measure_clean_dialogue` | `self, text: str, state: host.BoxAdvState` |
-| UI / Tk | `ui/kernels/adv_host_kernel.py` | 1204 | function | `_measure_dialogue_lines` | `self, text, f, tier_widths, state=None` |
-| UI / Tk | `ui/kernels/adv_host_kernel.py` | 1301 | function | `_update_char_overflow_indicator` | `self, text: Optional[str]=None` |
-| UI / Tk | `ui/kernels/adv_host_kernel.py` | 1394 | function | `_raise_dialogue_tags` | `widget: host.tk.Text` |
-| UI / Tk | `ui/kernels/adv_host_kernel.py` | 1402 | function | `_apply_overflow_highlights` | `self, widget: Optional[host.tk.Text]` |
-| UI / Tk | `ui/kernels/adv_host_kernel.py` | 1436 | function | `_apply_gutter_overflow_tag` | `self, gutter_widget: Optional[host.tk.Text]` |
-| UI / Tk | `ui/kernels/adv_host_kernel.py` | 1466 | function | `_cancel_ruler_retry` | `app` |
-| UI / Tk | `ui/kernels/adv_host_kernel.py` | 1476 | function | `_schedule_ruler_retry` | `app` |
-| UI / Tk | `ui/kernels/adv_host_kernel.py` | 1509 | function | `_ensure_ruler_map_hook` | `app, ruler` |
-| UI / Tk | `ui/kernels/adv_host_kernel.py` | 1527 | function | `ensure_clean_editor_and_ruler_packed` | `app` |
-| UI / Tk | `ui/kernels/adv_host_kernel.py` | 1592 | function | `_draw_single_pixel_ruler` | `self, canvas: host.tk.Canvas, x0: int, *, active_tier: int=1, active_vert_tier: int=1` |
-| UI / Tk | `ui/kernels/adv_host_kernel.py` | 1760 | function | `_schedule_pixel_ruler_redraw` | `self` |
-| UI / Tk | `ui/kernels/adv_host_kernel.py` | 1796 | function | `_redraw_pixel_rulers` | `self` |
-| UI / Tk | `ui/kernels/adv_host_kernel.py` | 1838 | function | `on_revert_box` | `self` |
-| UI / Tk | `ui/kernels/adv_host_kernel.py` | 1843 | function | `on_insert_playername` | `self` |
+| UI / Tk | `ui/kernels/adv_host_kernel.py` | 596 | function | `_on_quick_edit_focus_out` | `self, _event: host.tk.Event` |
+| UI / Tk | `ui/kernels/adv_host_kernel.py` | 614 | function | `_on_quick_edit_changed` | `self` |
+| UI / Tk | `ui/kernels/adv_host_kernel.py` | 718 | function | `_flush_quick_edit_session` | `self, sync_from_widget: bool=True` |
+| UI / Tk | `ui/kernels/adv_host_kernel.py` | 792 | function | `_refresh_continuous_box_header` | `self, box_idx: int` |
+| UI / Tk | `ui/kernels/adv_host_kernel.py` | 808 | function | `_on_dialogue_key_up` | `self, _event: host.tk.Event` |
+| UI / Tk | `ui/kernels/adv_host_kernel.py` | 822 | function | `_on_dialogue_key_down` | `self, _event: host.tk.Event` |
+| UI / Tk | `ui/kernels/adv_host_kernel.py` | 836 | function | `_update_box0_char_counter` | `self` |
+| UI / Tk | `ui/kernels/adv_host_kernel.py` | 847 | function | `_navigate_pinned_speaker` | `self, direction: str` |
+| UI / Tk | `ui/kernels/adv_host_kernel.py` | 887 | function | `on_prev_box` | `self` |
+| UI / Tk | `ui/kernels/adv_host_kernel.py` | 930 | function | `on_next_box` | `self` |
+| UI / Tk | `ui/kernels/adv_host_kernel.py` | 970 | function | `record_saved_baseline` | `self, key: str, doc: Any` |
+| UI / Tk | `ui/kernels/adv_host_kernel.py` | 993 | function | `_adv_settings` | `self` |
+| UI / Tk | `ui/kernels/adv_host_kernel.py` | 999 | function | `_adv_facts` | `self` |
+| UI / Tk | `ui/kernels/adv_host_kernel.py` | 1016 | function | `_adv_availability` | `self, command` |
+| UI / Tk | `ui/kernels/adv_host_kernel.py` | 1025 | function | `_adv_flush` | `self` |
+| UI / Tk | `ui/kernels/adv_host_kernel.py` | 1058 | function | `_adv_propose` | `self, command, value, scope=None` |
+| UI / Tk | `ui/kernels/adv_host_kernel.py` | 1080 | function | `_adv_forecast` | `self, proposal` |
+| UI / Tk | `ui/kernels/adv_host_kernel.py` | 1091 | function | `_refresh_native_adv` | `self` |
+| UI / Tk | `ui/kernels/adv_host_kernel.py` | 1107 | function | `_apply_native_adv` | `self, proposal` |
+| UI / Tk | `ui/kernels/adv_host_kernel.py` | 1151 | function | `_current_adv_state` | `self` |
+| UI / Tk | `ui/kernels/adv_host_kernel.py` | 1167 | function | `_clear_dialogue_estimate` | `self` |
+| UI / Tk | `ui/kernels/adv_host_kernel.py` | 1183 | function | `_measure_dialogue_metrics` | `self, text: str` |
+| UI / Tk | `ui/kernels/adv_host_kernel.py` | 1189 | function | `_measure_clean_dialogue` | `self, text: str, state: host.BoxAdvState` |
+| UI / Tk | `ui/kernels/adv_host_kernel.py` | 1221 | function | `_measure_dialogue_lines` | `self, text, f, tier_widths, state=None` |
+| UI / Tk | `ui/kernels/adv_host_kernel.py` | 1318 | function | `_update_char_overflow_indicator` | `self, text: Optional[str]=None` |
+| UI / Tk | `ui/kernels/adv_host_kernel.py` | 1411 | function | `_raise_dialogue_tags` | `widget: host.tk.Text` |
+| UI / Tk | `ui/kernels/adv_host_kernel.py` | 1421 | function | `_apply_overflow_highlights` | `self, widget: Optional[host.tk.Text]` |
+| UI / Tk | `ui/kernels/adv_host_kernel.py` | 1455 | function | `_apply_gutter_overflow_tag` | `self, gutter_widget: Optional[host.tk.Text]` |
+| UI / Tk | `ui/kernels/adv_host_kernel.py` | 1485 | function | `_cancel_ruler_retry` | `app` |
+| UI / Tk | `ui/kernels/adv_host_kernel.py` | 1495 | function | `_schedule_ruler_retry` | `app` |
+| UI / Tk | `ui/kernels/adv_host_kernel.py` | 1528 | function | `_ensure_ruler_map_hook` | `app, ruler` |
+| UI / Tk | `ui/kernels/adv_host_kernel.py` | 1546 | function | `ensure_clean_editor_and_ruler_packed` | `app` |
+| UI / Tk | `ui/kernels/adv_host_kernel.py` | 1608 | function | `_draw_single_pixel_ruler` | `self, canvas: host.tk.Canvas, x0: int, *, active_tier: int=1, active_vert_tier: int=1` |
+| UI / Tk | `ui/kernels/adv_host_kernel.py` | 1776 | function | `_schedule_pixel_ruler_redraw` | `self` |
+| UI / Tk | `ui/kernels/adv_host_kernel.py` | 1812 | function | `_redraw_pixel_rulers` | `self` |
+| UI / Tk | `ui/kernels/adv_host_kernel.py` | 1854 | function | `on_revert_box` | `self` |
+| UI / Tk | `ui/kernels/adv_host_kernel.py` | 1859 | function | `on_insert_playername` | `self` |
 | UI / Tk | `ui/kernels/box_clipboard_raw_kernel.py` | 10 | function | `_exit_raw_edit_mode` | `self, refresh: bool=True` |
 | UI / Tk | `ui/kernels/box_clipboard_raw_kernel.py` | 21 | function | `on_enter_raw_edit_mode` | `self` |
-| UI / Tk | `ui/kernels/box_clipboard_raw_kernel.py` | 45 | function | `on_cancel_raw_edit_mode` | `self` |
-| UI / Tk | `ui/kernels/box_clipboard_raw_kernel.py` | 52 | function | `_parse_and_validate_raw_v2` | `v2_text: str` |
-| UI / Tk | `ui/kernels/box_clipboard_raw_kernel.py` | 132 | function | `on_apply_raw_commands` | `self` |
-| UI / Tk | `ui/kernels/box_clipboard_raw_kernel.py` | 241 | function | `on_copy_script` | `self` |
-| UI / Tk | `ui/kernels/box_clipboard_raw_kernel.py` | 258 | function | `on_select_whole_story` | `self` |
-| UI / Tk | `ui/kernels/box_clipboard_raw_kernel.py` | 274 | function | `on_text_cut` | `self` |
-| UI / Tk | `ui/kernels/box_clipboard_raw_kernel.py` | 289 | function | `on_text_copy` | `self` |
-| UI / Tk | `ui/kernels/box_clipboard_raw_kernel.py` | 308 | function | `on_text_paste` | `self` |
-| UI / Tk | `ui/kernels/box_clipboard_raw_kernel.py` | 326 | function | `_reset_as_selection_anchor` | `self` |
-| UI / Tk | `ui/kernels/box_clipboard_raw_kernel.py` | 333 | function | `_snapshot_selected_box_uids` | `self` |
-| UI / Tk | `ui/kernels/box_clipboard_raw_kernel.py` | 349 | function | `_restore_selected_box_uids` | `self, selected_uids: Set[int], box0_selected: bool` |
-| UI / Tk | `ui/kernels/box_clipboard_raw_kernel.py` | 377 | function | `_as_apply_shift_range` | `self, target_idx: int, *, move_pointer: bool` |
-| UI / Tk | `ui/kernels/box_clipboard_raw_kernel.py` | 415 | function | `_on_as_shift_arrow` | `self, delta: int` |
-| UI / Tk | `ui/kernels/box_clipboard_raw_kernel.py` | 464 | function | `_on_as_escape_clear_selection` | `self` |
-| UI / Tk | `ui/kernels/box_clipboard_raw_kernel.py` | 474 | function | `_on_card_paste_caret` | `self, box_idx: int, txt_widget: host.tk.Text` |
-| UI / Tk | `ui/kernels/box_clipboard_raw_kernel.py` | 645 | function | `on_box_copy` | `self` |
-| UI / Tk | `ui/kernels/box_clipboard_raw_kernel.py` | 706 | function | `on_box_cut` | `self` |
-| UI / Tk | `ui/kernels/box_clipboard_raw_kernel.py` | 794 | function | `_clone_box_snapshot` | `snap: host.BoxSnapshot` |
-| UI / Tk | `ui/kernels/box_clipboard_raw_kernel.py` | 806 | function | `_show_box_paste_mode_dialog` | `self, block_count: int, sp_desc: str, selected_targets: List[int], total_boxes: int, is_box0: bool=False` |
-| UI / Tk | `ui/kernels/box_clipboard_raw_kernel.py` | 968 | function | `on_box_paste` | `self, confirm: bool=True, mode: Optional[str]=None` |
+| UI / Tk | `ui/kernels/box_clipboard_raw_kernel.py` | 46 | function | `on_cancel_raw_edit_mode` | `self` |
+| UI / Tk | `ui/kernels/box_clipboard_raw_kernel.py` | 53 | function | `_parse_and_validate_raw_v2` | `v2_text: str` |
+| UI / Tk | `ui/kernels/box_clipboard_raw_kernel.py` | 133 | function | `on_apply_raw_commands` | `self, *, confirm: bool=True, preserve_draft_on_error: bool=False` |
+| UI / Tk | `ui/kernels/box_clipboard_raw_kernel.py` | 328 | function | `on_copy_script` | `self` |
+| UI / Tk | `ui/kernels/box_clipboard_raw_kernel.py` | 345 | function | `on_select_whole_story` | `self` |
+| UI / Tk | `ui/kernels/box_clipboard_raw_kernel.py` | 361 | function | `on_text_cut` | `self` |
+| UI / Tk | `ui/kernels/box_clipboard_raw_kernel.py` | 376 | function | `on_text_copy` | `self` |
+| UI / Tk | `ui/kernels/box_clipboard_raw_kernel.py` | 395 | function | `on_text_paste` | `self` |
+| UI / Tk | `ui/kernels/box_clipboard_raw_kernel.py` | 413 | function | `_reset_as_selection_anchor` | `self` |
+| UI / Tk | `ui/kernels/box_clipboard_raw_kernel.py` | 420 | function | `_snapshot_selected_box_uids` | `self` |
+| UI / Tk | `ui/kernels/box_clipboard_raw_kernel.py` | 436 | function | `_restore_selected_box_uids` | `self, selected_uids: Set[int], box0_selected: bool` |
+| UI / Tk | `ui/kernels/box_clipboard_raw_kernel.py` | 464 | function | `_as_apply_shift_range` | `self, target_idx: int, *, move_pointer: bool` |
+| UI / Tk | `ui/kernels/box_clipboard_raw_kernel.py` | 502 | function | `_on_as_shift_arrow` | `self, delta: int` |
+| UI / Tk | `ui/kernels/box_clipboard_raw_kernel.py` | 551 | function | `_on_as_escape_clear_selection` | `self` |
+| UI / Tk | `ui/kernels/box_clipboard_raw_kernel.py` | 561 | function | `_on_card_paste_caret` | `self, box_idx: int, txt_widget: host.tk.Text` |
+| UI / Tk | `ui/kernels/box_clipboard_raw_kernel.py` | 732 | function | `on_box_copy` | `self` |
+| UI / Tk | `ui/kernels/box_clipboard_raw_kernel.py` | 793 | function | `on_box_cut` | `self` |
+| UI / Tk | `ui/kernels/box_clipboard_raw_kernel.py` | 913 | function | `_clone_box_snapshot` | `snap: host.BoxSnapshot` |
+| UI / Tk | `ui/kernels/box_clipboard_raw_kernel.py` | 925 | function | `_show_box_paste_mode_dialog` | `self, block_count: int, sp_desc: str, selected_targets: List[int], total_boxes: int, is_box0: bool=False` |
+| UI / Tk | `ui/kernels/box_clipboard_raw_kernel.py` | 1087 | function | `on_box_paste` | `self, confirm: bool=True, mode: Optional[str]=None` |
 | UI / Tk | `ui/kernels/box_edit_kernel.py` | 10 | function | `_commit_box_edit` | `self, idx, box, old_sp, old_tx, new_tx, *, origin: str` |
 | UI / Tk | `ui/kernels/box_edit_kernel.py` | 65 | function | `_flush_continuous_card_edits` | `self` |
 | UI / Tk | `ui/kernels/box_edit_kernel.py` | 103 | function | `_on_card_text_edited` | `self, box_idx: int, txt_w: host.tk.Text, gutter: Optional[host.tk.Text]=None` |
@@ -2599,10 +2968,10 @@
 | UI / Tk | `ui/kernels/box_edit_kernel.py` | 630 | function | `_commit_speaker_edit` | `self, source: str='keyboard'` |
 | UI / Tk | `ui/kernels/box_edit_kernel.py` | 883 | function | `_on_speaker_edited` | `self` |
 | UI / Tk | `ui/kernels/box_edit_kernel.py` | 888 | function | `_commit_widget_edit` | `self, widget: Optional[host.tk.Widget]=None` |
-| UI / Tk | `ui/kernels/box_edit_kernel.py` | 1007 | function | `ensure_dialogue_workspace_ready` | `self, event: Optional[Any]=None` |
-| UI / Tk | `ui/kernels/box_edit_kernel.py` | 1086 | function | `_on_dialogue_edited` | `self` |
-| UI / Tk | `ui/kernels/box_edit_kernel.py` | 1155 | function | `_on_box0_metadata_edited` | `self` |
-| UI / Tk | `ui/kernels/box_edit_kernel.py` | 1204 | function | `on_clear_dialogue_skeleton` | `self` |
+| UI / Tk | `ui/kernels/box_edit_kernel.py` | 1014 | function | `ensure_dialogue_workspace_ready` | `self, event: Optional[Any]=None` |
+| UI / Tk | `ui/kernels/box_edit_kernel.py` | 1109 | function | `_on_dialogue_edited` | `self` |
+| UI / Tk | `ui/kernels/box_edit_kernel.py` | 1181 | function | `_on_box0_metadata_edited` | `self` |
+| UI / Tk | `ui/kernels/box_edit_kernel.py` | 1230 | function | `on_clear_dialogue_skeleton` | `self` |
 | UI / Tk | `ui/kernels/bundle_tools_kernel.py` | 20 | function | `dialogs` | `app` |
 | UI / Tk | `ui/kernels/bundle_tools_kernel.py` | 24 | function | `open_dialog` | `app, *, inspect, scope=None` |
 | UI / Tk | `ui/kernels/bundle_tools_kernel.py` | 39 | class | `Selection` | `` |
@@ -2617,47 +2986,49 @@
 | UI / Tk | `ui/kernels/bundle_tools_kernel.py` | 140 | function | `invalidate_after_bundle_mutation` | `app, paths, *, renamed=False` |
 | UI / Tk | `ui/kernels/bundle_tools_kernel.py` | 149 | function | `finish` | `app, reservation, action, success` |
 | UI / Tk | `ui/kernels/bundle_tools_kernel.py` | 166 | function | `reserve_many` | `app, rows, action` |
-| UI / Tk | `ui/kernels/bundle_tools_kernel.py` | 224 | function | `finish_many` | `app, reservation, action, success_paths=None` |
-| UI / Tk | `ui/kernels/bundle_tools_kernel.py` | 246 | function | `open_bundle_and_jump` | `app, path, *, target=None, sha=None` |
-| UI / Tk | `ui/kernels/bundle_tools_kernel.py` | 289 | function | `handoff_retranslate` | `app, parent, item, parked, pristine` |
+| UI / Tk | `ui/kernels/bundle_tools_kernel.py` | 226 | function | `finish_many` | `app, reservation, action, success_paths=None` |
+| UI / Tk | `ui/kernels/bundle_tools_kernel.py` | 256 | function | `open_bundle_and_jump` | `app, path, *, target=None, sha=None` |
+| UI / Tk | `ui/kernels/bundle_tools_kernel.py` | 299 | function | `handoff_retranslate` | `app, parent, item, parked, pristine` |
 | UI / Tk | `ui/kernels/document_io_kernel.py` | 11 | function | `on_force_open_file` | `self` |
 | UI / Tk | `ui/kernels/document_io_kernel.py` | 22 | function | `_process_opened_folder` | `self, folder: legacy.Path, source_label: str='Folder'` |
-| UI / Tk | `ui/kernels/document_io_kernel.py` | 123 | function | `search_scope_path` | `self, scope: str` |
-| UI / Tk | `ui/kernels/document_io_kernel.py` | 139 | function | `_set_project_folder` | `self, folder: Union[str, legacy.Path]` |
-| UI / Tk | `ui/kernels/document_io_kernel.py` | 150 | function | `_resolve_xuat_text_root` | `self, proj_dir: Optional[legacy.Path]` |
-| UI / Tk | `ui/kernels/document_io_kernel.py` | 168 | function | `_norm_meta_path_key` | `fp: Optional[Union[str, legacy.Path]]` |
-| UI / Tk | `ui/kernels/document_io_kernel.py` | 178 | function | `_extract_or_compute_bundle_fingerprint` | `self, doc: Any, file_path: legacy.Path` |
-| UI / Tk | `ui/kernels/document_io_kernel.py` | 198 | function | `_is_lipsync_doc` | `doc: Any` |
-| UI / Tk | `ui/kernels/document_io_kernel.py` | 206 | function | `_lipsync_context_tag` | `cls, doc: Any` |
-| UI / Tk | `ui/kernels/document_io_kernel.py` | 216 | function | `_load_supported_bundle` | `cls, file_path: legacy.Path` |
-| UI / Tk | `ui/kernels/document_io_kernel.py` | 237 | function | `_sync_speaker_controls_for_doc` | `self, doc: Any, box: Any` |
-| UI / Tk | `ui/kernels/document_io_kernel.py` | 257 | function | `_reject_unsupported_structural_op` | `self, op_label: str` |
-| UI / Tk | `ui/kernels/document_io_kernel.py` | 270 | function | `open_file` | `self, file_path: Union[str, legacy.Path], reload_from_disk: bool=False, refresh_ui: bool=True` |
-| UI / Tk | `ui/kernels/document_io_kernel.py` | 626 | function | `_update_views` | `self` |
-| UI / Tk | `ui/kernels/document_io_kernel.py` | 907 | function | `_update_raw_view` | `self` |
-| UI / Tk | `ui/kernels/document_io_kernel.py` | 959 | function | `_sync_raw_edit_buttons` | `self` |
-| UI / Tk | `ui/kernels/document_io_kernel.py` | 986 | function | `_sync_clean_view_to_current_box` | `self` |
-| UI / Tk | `ui/kernels/document_io_kernel.py` | 1028 | function | `_box_structural_signature` | `box: Any, text_override: Optional[str]=None` |
-| UI / Tk | `ui/kernels/document_io_kernel.py` | 1048 | function | `_build_doc_structural_signatures` | `cls, doc: Any, text_overrides: Optional[Dict[int, str]]=None` |
-| UI / Tk | `ui/kernels/document_io_kernel.py` | 1063 | function | `_snapshot_and_remap_doc_metadata` | `self, old_doc: Any, old_entry: Optional[Dict[str, Any]], new_doc: Any, expected_doc: Optional[Any]=None, allow_unlocked_mismatch: bool=False` |
-| UI / Tk | `ui/kernels/document_io_kernel.py` | 1174 | function | `_reload_diverged_entry_from_disk` | `self, file_path: legacy.Path, entry: Dict[str, Any]` |
-| UI / Tk | `ui/kernels/document_io_kernel.py` | 1304 | function | `_prompt_external_bundle_conflict` | `self, file_path: legacy.Path, entry: Optional[Dict[str, Any]], is_active: bool, is_missing: bool=False` |
-| UI / Tk | `ui/kernels/document_io_kernel.py` | 1371 | function | `_check_external_bundle_conflict_before_save` | `self, file_path: legacy.Path, entry: Optional[Dict[str, Any]], is_active: bool` |
-| UI / Tk | `ui/kernels/document_io_kernel.py` | 1433 | function | `_handle_stale_disk_diverged_before_save` | `self, file_path: legacy.Path, entry: Optional[Dict[str, Any]], is_active: bool` |
-| UI / Tk | `ui/kernels/document_io_kernel.py` | 1480 | function | `_resolve_inject_destination_info` | `self` |
-| UI / Tk | `ui/kernels/document_io_kernel.py` | 1493 | function | `_collect_open_doc_descriptors` | `self, *, preferred_active: Optional[Union[str, legacy.Path]]=None` |
-| UI / Tk | `ui/kernels/document_io_kernel.py` | 1586 | function | `_inject_document_entry` | `self, path: Union[str, legacy.Path], *, dest_path: legacy.Path, is_active: bool` |
-| UI / Tk | `ui/kernels/document_io_kernel.py` | 1789 | function | `on_inject` | `self, *, default_scope: Optional[str]=None, target_path: Optional[Union[str, legacy.Path]]=None` |
-| UI / Tk | `ui/kernels/document_io_kernel.py` | 1913 | function | `on_inject_all` | `self` |
-| UI / Tk | `ui/kernels/document_io_kernel.py` | 1918 | function | `_find_open_doc_key` | `self, path: Union[str, legacy.Path]` |
-| UI / Tk | `ui/kernels/document_io_kernel.py` | 1936 | function | `on_open_file` | `self` |
-| UI / Tk | `ui/kernels/document_io_kernel.py` | 1979 | function | `on_open_folder` | `self` |
-| UI / Tk | `ui/kernels/document_io_kernel.py` | 1989 | function | `on_open_project` | `self` |
-| UI / Tk | `ui/kernels/document_io_kernel.py` | 2008 | function | `open_project` | `self, workspace_path: Union[str, legacy.Path]` |
-| UI / Tk | `ui/kernels/document_io_kernel.py` | 2165 | function | `on_import_script` | `self, file_path: Optional[Union[str, legacy.Path]]=None, confirm: bool=True` |
-| UI / Tk | `ui/kernels/document_io_kernel.py` | 2211 | function | `_is_point_in_editor_workspace` | `self, drop_screen_xy: Optional[Tuple[int, int]]` |
-| UI / Tk | `ui/kernels/document_io_kernel.py` | 2285 | function | `_handle_workspace_unity3d_drop` | `self, bundle_path: legacy.Path, drop_screen_xy: Optional[Tuple[int, int]]` |
-| UI / Tk | `ui/kernels/document_io_kernel.py` | 2328 | function | `on_import_from_unity3d` | `self, file_path: Optional[Union[str, legacy.Path]]=None, confirm: bool=True` |
+| UI / Tk | `ui/kernels/document_io_kernel.py` | 137 | function | `search_scope_path` | `self, scope: str` |
+| UI / Tk | `ui/kernels/document_io_kernel.py` | 153 | function | `_set_project_folder` | `self, folder: Union[str, legacy.Path]` |
+| UI / Tk | `ui/kernels/document_io_kernel.py` | 164 | function | `_resolve_xuat_text_root` | `self, proj_dir: Optional[legacy.Path]` |
+| UI / Tk | `ui/kernels/document_io_kernel.py` | 182 | function | `_norm_meta_path_key` | `fp: Optional[Union[str, legacy.Path]]` |
+| UI / Tk | `ui/kernels/document_io_kernel.py` | 192 | function | `_extract_or_compute_bundle_fingerprint` | `self, doc: Any, file_path: legacy.Path` |
+| UI / Tk | `ui/kernels/document_io_kernel.py` | 212 | function | `_is_lipsync_doc` | `doc: Any` |
+| UI / Tk | `ui/kernels/document_io_kernel.py` | 220 | function | `_lipsync_context_tag` | `cls, doc: Any` |
+| UI / Tk | `ui/kernels/document_io_kernel.py` | 230 | function | `_load_supported_bundle` | `cls, file_path: legacy.Path` |
+| UI / Tk | `ui/kernels/document_io_kernel.py` | 251 | function | `_sync_speaker_controls_for_doc` | `self, doc: Any, box: Any` |
+| UI / Tk | `ui/kernels/document_io_kernel.py` | 271 | function | `_reject_unsupported_structural_op` | `self, op_label: str` |
+| UI / Tk | `ui/kernels/document_io_kernel.py` | 284 | function | `open_file` | `self, file_path: Union[str, legacy.Path], reload_from_disk: bool=False, refresh_ui: bool=True` |
+| UI / Tk | `ui/kernels/document_io_kernel.py` | 645 | function | `_update_views` | `self` |
+| UI / Tk | `ui/kernels/document_io_kernel.py` | 957 | function | `_update_raw_view` | `self` |
+| UI / Tk | `ui/kernels/document_io_kernel.py` | 1009 | function | `_sync_raw_edit_buttons` | `self` |
+| UI / Tk | `ui/kernels/document_io_kernel.py` | 1036 | function | `_sync_clean_view_to_current_box` | `self` |
+| UI / Tk | `ui/kernels/document_io_kernel.py` | 1100 | function | `_box_structural_signature` | `box: Any, text_override: Optional[str]=None` |
+| UI / Tk | `ui/kernels/document_io_kernel.py` | 1120 | function | `_build_doc_structural_signatures` | `cls, doc: Any, text_overrides: Optional[Dict[int, str]]=None` |
+| UI / Tk | `ui/kernels/document_io_kernel.py` | 1135 | function | `_snapshot_and_remap_doc_metadata` | `self, old_doc: Any, old_entry: Optional[Dict[str, Any]], new_doc: Any, expected_doc: Optional[Any]=None, allow_unlocked_mismatch: bool=False` |
+| UI / Tk | `ui/kernels/document_io_kernel.py` | 1246 | function | `_reload_diverged_entry_from_disk` | `self, file_path: legacy.Path, entry: Dict[str, Any]` |
+| UI / Tk | `ui/kernels/document_io_kernel.py` | 1456 | function | `_prompt_external_text_conflict` | `self, file_path: legacy.Path, entry: Optional[Dict[str, Any]], is_active: bool, is_missing: bool=False` |
+| UI / Tk | `ui/kernels/document_io_kernel.py` | 1523 | function | `_check_external_text_conflict_before_save` | `self, file_path: legacy.Path, entry: Optional[Dict[str, Any]], is_active: bool` |
+| UI / Tk | `ui/kernels/document_io_kernel.py` | 1601 | function | `_prompt_external_bundle_conflict` | `self, file_path: legacy.Path, entry: Optional[Dict[str, Any]], is_active: bool, is_missing: bool=False` |
+| UI / Tk | `ui/kernels/document_io_kernel.py` | 1668 | function | `_check_external_bundle_conflict_before_save` | `self, file_path: legacy.Path, entry: Optional[Dict[str, Any]], is_active: bool` |
+| UI / Tk | `ui/kernels/document_io_kernel.py` | 1730 | function | `_handle_stale_disk_diverged_before_save` | `self, file_path: legacy.Path, entry: Optional[Dict[str, Any]], is_active: bool` |
+| UI / Tk | `ui/kernels/document_io_kernel.py` | 1777 | function | `_resolve_inject_destination_info` | `self` |
+| UI / Tk | `ui/kernels/document_io_kernel.py` | 1790 | function | `_collect_open_doc_descriptors` | `self, *, preferred_active: Optional[Union[str, legacy.Path]]=None` |
+| UI / Tk | `ui/kernels/document_io_kernel.py` | 1883 | function | `_inject_document_entry` | `self, path: Union[str, legacy.Path], *, dest_path: legacy.Path, is_active: bool` |
+| UI / Tk | `ui/kernels/document_io_kernel.py` | 2089 | function | `on_inject` | `self, *, default_scope: Optional[str]=None, target_path: Optional[Union[str, legacy.Path]]=None` |
+| UI / Tk | `ui/kernels/document_io_kernel.py` | 2214 | function | `on_inject_all` | `self` |
+| UI / Tk | `ui/kernels/document_io_kernel.py` | 2219 | function | `_find_open_doc_key` | `self, path: Union[str, legacy.Path]` |
+| UI / Tk | `ui/kernels/document_io_kernel.py` | 2237 | function | `on_open_file` | `self` |
+| UI / Tk | `ui/kernels/document_io_kernel.py` | 2280 | function | `on_open_folder` | `self` |
+| UI / Tk | `ui/kernels/document_io_kernel.py` | 2290 | function | `on_open_project` | `self` |
+| UI / Tk | `ui/kernels/document_io_kernel.py` | 2309 | function | `open_project` | `self, workspace_path: Union[str, legacy.Path]` |
+| UI / Tk | `ui/kernels/document_io_kernel.py` | 2466 | function | `on_import_script` | `self, file_path: Optional[Union[str, legacy.Path]]=None, confirm: bool=True` |
+| UI / Tk | `ui/kernels/document_io_kernel.py` | 2512 | function | `_is_point_in_editor_workspace` | `self, drop_screen_xy: Optional[Tuple[int, int]]` |
+| UI / Tk | `ui/kernels/document_io_kernel.py` | 2586 | function | `_handle_workspace_unity3d_drop` | `self, bundle_path: legacy.Path, drop_screen_xy: Optional[Tuple[int, int]]` |
+| UI / Tk | `ui/kernels/document_io_kernel.py` | 2629 | function | `on_import_from_unity3d` | `self, file_path: Optional[Union[str, legacy.Path]]=None, confirm: bool=True` |
 | UI / Tk | `ui/kernels/glossary_host_kernel.py` | 10 | function | `_show_csif_paste_chooser` | `self, clip_text: str` |
 | UI / Tk | `ui/kernels/glossary_host_kernel.py` | 152 | function | `_handle_editor_csif_paste` | `self, widget: host.tk.Widget, clip_text: str` |
 | UI / Tk | `ui/kernels/glossary_host_kernel.py` | 184 | function | `on_open_ai_prompt_settings` | `self` |
@@ -2667,20 +3038,20 @@
 | UI / Tk | `ui/kernels/glossary_host_kernel.py` | 208 | function | `_get_glossary_store` | `self` |
 | UI / Tk | `ui/kernels/glossary_host_kernel.py` | 213 | function | `_invalidate_glossary_lifetime` | `self, lifetime_id: Optional[str]` |
 | UI / Tk | `ui/kernels/glossary_host_kernel.py` | 221 | function | `_invalidate_doc_glossary_by_path` | `self, file_path: Optional[Union[str, host.Path]], *, reassign_active: bool=False` |
-| UI / Tk | `ui/kernels/glossary_host_kernel.py` | 261 | function | `_has_active_glossary_session` | `self` |
-| UI / Tk | `ui/kernels/glossary_host_kernel.py` | 272 | function | `_refresh_glossary_ui_surfaces` | `self` |
-| UI / Tk | `ui/kernels/glossary_host_kernel.py` | 287 | function | `_commit_glossary_config` | `self, candidate: host.GlossaryConfig, *, parent: Optional[host.tk.Widget]=None` |
-| UI / Tk | `ui/kernels/glossary_host_kernel.py` | 338 | function | `_on_toggle_glossary_from_panel` | `self, desired_enabled: bool` |
-| UI / Tk | `ui/kernels/glossary_host_kernel.py` | 352 | function | `_guard_save_plain_text_xu003` | `self, content: str, file_path: host.Path` |
-| UI / Tk | `ui/kernels/glossary_host_kernel.py` | 373 | function | `_guard_save_story_xu003` | `self, doc: Any, file_path: host.Path, *, serialized_v2_text: Optional[str]=None` |
-| UI / Tk | `ui/kernels/glossary_host_kernel.py` | 402 | function | `_build_live_glossary_snapshots` | `self, doc: Any` |
-| UI / Tk | `ui/kernels/glossary_host_kernel.py` | 409 | function | `on_copy_ordinary_script` | `self` |
-| UI / Tk | `ui/kernels/glossary_host_kernel.py` | 466 | function | `on_copy_ai_prompt` | `self` |
-| UI / Tk | `ui/kernels/glossary_host_kernel.py` | 678 | function | `on_paste_ordinary_script` | `self, confirm: bool=True` |
-| UI / Tk | `ui/kernels/glossary_host_kernel.py` | 705 | function | `on_paste_glossary_response` | `self, script_text: Optional[str]=None, *, source_label: str='Glossary Clipboard', confirm: bool=True, auto_word_wrap: bool=False` |
-| UI / Tk | `ui/kernels/glossary_host_kernel.py` | 839 | function | `_apply_glossary_candidates_atomically` | `self, vres: Any, gen: Any` |
-| UI / Tk | `ui/kernels/glossary_host_kernel.py` | 1001 | function | `_show_paste_preview_and_apply` | `self, script_text: str='', source_label: str='Script Paste', confirm: bool=True, auto_word_wrap: bool=False, _force_ordinary: bool=False, *, parsed_result: Optional[host.ParseResult]=None, start_box_index: Optional[int]=None` |
-| UI / Tk | `ui/kernels/glossary_host_kernel.py` | 1431 | function | `on_paste_cross_box` | `self, confirm: bool=True` |
+| UI / Tk | `ui/kernels/glossary_host_kernel.py` | 262 | function | `_has_active_glossary_session` | `self` |
+| UI / Tk | `ui/kernels/glossary_host_kernel.py` | 273 | function | `_refresh_glossary_ui_surfaces` | `self` |
+| UI / Tk | `ui/kernels/glossary_host_kernel.py` | 288 | function | `_commit_glossary_config` | `self, candidate: host.GlossaryConfig, *, parent: Optional[host.tk.Widget]=None` |
+| UI / Tk | `ui/kernels/glossary_host_kernel.py` | 339 | function | `_on_toggle_glossary_from_panel` | `self, desired_enabled: bool` |
+| UI / Tk | `ui/kernels/glossary_host_kernel.py` | 353 | function | `_guard_save_plain_text_xu003` | `self, content: str, file_path: host.Path` |
+| UI / Tk | `ui/kernels/glossary_host_kernel.py` | 374 | function | `_guard_save_story_xu003` | `self, doc: Any, file_path: host.Path, *, serialized_v2_text: Optional[str]=None` |
+| UI / Tk | `ui/kernels/glossary_host_kernel.py` | 403 | function | `_build_live_glossary_snapshots` | `self, doc: Any` |
+| UI / Tk | `ui/kernels/glossary_host_kernel.py` | 410 | function | `on_copy_ordinary_script` | `self` |
+| UI / Tk | `ui/kernels/glossary_host_kernel.py` | 467 | function | `on_copy_ai_prompt` | `self` |
+| UI / Tk | `ui/kernels/glossary_host_kernel.py` | 679 | function | `on_paste_ordinary_script` | `self, confirm: bool=True` |
+| UI / Tk | `ui/kernels/glossary_host_kernel.py` | 706 | function | `on_paste_glossary_response` | `self, script_text: Optional[str]=None, *, source_label: str='Glossary Clipboard', confirm: bool=True, auto_word_wrap: bool=False` |
+| UI / Tk | `ui/kernels/glossary_host_kernel.py` | 840 | function | `_apply_glossary_candidates_atomically` | `self, vres: Any, gen: Any` |
+| UI / Tk | `ui/kernels/glossary_host_kernel.py` | 1002 | function | `_show_paste_preview_and_apply` | `self, script_text: str='', source_label: str='Script Paste', confirm: bool=True, auto_word_wrap: bool=False, _force_ordinary: bool=False, *, parsed_result: Optional[host.ParseResult]=None, start_box_index: Optional[int]=None` |
+| UI / Tk | `ui/kernels/glossary_host_kernel.py` | 1443 | function | `on_paste_cross_box` | `self, confirm: bool=True` |
 | UI / Tk | `ui/kernels/lifecycle_prefs_kernel.py` | 10 | function | `init_mecab_runtime` | `self` |
 | UI / Tk | `ui/kernels/lifecycle_prefs_kernel.py` | 15 | function | `restore_window_state` | `self` |
 | UI / Tk | `ui/kernels/lifecycle_prefs_kernel.py` | 40 | function | `_close_splash_safely` | `self` |
@@ -2691,43 +3062,43 @@
 | UI / Tk | `ui/kernels/lifecycle_prefs_kernel.py` | 112 | function | `report_callback_exception` | `self, exc, val, tb` |
 | UI / Tk | `ui/kernels/lifecycle_prefs_kernel.py` | 122 | function | `_confirm_workspace_close` | `self` |
 | UI / Tk | `ui/kernels/lifecycle_prefs_kernel.py` | 134 | function | `_on_app_exit` | `self` |
-| UI / Tk | `ui/kernels/lifecycle_prefs_kernel.py` | 218 | function | `_teardown_app_resources` | `self` |
-| UI / Tk | `ui/kernels/lifecycle_prefs_kernel.py` | 230 | function | `_close_dialogs_and_hooks` | `self` |
-| UI / Tk | `ui/kernels/lifecycle_prefs_kernel.py` | 279 | function | `_stop_background_work` | `self` |
-| UI / Tk | `ui/kernels/lifecycle_prefs_kernel.py` | 335 | function | `_cancel_pending_jobs` | `self` |
-| UI / Tk | `ui/kernels/lifecycle_prefs_kernel.py` | 417 | function | `_release_tk_resources` | `self` |
-| UI / Tk | `ui/kernels/lifecycle_prefs_kernel.py` | 483 | function | `_on_root_destroy` | `self, event: legacy.tk.Event` |
-| UI / Tk | `ui/kernels/lifecycle_prefs_kernel.py` | 488 | function | `destroy` | `self, app_class: type` |
-| UI / Tk | `ui/kernels/lifecycle_prefs_kernel.py` | 593 | function | `_cleanup_config_tmp_file` | `self, tmp_path: legacy.Path` |
-| UI / Tk | `ui/kernels/lifecycle_prefs_kernel.py` | 623 | function | `_load_user_prefs` | `self` |
-| UI / Tk | `ui/kernels/lifecycle_prefs_kernel.py` | 827 | function | `_migrate_legacy_localhost_url` | `raw_url: str` |
-| UI / Tk | `ui/kernels/lifecycle_prefs_kernel.py` | 851 | function | `_schedule_mecab_poll` | `self` |
-| UI / Tk | `ui/kernels/lifecycle_prefs_kernel.py` | 867 | function | `_poll_mecab_queue` | `self` |
-| UI / Tk | `ui/kernels/lifecycle_prefs_kernel.py` | 902 | function | `_on_mecab_config_committed` | `self` |
-| UI / Tk | `ui/kernels/lifecycle_prefs_kernel.py` | 926 | function | `_save_user_prefs` | `self, silent: bool=False, mtl_config_override: Optional[legacy.MTLConfig]=None, mecab_config_override: Optional[legacy.MecabConfig]=None, glossary_config_override: Optional[legacy.GlossaryConfig]=None, adv_command_editing_override: Optional[bool]=None, story_workflow_updates: Optional[Mapping[str, Any]]=None` |
-| UI / Tk | `ui/kernels/lifecycle_prefs_kernel.py` | 1098 | function | `get_cdn_folder` | `self` |
-| UI / Tk | `ui/kernels/lifecycle_prefs_kernel.py` | 1115 | function | `set_cdn_folder` | `self, folder: Optional[Union[str, legacy.Path]]` |
-| UI / Tk | `ui/kernels/lifecycle_prefs_kernel.py` | 1127 | function | `_maybe_open_first_run_wizard` | `self` |
-| UI / Tk | `ui/kernels/lifecycle_prefs_kernel.py` | 1149 | function | `on_open_setup_wizard` | `self, *, first_run: bool=False, from_options: bool=False` |
-| UI / Tk | `ui/kernels/lifecycle_prefs_kernel.py` | 1183 | function | `_apply_setup_wizard_result` | `self, res: Optional[legacy.SetupWizardResult], *, from_options: bool=False` |
-| UI / Tk | `ui/kernels/lifecycle_prefs_kernel.py` | 1242 | function | `_detect_environment` | `self` |
-| UI / Tk | `ui/kernels/lifecycle_prefs_kernel.py` | 1273 | function | `_on_debug_settings_changed` | `self` |
-| UI / Tk | `ui/kernels/lifecycle_prefs_kernel.py` | 1287 | function | `_on_clear_debug_log_file` | `self` |
-| UI / Tk | `ui/kernels/lifecycle_prefs_kernel.py` | 1293 | function | `_get_monitor_work_area` | `self, x: int, y: int` |
-| UI / Tk | `ui/kernels/lifecycle_prefs_kernel.py` | 1306 | function | `_clear_card_registry` | `self` |
-| UI / Tk | `ui/kernels/lifecycle_prefs_kernel.py` | 1353 | function | `_build_window_title` | `self` |
-| UI / Tk | `ui/kernels/lifecycle_prefs_kernel.py` | 1383 | function | `_refresh_opened_files_list` | `self` |
-| UI / Tk | `ui/kernels/lifecycle_prefs_kernel.py` | 1427 | function | `_on_opened_files_click` | `self, event: legacy.tk.Event` |
-| UI / Tk | `ui/kernels/lifecycle_prefs_kernel.py` | 1449 | function | `_on_opened_files_step` | `self, delta: int` |
-| UI / Tk | `ui/kernels/lifecycle_prefs_kernel.py` | 1490 | function | `_on_opened_files_activate` | `self, _event: Optional[legacy.tk.Event]=None` |
-| UI / Tk | `ui/kernels/lifecycle_prefs_kernel.py` | 1547 | function | `_prune_document_caches` | `self, file_path: Optional[Union[str, legacy.Path]], doc: Optional[Any], extra_uids: Optional[Iterable[Any]]=None` |
-| UI / Tk | `ui/kernels/lifecycle_prefs_kernel.py` | 1640 | function | `_reset_editor_to_empty_state` | `self` |
-| UI / Tk | `ui/kernels/lifecycle_prefs_kernel.py` | 1690 | function | `_confirm_document_close` | `self, key, is_active` |
-| UI / Tk | `ui/kernels/lifecycle_prefs_kernel.py` | 1700 | function | `close_file` | `self, file_path: legacy.Path, *, prepared=False` |
-| UI / Tk | `ui/kernels/lifecycle_prefs_kernel.py` | 1783 | function | `close_others` | `self, keep_path: legacy.Path` |
-| UI / Tk | `ui/kernels/lifecycle_prefs_kernel.py` | 1794 | function | `close_all_unmodified` | `self` |
-| UI / Tk | `ui/kernels/lifecycle_prefs_kernel.py` | 1808 | function | `close_all_files` | `self` |
-| UI / Tk | `ui/kernels/lifecycle_prefs_kernel.py` | 1823 | function | `_close_all_documents_without_prompt` | `self` |
+| UI / Tk | `ui/kernels/lifecycle_prefs_kernel.py` | 215 | function | `_teardown_app_resources` | `self` |
+| UI / Tk | `ui/kernels/lifecycle_prefs_kernel.py` | 227 | function | `_close_dialogs_and_hooks` | `self` |
+| UI / Tk | `ui/kernels/lifecycle_prefs_kernel.py` | 276 | function | `_stop_background_work` | `self` |
+| UI / Tk | `ui/kernels/lifecycle_prefs_kernel.py` | 332 | function | `_cancel_pending_jobs` | `self` |
+| UI / Tk | `ui/kernels/lifecycle_prefs_kernel.py` | 414 | function | `_release_tk_resources` | `self` |
+| UI / Tk | `ui/kernels/lifecycle_prefs_kernel.py` | 480 | function | `_on_root_destroy` | `self, event: legacy.tk.Event` |
+| UI / Tk | `ui/kernels/lifecycle_prefs_kernel.py` | 485 | function | `destroy` | `self, app_class: type` |
+| UI / Tk | `ui/kernels/lifecycle_prefs_kernel.py` | 590 | function | `_cleanup_config_tmp_file` | `self, tmp_path: legacy.Path` |
+| UI / Tk | `ui/kernels/lifecycle_prefs_kernel.py` | 620 | function | `_load_user_prefs` | `self` |
+| UI / Tk | `ui/kernels/lifecycle_prefs_kernel.py` | 832 | function | `_migrate_legacy_localhost_url` | `raw_url: str` |
+| UI / Tk | `ui/kernels/lifecycle_prefs_kernel.py` | 856 | function | `_schedule_mecab_poll` | `self` |
+| UI / Tk | `ui/kernels/lifecycle_prefs_kernel.py` | 872 | function | `_poll_mecab_queue` | `self` |
+| UI / Tk | `ui/kernels/lifecycle_prefs_kernel.py` | 907 | function | `_on_mecab_config_committed` | `self` |
+| UI / Tk | `ui/kernels/lifecycle_prefs_kernel.py` | 931 | function | `_save_user_prefs` | `self, silent: bool=False, mtl_config_override: Optional[legacy.MTLConfig]=None, mecab_config_override: Optional[legacy.MecabConfig]=None, glossary_config_override: Optional[legacy.GlossaryConfig]=None, adv_command_editing_override: Optional[bool]=None, story_workflow_updates: Optional[Mapping[str, Any]]=None` |
+| UI / Tk | `ui/kernels/lifecycle_prefs_kernel.py` | 1103 | function | `get_cdn_folder` | `self` |
+| UI / Tk | `ui/kernels/lifecycle_prefs_kernel.py` | 1120 | function | `set_cdn_folder` | `self, folder: Optional[Union[str, legacy.Path]]` |
+| UI / Tk | `ui/kernels/lifecycle_prefs_kernel.py` | 1132 | function | `_maybe_open_first_run_wizard` | `self` |
+| UI / Tk | `ui/kernels/lifecycle_prefs_kernel.py` | 1154 | function | `on_open_setup_wizard` | `self, *, first_run: bool=False, from_options: bool=False` |
+| UI / Tk | `ui/kernels/lifecycle_prefs_kernel.py` | 1188 | function | `_apply_setup_wizard_result` | `self, res: Optional[legacy.SetupWizardResult], *, from_options: bool=False` |
+| UI / Tk | `ui/kernels/lifecycle_prefs_kernel.py` | 1247 | function | `_detect_environment` | `self` |
+| UI / Tk | `ui/kernels/lifecycle_prefs_kernel.py` | 1278 | function | `_on_debug_settings_changed` | `self` |
+| UI / Tk | `ui/kernels/lifecycle_prefs_kernel.py` | 1292 | function | `_on_clear_debug_log_file` | `self` |
+| UI / Tk | `ui/kernels/lifecycle_prefs_kernel.py` | 1298 | function | `_get_monitor_work_area` | `self, x: int, y: int` |
+| UI / Tk | `ui/kernels/lifecycle_prefs_kernel.py` | 1311 | function | `_clear_card_registry` | `self` |
+| UI / Tk | `ui/kernels/lifecycle_prefs_kernel.py` | 1358 | function | `_build_window_title` | `self` |
+| UI / Tk | `ui/kernels/lifecycle_prefs_kernel.py` | 1388 | function | `_refresh_opened_files_list` | `self` |
+| UI / Tk | `ui/kernels/lifecycle_prefs_kernel.py` | 1432 | function | `_on_opened_files_click` | `self, event: legacy.tk.Event` |
+| UI / Tk | `ui/kernels/lifecycle_prefs_kernel.py` | 1454 | function | `_on_opened_files_step` | `self, delta: int` |
+| UI / Tk | `ui/kernels/lifecycle_prefs_kernel.py` | 1495 | function | `_on_opened_files_activate` | `self, _event: Optional[legacy.tk.Event]=None` |
+| UI / Tk | `ui/kernels/lifecycle_prefs_kernel.py` | 1552 | function | `_prune_document_caches` | `self, file_path: Optional[Union[str, legacy.Path]], doc: Optional[Any], extra_uids: Optional[Iterable[Any]]=None` |
+| UI / Tk | `ui/kernels/lifecycle_prefs_kernel.py` | 1645 | function | `_reset_editor_to_empty_state` | `self` |
+| UI / Tk | `ui/kernels/lifecycle_prefs_kernel.py` | 1695 | function | `_confirm_document_close` | `self, key, is_active` |
+| UI / Tk | `ui/kernels/lifecycle_prefs_kernel.py` | 1705 | function | `close_file` | `self, file_path: legacy.Path, *, prepared=False` |
+| UI / Tk | `ui/kernels/lifecycle_prefs_kernel.py` | 1788 | function | `close_others` | `self, keep_path: legacy.Path` |
+| UI / Tk | `ui/kernels/lifecycle_prefs_kernel.py` | 1799 | function | `close_all_unmodified` | `self` |
+| UI / Tk | `ui/kernels/lifecycle_prefs_kernel.py` | 1813 | function | `close_all_files` | `self` |
+| UI / Tk | `ui/kernels/lifecycle_prefs_kernel.py` | 1828 | function | `_close_all_documents_without_prompt` | `self` |
 | UI / Tk | `ui/kernels/mtl_host_kernel.py` | 10 | function | `_put_queue_cancellable` | `q: host.queue.Queue, item: Any, cancel_event: Optional[host.threading.Event]=None, legacy_flag_getter: Optional[Callable[[], bool]]=None` |
 | UI / Tk | `ui/kernels/mtl_host_kernel.py` | 32 | function | `_hash_mtl_source` | `text: str` |
 | UI / Tk | `ui/kernels/mtl_host_kernel.py` | 37 | function | `compute_stable_lock_key` | `box_ordinal: int, original_jp_text: str` |
@@ -2744,47 +3115,48 @@
 | UI / Tk | `ui/kernels/mtl_host_kernel.py` | 440 | function | `_cancel_mtl_all_batch` | `self` |
 | UI / Tk | `ui/kernels/mtl_host_kernel.py` | 496 | function | `_on_mtl_all_script_apply_selected` | `self` |
 | UI / Tk | `ui/kernels/mtl_host_kernel.py` | 574 | function | `_on_mtl_all_script_translate_all` | `self, *, verified_misses=None` |
-| UI / Tk | `ui/kernels/mtl_host_kernel.py` | 865 | function | `_on_mtl_all_script_apply_all` | `self` |
-| UI / Tk | `ui/kernels/mtl_host_kernel.py` | 952 | function | `on_translate_current_box` | `self` |
-| UI / Tk | `ui/kernels/mtl_host_kernel.py` | 1065 | function | `_poll_mtl_queue` | `self` |
-| UI / Tk | `ui/kernels/mtl_host_kernel.py` | 1228 | function | `on_batch_translate` | `self` |
+| UI / Tk | `ui/kernels/mtl_host_kernel.py` | 879 | function | `_on_mtl_all_script_apply_all` | `self` |
+| UI / Tk | `ui/kernels/mtl_host_kernel.py` | 966 | function | `on_translate_current_box` | `self` |
+| UI / Tk | `ui/kernels/mtl_host_kernel.py` | 1089 | function | `_poll_mtl_queue` | `self` |
+| UI / Tk | `ui/kernels/mtl_host_kernel.py` | 1252 | function | `on_batch_translate` | `self` |
 | UI / Tk | `ui/kernels/persistence_kernel.py` | 11 | function | `_saved_text` | `content, newline` |
 | UI / Tk | `ui/kernels/persistence_kernel.py` | 16 | function | `_invalidate_search_cache_path` | `self, path: Optional[Union[str, legacy.Path]]` |
 | UI / Tk | `ui/kernels/persistence_kernel.py` | 29 | function | `_get_backup_dir` | `self` |
 | UI / Tk | `ui/kernels/persistence_kernel.py` | 40 | function | `_clear_hidden_box0_widgets` | `self` |
 | UI / Tk | `ui/kernels/persistence_kernel.py` | 95 | function | `_expected_widget_owner` | `self, kind: str` |
-| UI / Tk | `ui/kernels/persistence_kernel.py` | 123 | function | `_stamp_widget_owner` | `self, kind: str, owner: Optional[Tuple[Any, Any, str]]` |
-| UI / Tk | `ui/kernels/persistence_kernel.py` | 132 | function | `_clear_widget_owners` | `self, *kinds: str` |
-| UI / Tk | `ui/kernels/persistence_kernel.py` | 142 | function | `_widget_owner_matches` | `self, kind: str` |
-| UI / Tk | `ui/kernels/persistence_kernel.py` | 167 | function | `_flush_active_widget` | `self` |
-| UI / Tk | `ui/kernels/persistence_kernel.py` | 219 | function | `_doc_checkpoint_content` | `doc: Any, plain_text: str=''` |
-| UI / Tk | `ui/kernels/persistence_kernel.py` | 230 | function | `_save_bundle_for_doc` | `self, env: Any, obj: Any, doc: Any, out_path: Union[str, legacy.Path], *, backup_dir: Optional[legacy.Path]=None, expected_source_sha256: Optional[str]=None` |
-| UI / Tk | `ui/kernels/persistence_kernel.py` | 263 | function | `_refresh_entry_source_fingerprint` | `self, entry: Optional[Dict[str, Any]], file_path: legacy.Path` |
-| UI / Tk | `ui/kernels/persistence_kernel.py` | 284 | function | `_get_artificial_box_registry_path` | `self` |
-| UI / Tk | `ui/kernels/persistence_kernel.py` | 289 | function | `_get_file_sha256_safe` | `self, file_path: legacy.Path, entry: Optional[Dict[str, Any]]=None` |
-| UI / Tk | `ui/kernels/persistence_kernel.py` | 305 | function | `_mark_document_dirty` | `self, file_path: Optional[Union[str, legacy.Path]]` |
-| UI / Tk | `ui/kernels/persistence_kernel.py` | 320 | function | `_dirty_state_changed` | `self` |
-| UI / Tk | `ui/kernels/persistence_kernel.py` | 345 | function | `_track_modified_box_uid` | `self, box_or_index: Any` |
-| UI / Tk | `ui/kernels/persistence_kernel.py` | 360 | function | `_sync_modified_uids_from_indices` | `self` |
-| UI / Tk | `ui/kernels/persistence_kernel.py` | 373 | function | `_clearable_xuat_sets` | `result: legacy.BatchSyncResult, meta: Dict[str, Any], extra_uids: Optional[Set[int]]=None` |
-| UI / Tk | `ui/kernels/persistence_kernel.py` | 395 | function | `_sync_active_doc_from_widgets` | `self` |
-| UI / Tk | `ui/kernels/persistence_kernel.py` | 420 | function | `on_save` | `self` |
-| UI / Tk | `ui/kernels/persistence_kernel.py` | 440 | function | `_save_active_document_state` | `self` |
-| UI / Tk | `ui/kernels/persistence_kernel.py` | 481 | function | `_save_document_entry` | `self, path: Union[str, legacy.Path]` |
-| UI / Tk | `ui/kernels/persistence_kernel.py` | 500 | function | `_persist_document_core` | `self, cur_p: legacy.Path, doc_key, entry, *, active: bool, from_widgets: bool` |
-| UI / Tk | `ui/kernels/persistence_kernel.py` | 713 | function | `_active_plain_text` | `self` |
-| UI / Tk | `ui/kernels/persistence_kernel.py` | 722 | function | `_save_box_registry` | `self, cur_p, entry, doc, bundle, saved_fp` |
-| UI / Tk | `ui/kernels/persistence_kernel.py` | 745 | function | `_sync_active_xuat` | `self, doc_key, active_entry, backup_dir, pending_uids, native_only, uncertain` |
-| UI / Tk | `ui/kernels/persistence_kernel.py` | 825 | function | `_sync_entry_xuat` | `self, cur_p, entry, backup_dir, modified_uids` |
-| UI / Tk | `ui/kernels/persistence_kernel.py` | 855 | function | `_has_pending_reload_edits` | `self` |
-| UI / Tk | `ui/kernels/persistence_kernel.py` | 907 | function | `on_reload` | `self` |
-| UI / Tk | `ui/kernels/persistence_kernel.py` | 928 | function | `_restore_bundle_atomic` | `src_bak_path: Union[str, legacy.Path], dst_path: legacy.Path` |
-| UI / Tk | `ui/kernels/persistence_kernel.py` | 959 | function | `_sync_open_bundle_after_disk_restore` | `self, open_k: legacy.Path, fp: legacy.Path, active_k: Optional[legacy.Path]` |
-| UI / Tk | `ui/kernels/persistence_kernel.py` | 1049 | function | `_sync_open_text_after_disk_restore` | `self, open_k: legacy.Path, fp: legacy.Path, text_to_set: str, active_k: Optional[legacy.Path]` |
-| UI / Tk | `ui/kernels/persistence_kernel.py` | 1134 | function | `on_save_project` | `self, save_as: bool=False` |
-| UI / Tk | `ui/kernels/persistence_kernel.py` | 1165 | function | `workspace_session` | `self, ws_path` |
-| UI / Tk | `ui/kernels/persistence_kernel.py` | 1208 | function | `save_project` | `self, workspace_path: Union[str, legacy.Path]` |
-| UI / Tk | `ui/kernels/persistence_kernel.py` | 1243 | function | `on_export_script` | `self, file_path: Optional[Union[str, legacy.Path]]=None` |
+| UI / Tk | `ui/kernels/persistence_kernel.py` | 129 | function | `_stamp_widget_owner` | `self, kind: str, owner: Optional[Tuple[Any, Any, str]]` |
+| UI / Tk | `ui/kernels/persistence_kernel.py` | 143 | function | `_clear_widget_owners` | `self, *kinds: str` |
+| UI / Tk | `ui/kernels/persistence_kernel.py` | 158 | function | `_widget_owner_matches` | `self, kind: str` |
+| UI / Tk | `ui/kernels/persistence_kernel.py` | 178 | function | `_flush_active_widget` | `self` |
+| UI / Tk | `ui/kernels/persistence_kernel.py` | 286 | function | `_doc_checkpoint_content` | `doc: Any, plain_text: str=''` |
+| UI / Tk | `ui/kernels/persistence_kernel.py` | 297 | function | `_save_bundle_for_doc` | `self, env: Any, obj: Any, doc: Any, out_path: Union[str, legacy.Path], *, backup_dir: Optional[legacy.Path]=None, expected_source_sha256: Optional[str]=None` |
+| UI / Tk | `ui/kernels/persistence_kernel.py` | 330 | function | `_refresh_entry_source_fingerprint` | `self, entry: Optional[Dict[str, Any]], file_path: legacy.Path` |
+| UI / Tk | `ui/kernels/persistence_kernel.py` | 351 | function | `_get_artificial_box_registry_path` | `self` |
+| UI / Tk | `ui/kernels/persistence_kernel.py` | 356 | function | `_get_file_sha256_safe` | `self, file_path: legacy.Path, entry: Optional[Dict[str, Any]]=None` |
+| UI / Tk | `ui/kernels/persistence_kernel.py` | 372 | function | `_mark_document_dirty` | `self, file_path: Optional[Union[str, legacy.Path]]` |
+| UI / Tk | `ui/kernels/persistence_kernel.py` | 387 | function | `_dirty_state_changed` | `self` |
+| UI / Tk | `ui/kernels/persistence_kernel.py` | 412 | function | `_track_modified_box_uid` | `self, box_or_index: Any` |
+| UI / Tk | `ui/kernels/persistence_kernel.py` | 427 | function | `_sync_modified_uids_from_indices` | `self` |
+| UI / Tk | `ui/kernels/persistence_kernel.py` | 440 | function | `_clearable_xuat_sets` | `result: legacy.BatchSyncResult, meta: Dict[str, Any], extra_uids: Optional[Set[int]]=None` |
+| UI / Tk | `ui/kernels/persistence_kernel.py` | 462 | function | `_sync_active_doc_from_widgets` | `self` |
+| UI / Tk | `ui/kernels/persistence_kernel.py` | 487 | function | `_resolve_dirty_raw_mode_before_save` | `self, action_label: str='Save'` |
+| UI / Tk | `ui/kernels/persistence_kernel.py` | 523 | function | `on_save` | `self` |
+| UI / Tk | `ui/kernels/persistence_kernel.py` | 545 | function | `_save_active_document_state` | `self` |
+| UI / Tk | `ui/kernels/persistence_kernel.py` | 591 | function | `_save_document_entry` | `self, path: Union[str, legacy.Path]` |
+| UI / Tk | `ui/kernels/persistence_kernel.py` | 610 | function | `_persist_document_core` | `self, cur_p: legacy.Path, doc_key, entry, *, active: bool, from_widgets: bool` |
+| UI / Tk | `ui/kernels/persistence_kernel.py` | 978 | function | `_active_plain_text` | `self` |
+| UI / Tk | `ui/kernels/persistence_kernel.py` | 987 | function | `_save_box_registry` | `self, cur_p, entry, doc, bundle, saved_fp` |
+| UI / Tk | `ui/kernels/persistence_kernel.py` | 1010 | function | `_sync_active_xuat` | `self, doc_key, active_entry, backup_dir, pending_uids, native_only, uncertain` |
+| UI / Tk | `ui/kernels/persistence_kernel.py` | 1090 | function | `_sync_entry_xuat` | `self, cur_p, entry, backup_dir, modified_uids` |
+| UI / Tk | `ui/kernels/persistence_kernel.py` | 1120 | function | `_has_pending_reload_edits` | `self` |
+| UI / Tk | `ui/kernels/persistence_kernel.py` | 1172 | function | `on_reload` | `self` |
+| UI / Tk | `ui/kernels/persistence_kernel.py` | 1193 | function | `_restore_bundle_atomic` | `src_bak_path: Union[str, legacy.Path], dst_path: legacy.Path, *, expected_source_sha256: Optional[str]=None, verify_postimage_sha256: Optional[str]=None` |
+| UI / Tk | `ui/kernels/persistence_kernel.py` | 1243 | function | `_sync_open_bundle_after_disk_restore` | `self, open_k: legacy.Path, fp: legacy.Path, active_k: Optional[legacy.Path]` |
+| UI / Tk | `ui/kernels/persistence_kernel.py` | 1404 | function | `_sync_open_text_after_disk_restore` | `self, open_k: legacy.Path, fp: legacy.Path, text_to_set: str, active_k: Optional[legacy.Path]` |
+| UI / Tk | `ui/kernels/persistence_kernel.py` | 1491 | function | `on_save_project` | `self, save_as: bool=False` |
+| UI / Tk | `ui/kernels/persistence_kernel.py` | 1522 | function | `workspace_session` | `self, ws_path` |
+| UI / Tk | `ui/kernels/persistence_kernel.py` | 1575 | function | `save_project` | `self, workspace_path: Union[str, legacy.Path]` |
+| UI / Tk | `ui/kernels/persistence_kernel.py` | 1611 | function | `on_export_script` | `self, file_path: Optional[Union[str, legacy.Path]]=None` |
 | UI / Tk | `ui/kernels/replace_kernel.py` | 17 | function | `_replace_box_preserving_segments` | `self, doc: Any, box_index: int, matcher: Callable[[str], List[Any]], replace_text: str, is_regex: bool=False, ignore_ws: bool=False, regex_pattern: Optional[host.re.Pattern]=None, count: int=0` |
 | UI / Tk | `ui/kernels/replace_kernel.py` | 93 | function | `on_replace_next` | `self` |
 | UI / Tk | `ui/kernels/replace_kernel.py` | 241 | function | `on_replace_all` | `self` |
@@ -2793,17 +3165,18 @@
 | UI / Tk | `ui/kernels/replace_kernel.py` | 487 | class | `_OpenSnapshot` | `` |
 | UI / Tk | `ui/kernels/replace_kernel.py` | 502 | class | `_ReplacePlan` | `` |
 | UI / Tk | `ui/kernels/replace_kernel.py` | 520 | class | `_ReplaceResult` | `` |
-| UI / Tk | `ui/kernels/replace_kernel.py` | 529 | function | `_enumerate_candidates` | `self, scope` |
-| UI / Tk | `ui/kernels/replace_kernel.py` | 575 | function | `_dirty` | `self, path` |
-| UI / Tk | `ui/kernels/replace_kernel.py` | 580 | function | `_segments` | `box` |
-| UI / Tk | `ui/kernels/replace_kernel.py` | 585 | function | `_snapshot` | `self, path` |
-| UI / Tk | `ui/kernels/replace_kernel.py` | 609 | function | `_story_counts` | `doc, snapshot, matcher, stopped` |
-| UI / Tk | `ui/kernels/replace_kernel.py` | 646 | function | `_scan_replace_all` | `stopped, files, matcher, snapshots, active, label, initial_errors` |
-| UI / Tk | `ui/kernels/replace_kernel.py` | 718 | function | `_preview_summary` | `plan` |
-| UI / Tk | `ui/kernels/replace_kernel.py` | 726 | function | `_confirm_replace_all` | `self, plan: _ReplacePlan, find_text, replace_text` |
-| UI / Tk | `ui/kernels/replace_kernel.py` | 769 | function | `_write_replace_all` | `self, plan: _ReplacePlan, matcher, replace_text, use_regex, ignore_ws` |
-| UI / Tk | `ui/kernels/replace_kernel.py` | 947 | function | `_refresh_replaced_files` | `self, plan: _ReplacePlan, result: _ReplaceResult, find_text, replace_text` |
-| UI / Tk | `ui/kernels/replace_kernel.py` | 1073 | function | `_summarize_replace_all` | `self, plan: _ReplacePlan, result: _ReplaceResult, find_text, replace_text` |
+| UI / Tk | `ui/kernels/replace_kernel.py` | 530 | function | `_canon_digest_key` | `path: Any` |
+| UI / Tk | `ui/kernels/replace_kernel.py` | 539 | function | `_enumerate_candidates` | `self, scope` |
+| UI / Tk | `ui/kernels/replace_kernel.py` | 585 | function | `_dirty` | `self, path` |
+| UI / Tk | `ui/kernels/replace_kernel.py` | 590 | function | `_segments` | `box` |
+| UI / Tk | `ui/kernels/replace_kernel.py` | 595 | function | `_snapshot` | `self, path` |
+| UI / Tk | `ui/kernels/replace_kernel.py` | 619 | function | `_story_counts` | `doc, snapshot, matcher, stopped` |
+| UI / Tk | `ui/kernels/replace_kernel.py` | 656 | function | `_scan_replace_all` | `stopped, files, matcher, snapshots, active, label, initial_errors` |
+| UI / Tk | `ui/kernels/replace_kernel.py` | 728 | function | `_preview_summary` | `plan` |
+| UI / Tk | `ui/kernels/replace_kernel.py` | 736 | function | `_confirm_replace_all` | `self, plan: _ReplacePlan, find_text, replace_text` |
+| UI / Tk | `ui/kernels/replace_kernel.py` | 779 | function | `_write_replace_all` | `self, plan: _ReplacePlan, matcher, replace_text, use_regex, ignore_ws` |
+| UI / Tk | `ui/kernels/replace_kernel.py` | 995 | function | `_refresh_replaced_files` | `self, plan: _ReplacePlan, result: _ReplaceResult, find_text, replace_text` |
+| UI / Tk | `ui/kernels/replace_kernel.py` | 1122 | function | `_summarize_replace_all` | `self, plan: _ReplacePlan, result: _ReplaceResult, find_text, replace_text` |
 | UI / Tk | `ui/kernels/theme_style_kernel.py` | 11 | function | `_apply_windows_title_bar_theme` | `self, window: Any=None` |
 | UI / Tk | `ui/kernels/theme_style_kernel.py` | 20 | function | `_on_toplevel_map_win_chrome` | `self, event: Any` |
 | UI / Tk | `ui/kernels/theme_style_kernel.py` | 34 | function | `get_icon` | `self, name: str, size: Tuple[int, int]=(20, 20), dpi_aware: bool=False` |
@@ -2820,31 +3193,31 @@
 | UI / Tk | `ui/kernels/theme_style_kernel.py` | 100 | function | `_resolve_active_dialogue_font_parts` | `self` |
 | UI / Tk | `ui/kernels/theme_style_kernel.py` | 107 | function | `_get_dialogue_font_tuple` | `self, size: Optional[int]=None, *styles: str` |
 | UI / Tk | `ui/kernels/theme_style_kernel.py` | 121 | function | `_apply_theme_and_fonts_live` | `self, save: bool=True` |
-| UI / Tk | `ui/kernels/theme_style_kernel.py` | 576 | function | `_apply_theme_preset` | `self, preset_name: str` |
-| UI / Tk | `ui/kernels/theme_style_kernel.py` | 592 | function | `_sweep_cstyle_tags` | `self, widget: Optional[legacy.tk.Text]` |
-| UI / Tk | `ui/kernels/theme_style_kernel.py` | 601 | function | `_configure_editor_rich_tags` | `self, widget: legacy.tk.Text, d_fam: str, d_sz: int` |
-| UI / Tk | `ui/kernels/theme_style_kernel.py` | 672 | function | `_apply_styles` | `self` |
-| UI / Tk | `ui/kernels/theme_style_kernel.py` | 1109 | function | `_is_widget_packed` | `w: legacy.tk.Widget` |
-| UI / Tk | `ui/kernels/theme_style_kernel.py` | 1116 | function | `_on_toggle_edit_ribbon` | `self` |
-| UI / Tk | `ui/kernels/theme_style_kernel.py` | 1121 | function | `_on_toggle_line_numbers` | `self` |
-| UI / Tk | `ui/kernels/theme_style_kernel.py` | 1177 | function | `_on_toggle_column_ruler` | `self` |
-| UI / Tk | `ui/kernels/theme_style_kernel.py` | 1213 | function | `_update_gutter_clean` | `self` |
-| UI / Tk | `ui/kernels/theme_style_kernel.py` | 1229 | function | `_highlight_secret_whitespace` | `self, text_widget: legacy.tk.Text` |
-| UI / Tk | `ui/kernels/theme_style_kernel.py` | 1237 | function | `_hide_dialogue_preview_and_restore_editor` | `self` |
-| UI / Tk | `ui/kernels/theme_style_kernel.py` | 1246 | function | `_render_dialogue_preview_frame` | `self, speaker: str, raw_text: str` |
-| UI / Tk | `ui/kernels/theme_style_kernel.py` | 1454 | function | `_get_or_create_compiled_style_tag` | `self, widget: legacy.tk.Text, bold: bool, italic: bool, underline: bool, strike: bool, sub_mode: int, fg_color: Optional[str], font_scale: float=1.0` |
-| UI / Tk | `ui/kernels/theme_style_kernel.py` | 1493 | function | `_insert_compiled_ngui_text` | `self, widget: legacy.tk.Text, insert_pos: str, raw_text: str, base_tags: Tuple[str, ...]=()` |
-| UI / Tk | `ui/kernels/theme_style_kernel.py` | 1629 | function | `_highlight_ngui_tags` | `self` |
-| UI / Tk | `ui/kernels/theme_style_kernel.py` | 1671 | function | `_sync_gd_scroll_bounds` | `self, _event: Optional[legacy.tk.Event]=None` |
-| UI / Tk | `ui/kernels/theme_style_kernel.py` | 1685 | function | `_on_gd_scrollbar` | `self, *args: Any` |
-| UI / Tk | `ui/kernels/theme_style_kernel.py` | 1693 | function | `_on_gd_mousewheel` | `self, event: legacy.tk.Event` |
-| UI / Tk | `ui/kernels/theme_style_kernel.py` | 1716 | function | `_auto_resize_dialogue_box` | `self` |
-| UI / Tk | `ui/kernels/theme_style_kernel.py` | 1736 | function | `_highlight_active_card_header` | `self, active_idx: int` |
-| UI / Tk | `ui/kernels/theme_style_kernel.py` | 1759 | function | `_highlight_ngui_tags_for_widget` | `self, w: legacy.tk.Text` |
-| UI / Tk | `ui/kernels/theme_style_kernel.py` | 1780 | function | `_get_dialogue_measure_font` | `self` |
-| UI / Tk | `ui/kernels/theme_style_kernel.py` | 1803 | function | `_get_ruler_measure_font` | `self` |
-| UI / Tk | `ui/kernels/theme_style_kernel.py` | 1808 | function | `_get_tier_reference_widths` | `self` |
-| UI / Tk | `ui/kernels/theme_style_kernel.py` | 1814 | function | `_get_54d_reference_safe_w` | `self` |
+| UI / Tk | `ui/kernels/theme_style_kernel.py` | 584 | function | `_apply_theme_preset` | `self, preset_name: str` |
+| UI / Tk | `ui/kernels/theme_style_kernel.py` | 600 | function | `_sweep_cstyle_tags` | `self, widget: Optional[legacy.tk.Text]` |
+| UI / Tk | `ui/kernels/theme_style_kernel.py` | 609 | function | `_configure_editor_rich_tags` | `self, widget: legacy.tk.Text, d_fam: str, d_sz: int` |
+| UI / Tk | `ui/kernels/theme_style_kernel.py` | 683 | function | `_apply_styles` | `self` |
+| UI / Tk | `ui/kernels/theme_style_kernel.py` | 1120 | function | `_is_widget_packed` | `w: legacy.tk.Widget` |
+| UI / Tk | `ui/kernels/theme_style_kernel.py` | 1127 | function | `_on_toggle_edit_ribbon` | `self` |
+| UI / Tk | `ui/kernels/theme_style_kernel.py` | 1132 | function | `_on_toggle_line_numbers` | `self` |
+| UI / Tk | `ui/kernels/theme_style_kernel.py` | 1188 | function | `_on_toggle_column_ruler` | `self` |
+| UI / Tk | `ui/kernels/theme_style_kernel.py` | 1224 | function | `_update_gutter_clean` | `self` |
+| UI / Tk | `ui/kernels/theme_style_kernel.py` | 1240 | function | `_highlight_secret_whitespace` | `self, text_widget: legacy.tk.Text` |
+| UI / Tk | `ui/kernels/theme_style_kernel.py` | 1248 | function | `_hide_dialogue_preview_and_restore_editor` | `self` |
+| UI / Tk | `ui/kernels/theme_style_kernel.py` | 1257 | function | `_render_dialogue_preview_frame` | `self, speaker: str, raw_text: str` |
+| UI / Tk | `ui/kernels/theme_style_kernel.py` | 1467 | function | `_get_or_create_compiled_style_tag` | `self, widget: legacy.tk.Text, bold: bool, italic: bool, underline: bool, strike: bool, sub_mode: int, fg_color: Optional[str], font_scale: float=1.0` |
+| UI / Tk | `ui/kernels/theme_style_kernel.py` | 1506 | function | `_insert_compiled_ngui_text` | `self, widget: legacy.tk.Text, insert_pos: str, raw_text: str, base_tags: Tuple[str, ...]=()` |
+| UI / Tk | `ui/kernels/theme_style_kernel.py` | 1545 | function | `_highlight_ngui_tags` | `self` |
+| UI / Tk | `ui/kernels/theme_style_kernel.py` | 1587 | function | `_sync_gd_scroll_bounds` | `self, _event: Optional[legacy.tk.Event]=None` |
+| UI / Tk | `ui/kernels/theme_style_kernel.py` | 1601 | function | `_on_gd_scrollbar` | `self, *args: Any` |
+| UI / Tk | `ui/kernels/theme_style_kernel.py` | 1609 | function | `_on_gd_mousewheel` | `self, event: legacy.tk.Event` |
+| UI / Tk | `ui/kernels/theme_style_kernel.py` | 1632 | function | `_auto_resize_dialogue_box` | `self` |
+| UI / Tk | `ui/kernels/theme_style_kernel.py` | 1652 | function | `_highlight_active_card_header` | `self, active_idx: int` |
+| UI / Tk | `ui/kernels/theme_style_kernel.py` | 1675 | function | `_highlight_ngui_tags_for_widget` | `self, w: legacy.tk.Text` |
+| UI / Tk | `ui/kernels/theme_style_kernel.py` | 1696 | function | `_get_dialogue_measure_font` | `self` |
+| UI / Tk | `ui/kernels/theme_style_kernel.py` | 1719 | function | `_get_ruler_measure_font` | `self` |
+| UI / Tk | `ui/kernels/theme_style_kernel.py` | 1724 | function | `_get_tier_reference_widths` | `self` |
+| UI / Tk | `ui/kernels/theme_style_kernel.py` | 1730 | function | `_get_54d_reference_safe_w` | `self` |
 | UI / Tk | `ui/kernels/tier2_kernel.py` | 20 | class | `EnrollmentRequired` | `` |
 | UI / Tk | `ui/kernels/tier2_kernel.py` | 25 | class | `Session` | `` |
 | UI / Tk | `ui/kernels/tier2_kernel.py` | 42 | function | `_verify` | `key, signature, raw` |
@@ -2866,45 +3239,56 @@
 | UI / Tk | `ui/kernels/tier2_kernel.py` | 268 | function | `finish` | `app, entry, doc, pending, saved_fp, writer` |
 | UI / Tk | `ui/kernels/tier2_kernel.py` | 310 | function | `original_snapshot` | `snapshot, source` |
 | UI / Tk | `ui/kernels/tier2_kernel.py` | 315 | function | `original_for_index` | `app, index` |
-| UI / Tk | `ui/kernels/undo_kernel.py` | 11 | function | `_record_saved_checkpoint` | `self, file_path: Optional[Union[str, host.Path]], doc: Optional[Any], plain_text: str=''` |
-| UI / Tk | `ui/kernels/undo_kernel.py` | 35 | function | `_evaluate_checkpoints_for_op` | `self, op: Any` |
-| UI / Tk | `ui/kernels/undo_kernel.py` | 132 | function | `_confirm_closed_files_for_op` | `self, op: Any, is_undo: bool=True` |
-| UI / Tk | `ui/kernels/undo_kernel.py` | 173 | function | `_restore_failed_undo_op` | `self, cur_fp: Optional[str], op: Any, was_undo: bool` |
-| UI / Tk | `ui/kernels/undo_kernel.py` | 192 | function | `_should_sync_clean_view_after_history` | `self` |
-| UI / Tk | `ui/kernels/undo_kernel.py` | 205 | function | `_after_undo_redo_jump` | `self, prev_target: int` |
-| UI / Tk | `ui/kernels/undo_kernel.py` | 243 | function | `on_undo` | `self` |
-| UI / Tk | `ui/kernels/undo_kernel.py` | 356 | function | `on_redo` | `self` |
-| UI / Tk | `ui/kernels/undo_kernel.py` | 469 | function | `_ensure_delta_target_active` | `self, target_file: Optional[host.Path]` |
-| UI / Tk | `ui/kernels/undo_kernel.py` | 491 | function | `_apply_delta` | `self, delta: Any, reverse: bool=False, refresh_ui: bool=True` |
-| UI / Tk | `ui/kernels/undo_kernel.py` | 537 | function | `_apply_native_adv_delta` | `self, delta, reverse, refresh_ui` |
-| UI / Tk | `ui/kernels/undo_kernel.py` | 584 | function | `_apply_subtitle_delta` | `self, delta, reverse, refresh_ui` |
-| UI / Tk | `ui/kernels/undo_kernel.py` | 595 | function | `_apply_box_edit_delta` | `self, delta, reverse, refresh_ui` |
-| UI / Tk | `ui/kernels/undo_kernel.py` | 654 | function | `_apply_metadata_delta` | `self, delta, reverse, refresh_ui` |
-| UI / Tk | `ui/kernels/undo_kernel.py` | 673 | function | `_apply_document_records_delta` | `self, delta, reverse, refresh_ui` |
-| UI / Tk | `ui/kernels/undo_kernel.py` | 758 | function | `_apply_box_snapshot_replace_delta` | `self, delta, reverse, refresh_ui` |
-| UI / Tk | `ui/kernels/undo_kernel.py` | 806 | function | `_apply_box_structural_delta` | `self, delta, reverse, refresh_ui` |
-| UI / Tk | `ui/kernels/undo_kernel.py` | 944 | function | `_apply_plain_text_delta` | `self, delta, reverse, refresh_ui` |
-| UI / Tk | `ui/kernels/undo_kernel.py` | 961 | function | `_apply_bulk_file_delta` | `self, delta, reverse, refresh_ui` |
-| UI / Tk | `ui/kernels/word_wrap_kernel.py` | 10 | function | `_get_word_wrap_params` | `self` |
-| UI / Tk | `ui/kernels/word_wrap_kernel.py` | 17 | function | `apply_auto_word_wrap` | `self, scope: str='all', reflow_existing_breaks: bool=False, *, allow_tier2_tolerance: bool=False, auto_insert_boxes: bool=False` |
-| UI / Tk | `ui/kernels/word_wrap_kernel.py` | 393 | function | `revert_auto_word_wrap` | `self, scope: str='all', *, merge_continuations: bool=True, preserve_blank_paragraphs: bool=True` |
-| UI / Tk | `ui/kernels/word_wrap_kernel.py` | 771 | function | `on_open_auto_word_wrap` | `self` |
-| UI / Tk | `ui/kernels/xuat_host_kernel.py` | 10 | function | `_build_xuat_batch_targets` | `self, doc: Any, boxes_or_indices: Iterable[Any], orig_jp_map: Dict[int, str]` |
-| UI / Tk | `ui/kernels/xuat_host_kernel.py` | 86 | function | `_sync_modified_boxes_to_xuat` | `self, doc: Any, boxes_or_indices: Iterable[Any], orig_jp_map: Dict[int, str], backup_dir: Optional[host.Path]=None` |
-| UI / Tk | `ui/kernels/xuat_host_kernel.py` | 225 | function | `_xuat_candidates` | `self` |
-| UI / Tk | `ui/kernels/xuat_host_kernel.py` | 231 | function | `_get_xuat_index_roots` | `self` |
-| UI / Tk | `ui/kernels/xuat_host_kernel.py` | 235 | function | `_cache_sources` | `self, include_disabled=False` |
-| UI / Tk | `ui/kernels/xuat_host_kernel.py` | 244 | function | `_supersede_xuat_build` | `self` |
-| UI / Tk | `ui/kernels/xuat_host_kernel.py` | 264 | function | `_publish_xuat` | `self, snapshot, *, unavailable` |
-| UI / Tk | `ui/kernels/xuat_host_kernel.py` | 289 | function | `_refresh_xuat_index_async` | `self, on_ready: Optional[Callable[[Optional[host.XuatIndex], Optional[str]], None]]=None, show_progress: bool=True, on_superseded: Optional[Callable[[], None]]=None` |
-| UI / Tk | `ui/kernels/xuat_host_kernel.py` | 361 | function | `_poll_xuat_index_queue` | `self` |
-| UI / Tk | `ui/kernels/xuat_host_kernel.py` | 486 | function | `_get_or_build_xuat_index` | `self, force_rebuild: bool=False` |
-| UI / Tk | `ui/kernels/xuat_host_kernel.py` | 498 | function | `on_import_from_xuat` | `self, xuat_index: Optional[host.XuatIndex]=None` |
-| UI / Tk | `ui/kernels/xuat_host_kernel.py` | 524 | function | `_get_xuat_archive_dir` | `self` |
-| UI / Tk | `ui/kernels/xuat_host_kernel.py` | 532 | function | `_on_toggle_xuat_safety_backup` | `self` |
-| UI / Tk | `ui/kernels/xuat_host_kernel.py` | 563 | function | `_on_xuat_cleanup_settings_dialog` | `self` |
-| UI / Tk | `ui/kernels/xuat_host_kernel.py` | 579 | function | `_close_existing_xuat_cleanup_dialog` | `self` |
-| UI / Tk | `ui/kernels/xuat_host_kernel.py` | 626 | function | `on_clean_archive_xuat` | `self, xuat_index: Optional[host.XuatIndex]=None` |
+| UI / Tk | `ui/kernels/undo_kernel.py` | 13 | class | `_IncompleteCompensationError` | `` |
+| UI / Tk | `ui/kernels/undo_kernel.py` | 16 | method | `_IncompleteCompensationError.__init__` | `self, message: str, affected_paths: Optional[List[Any]]=None` |
+| UI / Tk | `ui/kernels/undo_kernel.py` | 21 | class | `_BulkReplayRolledBackError` | `` |
+| UI / Tk | `ui/kernels/undo_kernel.py` | 25 | function | `_canon_path_key` | `path: Any` |
+| UI / Tk | `ui/kernels/undo_kernel.py` | 33 | function | `_record_saved_checkpoint` | `self, file_path: Optional[Union[str, host.Path]], doc: Optional[Any], plain_text: str=''` |
+| UI / Tk | `ui/kernels/undo_kernel.py` | 61 | function | `_evaluate_checkpoints_for_op` | `self, op: Any` |
+| UI / Tk | `ui/kernels/undo_kernel.py` | 166 | function | `_confirm_closed_files_for_op` | `self, op: Any, is_undo: bool=True` |
+| UI / Tk | `ui/kernels/undo_kernel.py` | 207 | function | `_restore_failed_undo_op` | `self, cur_fp: Optional[str], op: Any, was_undo: bool` |
+| UI / Tk | `ui/kernels/undo_kernel.py` | 226 | function | `_should_sync_clean_view_after_history` | `self` |
+| UI / Tk | `ui/kernels/undo_kernel.py` | 239 | function | `_after_undo_redo_jump` | `self, prev_target: int` |
+| UI / Tk | `ui/kernels/undo_kernel.py` | 277 | function | `_flush_before_history_op` | `self` |
+| UI / Tk | `ui/kernels/undo_kernel.py` | 307 | function | `_collect_op_paths` | `self, op: Any, cur_fp: Optional[str]` |
+| UI / Tk | `ui/kernels/undo_kernel.py` | 334 | function | `_quarantine_incomplete_op` | `self, cur_fp: Optional[str], op: Any, affected_paths: Optional[List[Any]]=None` |
+| UI / Tk | `ui/kernels/undo_kernel.py` | 384 | function | `_run_history_step` | `self, *, is_undo: bool` |
+| UI / Tk | `ui/kernels/undo_kernel.py` | 546 | function | `on_undo` | `self` |
+| UI / Tk | `ui/kernels/undo_kernel.py` | 551 | function | `on_redo` | `self` |
+| UI / Tk | `ui/kernels/undo_kernel.py` | 556 | function | `_ensure_delta_target_active` | `self, target_file: Optional[host.Path]` |
+| UI / Tk | `ui/kernels/undo_kernel.py` | 578 | function | `_apply_delta` | `self, delta: Any, reverse: bool=False, refresh_ui: bool=True` |
+| UI / Tk | `ui/kernels/undo_kernel.py` | 624 | function | `_apply_native_adv_delta` | `self, delta, reverse, refresh_ui` |
+| UI / Tk | `ui/kernels/undo_kernel.py` | 671 | function | `_apply_subtitle_delta` | `self, delta, reverse, refresh_ui` |
+| UI / Tk | `ui/kernels/undo_kernel.py` | 682 | function | `_apply_box_edit_delta` | `self, delta, reverse, refresh_ui` |
+| UI / Tk | `ui/kernels/undo_kernel.py` | 741 | function | `_apply_metadata_delta` | `self, delta, reverse, refresh_ui` |
+| UI / Tk | `ui/kernels/undo_kernel.py` | 760 | function | `_capture_doc_replay_state` | `self, target_p: Optional[host.Path]` |
+| UI / Tk | `ui/kernels/undo_kernel.py` | 830 | function | `_restore_doc_replay_state` | `self, snap: Dict[str, Any], cause: Exception` |
+| UI / Tk | `ui/kernels/undo_kernel.py` | 917 | function | `_apply_document_records_delta` | `self, delta, reverse, refresh_ui` |
+| UI / Tk | `ui/kernels/undo_kernel.py` | 995 | function | `_apply_box_snapshot_replace_delta` | `self, delta, reverse, refresh_ui` |
+| UI / Tk | `ui/kernels/undo_kernel.py` | 1048 | function | `_apply_box_structural_delta` | `self, delta, reverse, refresh_ui` |
+| UI / Tk | `ui/kernels/undo_kernel.py` | 1147 | function | `_apply_plain_text_delta` | `self, delta, reverse, refresh_ui` |
+| UI / Tk | `ui/kernels/undo_kernel.py` | 1164 | function | `_call_restore_bundle_checked` | `self, src_bak: Any, dst_path: host.Path, *, expected_source_sha256: str, expected_post_sha256: str` |
+| UI / Tk | `ui/kernels/undo_kernel.py` | 1214 | function | `_apply_bulk_file_delta` | `self, delta, reverse, refresh_ui` |
+| UI / Tk | `ui/kernels/word_wrap_kernel.py` | 11 | function | `_get_word_wrap_params` | `self` |
+| UI / Tk | `ui/kernels/word_wrap_kernel.py` | 18 | function | `apply_auto_word_wrap` | `self, scope: str='all', reflow_existing_breaks: bool=False, *, allow_tier2_tolerance: bool=False, auto_insert_boxes: bool=False` |
+| UI / Tk | `ui/kernels/word_wrap_kernel.py` | 394 | function | `revert_auto_word_wrap` | `self, scope: str='all', *, merge_continuations: bool=True, preserve_blank_paragraphs: bool=True` |
+| UI / Tk | `ui/kernels/word_wrap_kernel.py` | 783 | function | `on_open_auto_word_wrap` | `self` |
+| UI / Tk | `ui/kernels/xuat_host_kernel.py` | 11 | function | `_build_xuat_batch_targets` | `self, doc: Any, boxes_or_indices: Iterable[Any], orig_jp_map: Dict[int, str]` |
+| UI / Tk | `ui/kernels/xuat_host_kernel.py` | 87 | function | `_sync_modified_boxes_to_xuat` | `self, doc: Any, boxes_or_indices: Iterable[Any], orig_jp_map: Dict[int, str], backup_dir: Optional[host.Path]=None` |
+| UI / Tk | `ui/kernels/xuat_host_kernel.py` | 238 | function | `_xuat_candidates` | `self` |
+| UI / Tk | `ui/kernels/xuat_host_kernel.py` | 244 | function | `_get_xuat_index_roots` | `self` |
+| UI / Tk | `ui/kernels/xuat_host_kernel.py` | 248 | function | `_cache_sources` | `self, include_disabled=False` |
+| UI / Tk | `ui/kernels/xuat_host_kernel.py` | 257 | function | `_supersede_xuat_build` | `self` |
+| UI / Tk | `ui/kernels/xuat_host_kernel.py` | 288 | function | `_publish_xuat` | `self, snapshot, *, unavailable=CacheState.FAILED` |
+| UI / Tk | `ui/kernels/xuat_host_kernel.py` | 313 | function | `_refresh_xuat_index_async` | `self, on_ready: Optional[Callable[[Optional[host.XuatIndex], Optional[str]], None]]=None, show_progress: bool=True, on_superseded: Optional[Callable[[], None]]=None` |
+| UI / Tk | `ui/kernels/xuat_host_kernel.py` | 386 | function | `_poll_xuat_index_queue` | `self` |
+| UI / Tk | `ui/kernels/xuat_host_kernel.py` | 515 | function | `_get_or_build_xuat_index` | `self, force_rebuild: bool=False` |
+| UI / Tk | `ui/kernels/xuat_host_kernel.py` | 527 | function | `on_import_from_xuat` | `self, xuat_index: Optional[host.XuatIndex]=None` |
+| UI / Tk | `ui/kernels/xuat_host_kernel.py` | 553 | function | `_get_xuat_archive_dir` | `self` |
+| UI / Tk | `ui/kernels/xuat_host_kernel.py` | 561 | function | `_on_toggle_xuat_safety_backup` | `self` |
+| UI / Tk | `ui/kernels/xuat_host_kernel.py` | 592 | function | `_on_xuat_cleanup_settings_dialog` | `self` |
+| UI / Tk | `ui/kernels/xuat_host_kernel.py` | 608 | function | `_close_existing_xuat_cleanup_dialog` | `self` |
+| UI / Tk | `ui/kernels/xuat_host_kernel.py` | 655 | function | `on_clean_archive_xuat` | `self, xuat_index: Optional[host.XuatIndex]=None` |
 | UI / Tk | `ui/legacy_seam.py` | 17 | function | `_get_legacy_host_module` | `` |
 | UI / Tk | `ui/legacy_seam.py` | 41 | function | `resolve_legacy_symbol` | `name: str, fallback: Any` |
 | UI / Tk | `ui/legacy_seam.py` | 49 | function | `resolve_legacy_callable` | `name: str, fallback: Callable[..., Any]` |
@@ -2930,18 +3314,19 @@
 | UI / Tk | `ui/live_preview.py` | 229 | function | `_sync_preview_tooltip` | `app, eff_mode: str, reason: Optional[str]` |
 | UI / Tk | `ui/live_preview.py` | 256 | function | `_ensure_clean_editor_packed` | `app` |
 | UI / Tk | `ui/live_preview.py` | 261 | function | `_ensure_txt_dialogue_editable` | `app, *, stamp_owner: bool=False` |
-| UI / Tk | `ui/live_preview.py` | 286 | function | `render_now` | `app` |
-| UI / Tk | `ui/live_preview.py` | 305 | function | `hide_story_preview` | `app` |
-| UI / Tk | `ui/live_preview.py` | 331 | function | `_restore_focus_after_legacy_exit` | `app` |
-| UI / Tk | `ui/live_preview.py` | 360 | function | `sync_split` | `app, *, render: bool=True` |
-| UI / Tk | `ui/live_preview.py` | 468 | function | `set_preview_mode` | `app, mode: str, *, render: bool=True` |
-| UI / Tk | `ui/live_preview.py` | 475 | function | `cycle_preview_mode` | `app` |
-| UI / Tk | `ui/live_preview.py` | 489 | function | `schedule` | `app` |
-| UI / Tk | `ui/live_preview.py` | 513 | function | `on_viewport_configure` | `app` |
-| UI / Tk | `ui/live_preview.py` | 520 | function | `on_dialogue_content_changed` | `app, *, immediate: bool=False` |
-| UI / Tk | `ui/live_preview.py` | 542 | function | `refresh_mecab` | `app` |
-| UI / Tk | `ui/live_preview.py` | 548 | function | `preview_tokens` | `app, text` |
-| UI / Tk | `ui/live_preview.py` | 589 | function | `install_box_wheel` | `app` |
+| UI / Tk | `ui/live_preview.py` | 291 | function | `render_now` | `app` |
+| UI / Tk | `ui/live_preview.py` | 310 | function | `hide_story_preview` | `app` |
+| UI / Tk | `ui/live_preview.py` | 336 | function | `_restore_focus_after_legacy_exit` | `app` |
+| UI / Tk | `ui/live_preview.py` | 365 | function | `sync_split` | `app, *, render: bool=True` |
+| UI / Tk | `ui/live_preview.py` | 473 | function | `set_preview_mode` | `app, mode: str, *, render: bool=True` |
+| UI / Tk | `ui/live_preview.py` | 480 | function | `cycle_preview_mode` | `app` |
+| UI / Tk | `ui/live_preview.py` | 492 | function | `schedule` | `app` |
+| UI / Tk | `ui/live_preview.py` | 516 | function | `on_viewport_configure` | `app` |
+| UI / Tk | `ui/live_preview.py` | 523 | function | `on_dialogue_focus_out` | `app` |
+| UI / Tk | `ui/live_preview.py` | 543 | function | `on_dialogue_content_changed` | `app, *, immediate: bool=False` |
+| UI / Tk | `ui/live_preview.py` | 565 | function | `refresh_mecab` | `app` |
+| UI / Tk | `ui/live_preview.py` | 571 | function | `preview_tokens` | `app, text` |
+| UI / Tk | `ui/live_preview.py` | 612 | function | `install_box_wheel` | `app` |
 | UI / Tk | `ui/mixins/all_script_view.py` | 27 | function | `_compute_as_selectable_order` | `doc: Any` |
 | UI / Tk | `ui/mixins/all_script_view.py` | 40 | function | `_compute_as_shift_selection` | `order: List[int], current_selected: Set[int], anchor: Optional[int], target: int, prev_shift_range: Optional[Set[int]]=None` |
 | UI / Tk | `ui/mixins/all_script_view.py` | 68 | function | `_format_box0_meta_header` | `title: Any, subtitle: Any` |
@@ -2958,64 +3343,65 @@
 | UI / Tk | `ui/mixins/all_script_view.py` | 399 | method | `_AllScriptPoolCard._cleanup_card` | `self` |
 | UI / Tk | `ui/mixins/all_script_view.py` | 417 | class | `_AllScriptBox0Card` | `` |
 | UI / Tk | `ui/mixins/all_script_view.py` | 420 | method | `_AllScriptBox0Card.__init__` | `self, master: tk.Misc, app: 'MisoraApp'` |
-| UI / Tk | `ui/mixins/all_script_view.py` | 582 | method | `_AllScriptBox0Card._on_card_destroy` | `self, event: Any=None` |
-| UI / Tk | `ui/mixins/all_script_view.py` | 587 | method | `_AllScriptBox0Card._cleanup_card` | `self` |
-| UI / Tk | `ui/mixins/all_script_view.py` | 604 | class | `AllScriptViewMixin` | `` |
-| UI / Tk | `ui/mixins/all_script_view.py` | 607 | method | `AllScriptViewMixin._sync_continuous_gutter_scroll` | `self, *args` |
-| UI / Tk | `ui/mixins/all_script_view.py` | 615 | method | `AllScriptViewMixin._on_continuous_vscroll` | `self, *args` |
-| UI / Tk | `ui/mixins/all_script_view.py` | 624 | method | `AllScriptViewMixin._on_toggle_continuous_view` | `self` |
-| UI / Tk | `ui/mixins/all_script_view.py` | 694 | method | `AllScriptViewMixin._toggle_continuous_shortcut` | `self` |
-| UI / Tk | `ui/mixins/all_script_view.py` | 698 | method | `AllScriptViewMixin._on_cont_mousewheel` | `self, event` |
-| UI / Tk | `ui/mixins/all_script_view.py` | 706 | method | `AllScriptViewMixin._resize_cont_canvas` | `self, width: int` |
-| UI / Tk | `ui/mixins/all_script_view.py` | 715 | method | `AllScriptViewMixin._on_toggle_select_box_mode` | `self` |
-| UI / Tk | `ui/mixins/all_script_view.py` | 735 | method | `AllScriptViewMixin._update_select_all_boxes_ui` | `self` |
-| UI / Tk | `ui/mixins/all_script_view.py` | 743 | method | `AllScriptViewMixin._on_select_all_boxes` | `self` |
-| UI / Tk | `ui/mixins/all_script_view.py` | 768 | method | `AllScriptViewMixin._on_deselect_all_boxes` | `self` |
-| UI / Tk | `ui/mixins/all_script_view.py` | 784 | method | `AllScriptViewMixin._update_dialogue_select_box_ui` | `self` |
-| UI / Tk | `ui/mixins/all_script_view.py` | 816 | method | `AllScriptViewMixin._on_dialogue_box_sel_toggle` | `self` |
-| UI / Tk | `ui/mixins/all_script_view.py` | 839 | method | `AllScriptViewMixin._get_as_viewport_size` | `self` |
-| UI / Tk | `ui/mixins/all_script_view.py` | 860 | method | `AllScriptViewMixin._compute_as_card_metrics` | `self` |
-| UI / Tk | `ui/mixins/all_script_view.py` | 878 | method | `AllScriptViewMixin._ensure_as_pool_capacity` | `self, viewport_h: int` |
-| UI / Tk | `ui/mixins/all_script_view.py` | 910 | method | `AllScriptViewMixin._recompute_as_pool_for_height` | `self, viewport_h: int` |
-| UI / Tk | `ui/mixins/all_script_view.py` | 916 | method | `AllScriptViewMixin._on_as_viewport_resized` | `self, width: int, height: int` |
-| UI / Tk | `ui/mixins/all_script_view.py` | 945 | method | `AllScriptViewMixin._recompute_as_box0_height` | `self, card_w: int` |
-| UI / Tk | `ui/mixins/all_script_view.py` | 1016 | method | `AllScriptViewMixin._rebuild_as_slots` | `self, card_w: int` |
-| UI / Tk | `ui/mixins/all_script_view.py` | 1040 | method | `AllScriptViewMixin._ensure_as_box0_card` | `self` |
-| UI / Tk | `ui/mixins/all_script_view.py` | 1048 | method | `AllScriptViewMixin._bind_as_box0_card` | `self` |
-| UI / Tk | `ui/mixins/all_script_view.py` | 1150 | method | `AllScriptViewMixin._apply_as_card_visual_state` | `self, card: _AllScriptPoolCard, is_active: bool` |
-| UI / Tk | `ui/mixins/all_script_view.py` | 1236 | method | `AllScriptViewMixin._patch_as_card_header` | `self, card: _AllScriptPoolCard, box_idx: int` |
-| UI / Tk | `ui/mixins/all_script_view.py` | 1278 | method | `AllScriptViewMixin._populate_as_card_body` | `self, card: _AllScriptPoolCard, box_idx: int` |
-| UI / Tk | `ui/mixins/all_script_view.py` | 1340 | method | `AllScriptViewMixin._bind_as_pool_card` | `self, card: _AllScriptPoolCard, box_idx: int` |
-| UI / Tk | `ui/mixins/all_script_view.py` | 1365 | method | `AllScriptViewMixin._patch_as_visible_card_body` | `self, box_idx: int` |
-| UI / Tk | `ui/mixins/all_script_view.py` | 1373 | method | `AllScriptViewMixin._patch_as_visible_card_header` | `self, box_idx: int` |
-| UI / Tk | `ui/mixins/all_script_view.py` | 1380 | method | `AllScriptViewMixin._refresh_as_visible_selection_slots` | `self` |
-| UI / Tk | `ui/mixins/all_script_view.py` | 1388 | method | `AllScriptViewMixin._sync_as_active_highlight` | `self, force_box0: bool=False` |
-| UI / Tk | `ui/mixins/all_script_view.py` | 1407 | method | `AllScriptViewMixin._set_as_active_card` | `self, old_idx: Optional[int], new_idx: int` |
-| UI / Tk | `ui/mixins/all_script_view.py` | 1411 | method | `AllScriptViewMixin._update_as_scrollbar_thumb` | `self, viewport_h: int` |
-| UI / Tk | `ui/mixins/all_script_view.py` | 1422 | method | `AllScriptViewMixin._layout_as_visible_cards` | `self, viewport_w_override: Optional[int]=None, viewport_h_override: Optional[int]=None, force_rebind: bool=False` |
-| UI / Tk | `ui/mixins/all_script_view.py` | 1551 | method | `AllScriptViewMixin._on_as_scrollbar` | `self, *args: Any` |
-| UI / Tk | `ui/mixins/all_script_view.py` | 1571 | method | `AllScriptViewMixin._on_as_mousewheel` | `self, event: tk.Event` |
-| UI / Tk | `ui/mixins/all_script_view.py` | 1587 | method | `AllScriptViewMixin._on_as_card_shift_mousewheel` | `self, event: tk.Event, card: _AllScriptPoolCard` |
-| UI / Tk | `ui/mixins/all_script_view.py` | 1595 | method | `AllScriptViewMixin._on_as_card_key_scroll` | `self, card: _AllScriptPoolCard, direction: str` |
-| UI / Tk | `ui/mixins/all_script_view.py` | 1627 | method | `AllScriptViewMixin._on_as_card_sel_click` | `self, card: _AllScriptPoolCard, event: Optional[tk.Event]=None` |
-| UI / Tk | `ui/mixins/all_script_view.py` | 1655 | method | `AllScriptViewMixin._on_as_card_lock_click` | `self, card: _AllScriptPoolCard` |
-| UI / Tk | `ui/mixins/all_script_view.py` | 1663 | method | `AllScriptViewMixin._on_as_box0_sel_click` | `self, event: Optional[tk.Event]=None` |
-| UI / Tk | `ui/mixins/all_script_view.py` | 1686 | method | `AllScriptViewMixin._on_as_box0_click` | `self, event: Optional[tk.Event]=None` |
-| UI / Tk | `ui/mixins/all_script_view.py` | 1714 | method | `AllScriptViewMixin._on_as_box0_double_click` | `self` |
-| UI / Tk | `ui/mixins/all_script_view.py` | 1722 | method | `AllScriptViewMixin._on_as_card_click` | `self, card: _AllScriptPoolCard, event: Optional[tk.Event]=None` |
-| UI / Tk | `ui/mixins/all_script_view.py` | 1763 | method | `AllScriptViewMixin._on_as_card_double_click` | `self, card: _AllScriptPoolCard` |
-| UI / Tk | `ui/mixins/all_script_view.py` | 1773 | method | `AllScriptViewMixin._render_continuous_view` | `self` |
-| UI / Tk | `ui/mixins/all_script_view.py` | 1863 | method | `AllScriptViewMixin._focus_continuous_box` | `self, box_idx: int, move_cursor: bool=True, char_offset: int=0, explicit_span: Optional[Tuple[int, int]]=None` |
-| UI / Tk | `ui/mixins/all_script_view.py` | 1928 | method | `AllScriptViewMixin._find_continuous_box_at_index` | `self, tk_index: str` |
-| UI / Tk | `ui/mixins/all_script_view.py` | 1934 | method | `AllScriptViewMixin._nearest_continuous_box_to_index` | `self, tk_index: str` |
-| UI / Tk | `ui/mixins/all_script_view.py` | 1938 | method | `AllScriptViewMixin._on_continuous_cursor_moved` | `self, event: Optional[tk.Event]=None` |
-| UI / Tk | `ui/mixins/all_script_view.py` | 1941 | method | `AllScriptViewMixin._on_continuous_key_guard` | `self, event: tk.Event` |
-| UI / Tk | `ui/mixins/all_script_view.py` | 1944 | method | `AllScriptViewMixin._on_continuous_copy` | `self, _event: Optional[tk.Event]=None` |
-| UI / Tk | `ui/mixins/all_script_view.py` | 1947 | method | `AllScriptViewMixin._on_continuous_paste_guard` | `self, _event: tk.Event` |
-| UI / Tk | `ui/mixins/all_script_view.py` | 1950 | method | `AllScriptViewMixin._on_continuous_cut_guard` | `self, _event: tk.Event` |
-| UI / Tk | `ui/mixins/all_script_view.py` | 1953 | method | `AllScriptViewMixin._on_continuous_key_release` | `self, _event: tk.Event` |
-| UI / Tk | `ui/mixins/all_script_view.py` | 1956 | method | `AllScriptViewMixin._sync_continuous_box_from_widget` | `self` |
-| UI / Tk | `ui/mixins/all_script_view.py` | 1959 | method | `AllScriptViewMixin._highlight_continuous_matches` | `self` |
+| UI / Tk | `ui/mixins/all_script_view.py` | 583 | method | `_AllScriptBox0Card._on_card_destroy` | `self, event: Any=None` |
+| UI / Tk | `ui/mixins/all_script_view.py` | 588 | method | `_AllScriptBox0Card._cleanup_card` | `self` |
+| UI / Tk | `ui/mixins/all_script_view.py` | 605 | class | `AllScriptViewMixin` | `` |
+| UI / Tk | `ui/mixins/all_script_view.py` | 608 | method | `AllScriptViewMixin._sync_continuous_gutter_scroll` | `self, *args` |
+| UI / Tk | `ui/mixins/all_script_view.py` | 616 | method | `AllScriptViewMixin._on_continuous_vscroll` | `self, *args` |
+| UI / Tk | `ui/mixins/all_script_view.py` | 625 | method | `AllScriptViewMixin._on_toggle_continuous_view` | `self` |
+| UI / Tk | `ui/mixins/all_script_view.py` | 698 | method | `AllScriptViewMixin._toggle_continuous_shortcut` | `self` |
+| UI / Tk | `ui/mixins/all_script_view.py` | 702 | method | `AllScriptViewMixin._on_cont_mousewheel` | `self, event` |
+| UI / Tk | `ui/mixins/all_script_view.py` | 710 | method | `AllScriptViewMixin._resize_cont_canvas` | `self, width: int` |
+| UI / Tk | `ui/mixins/all_script_view.py` | 719 | method | `AllScriptViewMixin._on_toggle_select_box_mode` | `self` |
+| UI / Tk | `ui/mixins/all_script_view.py` | 739 | method | `AllScriptViewMixin._update_select_all_boxes_ui` | `self` |
+| UI / Tk | `ui/mixins/all_script_view.py` | 747 | method | `AllScriptViewMixin._on_select_all_boxes` | `self` |
+| UI / Tk | `ui/mixins/all_script_view.py` | 772 | method | `AllScriptViewMixin._on_deselect_all_boxes` | `self` |
+| UI / Tk | `ui/mixins/all_script_view.py` | 788 | method | `AllScriptViewMixin._update_dialogue_select_box_ui` | `self` |
+| UI / Tk | `ui/mixins/all_script_view.py` | 820 | method | `AllScriptViewMixin._on_dialogue_box_sel_toggle` | `self` |
+| UI / Tk | `ui/mixins/all_script_view.py` | 843 | method | `AllScriptViewMixin._get_as_viewport_size` | `self` |
+| UI / Tk | `ui/mixins/all_script_view.py` | 864 | method | `AllScriptViewMixin._compute_as_card_metrics` | `self` |
+| UI / Tk | `ui/mixins/all_script_view.py` | 882 | method | `AllScriptViewMixin._ensure_as_pool_capacity` | `self, viewport_h: int` |
+| UI / Tk | `ui/mixins/all_script_view.py` | 914 | method | `AllScriptViewMixin._recompute_as_pool_for_height` | `self, viewport_h: int` |
+| UI / Tk | `ui/mixins/all_script_view.py` | 920 | method | `AllScriptViewMixin._on_as_viewport_resized` | `self, width: int, height: int` |
+| UI / Tk | `ui/mixins/all_script_view.py` | 949 | method | `AllScriptViewMixin._recompute_as_box0_height` | `self, card_w: int` |
+| UI / Tk | `ui/mixins/all_script_view.py` | 1020 | method | `AllScriptViewMixin._rebuild_as_slots` | `self, card_w: int` |
+| UI / Tk | `ui/mixins/all_script_view.py` | 1044 | method | `AllScriptViewMixin._ensure_as_box0_card` | `self` |
+| UI / Tk | `ui/mixins/all_script_view.py` | 1052 | method | `AllScriptViewMixin._bind_as_box0_card` | `self` |
+| UI / Tk | `ui/mixins/all_script_view.py` | 1154 | method | `AllScriptViewMixin._apply_as_card_visual_state` | `self, card: _AllScriptPoolCard, is_active: bool` |
+| UI / Tk | `ui/mixins/all_script_view.py` | 1240 | method | `AllScriptViewMixin._patch_as_card_header` | `self, card: _AllScriptPoolCard, box_idx: int` |
+| UI / Tk | `ui/mixins/all_script_view.py` | 1282 | method | `AllScriptViewMixin._populate_as_card_body` | `self, card: _AllScriptPoolCard, box_idx: int` |
+| UI / Tk | `ui/mixins/all_script_view.py` | 1344 | method | `AllScriptViewMixin._bind_as_pool_card` | `self, card: _AllScriptPoolCard, box_idx: int` |
+| UI / Tk | `ui/mixins/all_script_view.py` | 1369 | method | `AllScriptViewMixin._patch_as_visible_card_body` | `self, box_idx: int` |
+| UI / Tk | `ui/mixins/all_script_view.py` | 1377 | method | `AllScriptViewMixin._patch_as_visible_card_header` | `self, box_idx: int` |
+| UI / Tk | `ui/mixins/all_script_view.py` | 1384 | method | `AllScriptViewMixin._refresh_as_visible_selection_slots` | `self` |
+| UI / Tk | `ui/mixins/all_script_view.py` | 1392 | method | `AllScriptViewMixin._sync_as_active_highlight` | `self, force_box0: bool=False` |
+| UI / Tk | `ui/mixins/all_script_view.py` | 1411 | method | `AllScriptViewMixin._set_as_active_card` | `self, old_idx: Optional[int], new_idx: int` |
+| UI / Tk | `ui/mixins/all_script_view.py` | 1415 | method | `AllScriptViewMixin._update_as_scrollbar_thumb` | `self, viewport_h: int` |
+| UI / Tk | `ui/mixins/all_script_view.py` | 1426 | method | `AllScriptViewMixin._layout_as_visible_cards` | `self, viewport_w_override: Optional[int]=None, viewport_h_override: Optional[int]=None, force_rebind: bool=False` |
+| UI / Tk | `ui/mixins/all_script_view.py` | 1554 | method | `AllScriptViewMixin._on_as_scrollbar` | `self, *args: Any` |
+| UI / Tk | `ui/mixins/all_script_view.py` | 1574 | method | `AllScriptViewMixin._on_as_mousewheel` | `self, event: tk.Event` |
+| UI / Tk | `ui/mixins/all_script_view.py` | 1590 | method | `AllScriptViewMixin._on_as_card_shift_mousewheel` | `self, event: tk.Event, card: _AllScriptPoolCard` |
+| UI / Tk | `ui/mixins/all_script_view.py` | 1598 | method | `AllScriptViewMixin._on_as_card_key_scroll` | `self, card: _AllScriptPoolCard, direction: str` |
+| UI / Tk | `ui/mixins/all_script_view.py` | 1630 | method | `AllScriptViewMixin._on_as_card_sel_click` | `self, card: _AllScriptPoolCard, event: Optional[tk.Event]=None` |
+| UI / Tk | `ui/mixins/all_script_view.py` | 1658 | method | `AllScriptViewMixin._on_as_card_lock_click` | `self, card: _AllScriptPoolCard` |
+| UI / Tk | `ui/mixins/all_script_view.py` | 1666 | method | `AllScriptViewMixin._on_as_box0_sel_click` | `self, event: Optional[tk.Event]=None` |
+| UI / Tk | `ui/mixins/all_script_view.py` | 1689 | method | `AllScriptViewMixin._on_as_box0_click` | `self, event: Optional[tk.Event]=None` |
+| UI / Tk | `ui/mixins/all_script_view.py` | 1717 | method | `AllScriptViewMixin._on_as_box0_double_click` | `self` |
+| UI / Tk | `ui/mixins/all_script_view.py` | 1725 | method | `AllScriptViewMixin._on_as_card_click` | `self, card: _AllScriptPoolCard, event: Optional[tk.Event]=None` |
+| UI / Tk | `ui/mixins/all_script_view.py` | 1748 | method | `AllScriptViewMixin._on_as_card_double_click` | `self, card: _AllScriptPoolCard` |
+| UI / Tk | `ui/mixins/all_script_view.py` | 1758 | method | `AllScriptViewMixin._render_continuous_view` | `self` |
+| UI / Tk | `ui/mixins/all_script_view.py` | 1848 | method | `AllScriptViewMixin._clear_other_card_selections` | `self, active` |
+| UI / Tk | `ui/mixins/all_script_view.py` | 1862 | method | `AllScriptViewMixin._focus_continuous_box` | `self, box_idx: int, move_cursor: bool=True, char_offset: int=0, explicit_span: Optional[Tuple[int, int]]=None` |
+| UI / Tk | `ui/mixins/all_script_view.py` | 1927 | method | `AllScriptViewMixin._find_continuous_box_at_index` | `self, tk_index: str` |
+| UI / Tk | `ui/mixins/all_script_view.py` | 1933 | method | `AllScriptViewMixin._nearest_continuous_box_to_index` | `self, tk_index: str` |
+| UI / Tk | `ui/mixins/all_script_view.py` | 1937 | method | `AllScriptViewMixin._on_continuous_cursor_moved` | `self, event: Optional[tk.Event]=None` |
+| UI / Tk | `ui/mixins/all_script_view.py` | 1940 | method | `AllScriptViewMixin._on_continuous_key_guard` | `self, event: tk.Event` |
+| UI / Tk | `ui/mixins/all_script_view.py` | 1943 | method | `AllScriptViewMixin._on_continuous_copy` | `self, _event: Optional[tk.Event]=None` |
+| UI / Tk | `ui/mixins/all_script_view.py` | 1946 | method | `AllScriptViewMixin._on_continuous_paste_guard` | `self, _event: tk.Event` |
+| UI / Tk | `ui/mixins/all_script_view.py` | 1949 | method | `AllScriptViewMixin._on_continuous_cut_guard` | `self, _event: tk.Event` |
+| UI / Tk | `ui/mixins/all_script_view.py` | 1952 | method | `AllScriptViewMixin._on_continuous_key_release` | `self, _event: tk.Event` |
+| UI / Tk | `ui/mixins/all_script_view.py` | 1955 | method | `AllScriptViewMixin._sync_continuous_box_from_widget` | `self` |
+| UI / Tk | `ui/mixins/all_script_view.py` | 1958 | method | `AllScriptViewMixin._highlight_continuous_matches` | `self` |
 | UI / Tk | `ui/mixins/bottom_dock.py` | 28 | function | `_compute_readonly_tint` | `bg_hex: str` |
 | UI / Tk | `ui/mixins/bottom_dock.py` | 39 | class | `BottomDockMixin` | `` |
 | UI / Tk | `ui/mixins/bottom_dock.py` | 40 | method | `BottomDockMixin._build_bottom_dock` | `self, bottom_view: tk.Frame, t: dict[str, Any], d_font_tuple: Any, r_sz: int, u_sz: int, _legacy_best_contrast_fg: Any, _legacy_create_tooltip: Any` |
@@ -3025,16 +3411,16 @@
 | UI / Tk | `ui/mixins/bottom_dock.py` | 469 | method | `BottomDockMixin._sync_bottom_dock_right_controls` | `self` |
 | UI / Tk | `ui/mixins/bottom_dock.py` | 511 | method | `BottomDockMixin._update_bottom_tab_styles` | `self` |
 | UI / Tk | `ui/mixins/bottom_dock.py` | 628 | method | `BottomDockMixin._switch_bottom_tab` | `self, tab_name: str, flush: bool=True` |
-| UI / Tk | `ui/mixins/bottom_dock.py` | 679 | method | `BottomDockMixin._update_quick_edit_tab_visibility` | `self` |
-| UI / Tk | `ui/mixins/bottom_dock.py` | 708 | method | `BottomDockMixin._toggle_bottom_dock` | `self` |
-| UI / Tk | `ui/mixins/bottom_dock.py` | 755 | method | `BottomDockMixin._open_debug_console_popout` | `self` |
-| UI / Tk | `ui/mixins/bottom_dock.py` | 765 | method | `BottomDockMixin._current_raw_text_original` | `self` |
-| UI / Tk | `ui/mixins/bottom_dock.py` | 780 | method | `BottomDockMixin._set_raw_text_body_mode` | `self, mode: str` |
-| UI / Tk | `ui/mixins/bottom_dock.py` | 803 | method | `BottomDockMixin._apply_raw_text_ruby_theme` | `self` |
-| UI / Tk | `ui/mixins/bottom_dock.py` | 838 | method | `BottomDockMixin._refresh_raw_text_panel` | `self` |
-| UI / Tk | `ui/mixins/bottom_dock.py` | 1037 | method | `BottomDockMixin._restore_raw_text_dialogue_box` | `self` |
-| UI / Tk | `ui/mixins/bottom_dock.py` | 1107 | method | `BottomDockMixin._start_debug_console` | `self` |
-| UI / Tk | `ui/mixins/bottom_dock.py` | 1112 | method | `BottomDockMixin._shutdown_debug_console` | `self` |
+| UI / Tk | `ui/mixins/bottom_dock.py` | 680 | method | `BottomDockMixin._update_quick_edit_tab_visibility` | `self` |
+| UI / Tk | `ui/mixins/bottom_dock.py` | 709 | method | `BottomDockMixin._toggle_bottom_dock` | `self` |
+| UI / Tk | `ui/mixins/bottom_dock.py` | 756 | method | `BottomDockMixin._open_debug_console_popout` | `self` |
+| UI / Tk | `ui/mixins/bottom_dock.py` | 766 | method | `BottomDockMixin._current_raw_text_original` | `self` |
+| UI / Tk | `ui/mixins/bottom_dock.py` | 781 | method | `BottomDockMixin._set_raw_text_body_mode` | `self, mode: str` |
+| UI / Tk | `ui/mixins/bottom_dock.py` | 804 | method | `BottomDockMixin._apply_raw_text_ruby_theme` | `self` |
+| UI / Tk | `ui/mixins/bottom_dock.py` | 839 | method | `BottomDockMixin._refresh_raw_text_panel` | `self` |
+| UI / Tk | `ui/mixins/bottom_dock.py` | 1038 | method | `BottomDockMixin._restore_raw_text_dialogue_box` | `self` |
+| UI / Tk | `ui/mixins/bottom_dock.py` | 1108 | method | `BottomDockMixin._start_debug_console` | `self` |
+| UI / Tk | `ui/mixins/bottom_dock.py` | 1113 | method | `BottomDockMixin._shutdown_debug_console` | `self` |
 | UI / Tk | `ui/mixins/chrome.py` | 15 | class | `_ReplaceRowProxy` | `` |
 | UI / Tk | `ui/mixins/chrome.py` | 18 | method | `_ReplaceRowProxy.__init__` | `self, app: Any` |
 | UI / Tk | `ui/mixins/chrome.py` | 21 | method | `_ReplaceRowProxy.pack_forget` | `self` |
@@ -3074,29 +3460,29 @@
 | UI / Tk | `ui/mixins/mtl_drawer.py` | 192 | method | `MtlDrawerMixin.on_open_translator_assistant` | `self` |
 | UI / Tk | `ui/mixins/mtl_drawer.py` | 196 | method | `MtlDrawerMixin._build_mtl_tab` | `self, parent: tk.Frame` |
 | UI / Tk | `ui/mixins/mtl_drawer.py` | 300 | method | `MtlDrawerMixin._build_mtl_all_script_pane` | `self, parent: tk.Frame` |
-| UI / Tk | `ui/mixins/mtl_drawer.py` | 457 | method | `MtlDrawerMixin._apply_mtl_all_script_theme_tags` | `self` |
-| UI / Tk | `ui/mixins/mtl_drawer.py` | 496 | method | `MtlDrawerMixin._set_mtl_drawer_mode` | `self, mode: str` |
-| UI / Tk | `ui/mixins/mtl_drawer.py` | 548 | method | `MtlDrawerMixin._set_mtl_drawer_engine_enabled` | `self, engine_name: str, enabled: bool` |
-| UI / Tk | `ui/mixins/mtl_drawer.py` | 557 | method | `MtlDrawerMixin._on_mtl_drawer_engine_toggled` | `self, engine_name: str` |
-| UI / Tk | `ui/mixins/mtl_drawer.py` | 566 | method | `MtlDrawerMixin._rebuild_mtl_drawer_cards` | `self` |
-| UI / Tk | `ui/mixins/mtl_drawer.py` | 772 | method | `MtlDrawerMixin._on_mtl_globe_open` | `self, engine_name: str` |
-| UI / Tk | `ui/mixins/mtl_drawer.py` | 795 | method | `MtlDrawerMixin._get_mtl_drawer_active_box` | `self` |
-| UI / Tk | `ui/mixins/mtl_drawer.py` | 804 | method | `MtlDrawerMixin._refresh_mtl_drawer_box` | `self` |
-| UI / Tk | `ui/mixins/mtl_drawer.py` | 872 | method | `MtlDrawerMixin._mtl_drawer_cache_put` | `self, engine_name: str, src_hash: str, result: str` |
-| UI / Tk | `ui/mixins/mtl_drawer.py` | 879 | method | `MtlDrawerMixin._on_mtl_drawer_refresh_all` | `self` |
-| UI / Tk | `ui/mixins/mtl_drawer.py` | 925 | method | `MtlDrawerMixin._on_mtl_drawer_refresh_engine` | `self, engine_name: str` |
-| UI / Tk | `ui/mixins/mtl_drawer.py` | 933 | method | `MtlDrawerMixin._dispatch_mtl_drawer_engine` | `self, engine_name: str, bypass_cache: bool=False, bypass_xuat_gate: bool=False` |
-| UI / Tk | `ui/mixins/mtl_drawer.py` | 1036 | method | `MtlDrawerMixin._poll_mtl_drawer_queue` | `self` |
-| UI / Tk | `ui/mixins/mtl_drawer.py` | 1271 | method | `MtlDrawerMixin._is_mtl_empty_or_punct` | `text: str` |
-| UI / Tk | `ui/mixins/mtl_drawer.py` | 1280 | method | `MtlDrawerMixin._mtl_all_ctx_key` | `self, box_uid: Any, engine_name: Optional[str]=None` |
-| UI / Tk | `ui/mixins/mtl_drawer.py` | 1284 | method | `MtlDrawerMixin._find_box_index_by_uid` | `self, box_uid: Any` |
-| UI / Tk | `ui/mixins/mtl_drawer.py` | 1294 | method | `MtlDrawerMixin._flush_mtl_all_scratchpad` | `self` |
-| UI / Tk | `ui/mixins/mtl_drawer.py` | 1342 | method | `MtlDrawerMixin._load_mtl_all_scratchpad` | `self, force_text: Optional[str]=None` |
-| UI / Tk | `ui/mixins/mtl_drawer.py` | 1390 | method | `MtlDrawerMixin._on_mtl_all_engine_changed` | `self, _event=None` |
-| UI / Tk | `ui/mixins/mtl_drawer.py` | 1395 | method | `MtlDrawerMixin._on_mtl_all_list_click` | `self, event: tk.Event` |
-| UI / Tk | `ui/mixins/mtl_drawer.py` | 1417 | method | `MtlDrawerMixin._refresh_mtl_all_script_view` | `self, preserve_scroll: bool=False, reload_scratchpad: bool=True` |
-| UI / Tk | `ui/mixins/mtl_drawer.py` | 1520 | method | `MtlDrawerMixin._dispatch_mtl_all_box` | `self, box_idx: int, box: Box, eng: str, bypass_cache: bool=False, bypass_xuat_gate: bool=False` |
-| UI / Tk | `ui/mixins/mtl_drawer.py` | 1637 | method | `MtlDrawerMixin._on_mtl_all_script_refresh_selected` | `self` |
+| UI / Tk | `ui/mixins/mtl_drawer.py` | 458 | method | `MtlDrawerMixin._apply_mtl_all_script_theme_tags` | `self` |
+| UI / Tk | `ui/mixins/mtl_drawer.py` | 497 | method | `MtlDrawerMixin._set_mtl_drawer_mode` | `self, mode: str` |
+| UI / Tk | `ui/mixins/mtl_drawer.py` | 551 | method | `MtlDrawerMixin._set_mtl_drawer_engine_enabled` | `self, engine_name: str, enabled: bool` |
+| UI / Tk | `ui/mixins/mtl_drawer.py` | 560 | method | `MtlDrawerMixin._on_mtl_drawer_engine_toggled` | `self, engine_name: str` |
+| UI / Tk | `ui/mixins/mtl_drawer.py` | 569 | method | `MtlDrawerMixin._rebuild_mtl_drawer_cards` | `self` |
+| UI / Tk | `ui/mixins/mtl_drawer.py` | 776 | method | `MtlDrawerMixin._on_mtl_globe_open` | `self, engine_name: str` |
+| UI / Tk | `ui/mixins/mtl_drawer.py` | 799 | method | `MtlDrawerMixin._get_mtl_drawer_active_box` | `self` |
+| UI / Tk | `ui/mixins/mtl_drawer.py` | 808 | method | `MtlDrawerMixin._refresh_mtl_drawer_box` | `self` |
+| UI / Tk | `ui/mixins/mtl_drawer.py` | 878 | method | `MtlDrawerMixin._mtl_drawer_cache_put` | `self, engine_name: str, src_hash: str, result: str` |
+| UI / Tk | `ui/mixins/mtl_drawer.py` | 885 | method | `MtlDrawerMixin._on_mtl_drawer_refresh_all` | `self` |
+| UI / Tk | `ui/mixins/mtl_drawer.py` | 931 | method | `MtlDrawerMixin._on_mtl_drawer_refresh_engine` | `self, engine_name: str` |
+| UI / Tk | `ui/mixins/mtl_drawer.py` | 939 | method | `MtlDrawerMixin._dispatch_mtl_drawer_engine` | `self, engine_name: str, bypass_cache: bool=False, bypass_xuat_gate: bool=False` |
+| UI / Tk | `ui/mixins/mtl_drawer.py` | 1052 | method | `MtlDrawerMixin._poll_mtl_drawer_queue` | `self` |
+| UI / Tk | `ui/mixins/mtl_drawer.py` | 1295 | method | `MtlDrawerMixin._is_mtl_empty_or_punct` | `text: str` |
+| UI / Tk | `ui/mixins/mtl_drawer.py` | 1304 | method | `MtlDrawerMixin._mtl_all_ctx_key` | `self, box_uid: Any, engine_name: Optional[str]=None` |
+| UI / Tk | `ui/mixins/mtl_drawer.py` | 1308 | method | `MtlDrawerMixin._find_box_index_by_uid` | `self, box_uid: Any` |
+| UI / Tk | `ui/mixins/mtl_drawer.py` | 1318 | method | `MtlDrawerMixin._flush_mtl_all_scratchpad` | `self` |
+| UI / Tk | `ui/mixins/mtl_drawer.py` | 1367 | method | `MtlDrawerMixin._load_mtl_all_scratchpad` | `self, force_text: Optional[str]=None` |
+| UI / Tk | `ui/mixins/mtl_drawer.py` | 1424 | method | `MtlDrawerMixin._on_mtl_all_engine_changed` | `self, _event=None` |
+| UI / Tk | `ui/mixins/mtl_drawer.py` | 1429 | method | `MtlDrawerMixin._on_mtl_all_list_click` | `self, event: tk.Event` |
+| UI / Tk | `ui/mixins/mtl_drawer.py` | 1451 | method | `MtlDrawerMixin._refresh_mtl_all_script_view` | `self, preserve_scroll: bool=False, reload_scratchpad: bool=True` |
+| UI / Tk | `ui/mixins/mtl_drawer.py` | 1554 | method | `MtlDrawerMixin._dispatch_mtl_all_box` | `self, box_idx: int, box: Box, eng: str, bypass_cache: bool=False, bypass_xuat_gate: bool=False` |
+| UI / Tk | `ui/mixins/mtl_drawer.py` | 1683 | method | `MtlDrawerMixin._on_mtl_all_script_refresh_selected` | `self` |
 | UI / Tk | `ui/mixins/panels.py` | 37 | class | `PanelsMixin` | `` |
 | UI / Tk | `ui/mixins/panels.py` | 38 | method | `PanelsMixin._build_main_panels` | `self` |
 | UI / Tk | `ui/mixins/panels.py` | 1926 | method | `PanelsMixin._set_ribbon_colors` | `self, primary_hex: str, secondary_hex: str` |
@@ -3198,6 +3584,7 @@
 | UI / Tk | `ui/mixins/speaker_autocomplete.py` | 417 | method | `SpeakerAutocompleteMixin._on_speaker_focus_out` | `self, _event: Optional[tk.Event]=None` |
 | UI / Tk | `ui/mixins/speaker_autocomplete.py` | 428 | method | `SpeakerAutocompleteMixin._on_speaker_focus_out_deferred` | `self` |
 | UI / Tk | `ui/mixins/speaker_autocomplete.py` | 441 | method | `SpeakerAutocompleteMixin._on_speaker_virtual_edit` | `self` |
+| UI / Tk | `ui/modal_grab.py` | 8 | function | `acquire_modal` | `window, *, abort=None` |
 | UI / Tk | `ui/mtl_drawer_helpers.py` | 22 | function | `display_name` | `engine, cfg=None` |
 | UI / Tk | `ui/mtl_drawer_helpers.py` | 26 | function | `configure_selector` | `combo, ids, variable, cfg` |
 | UI / Tk | `ui/mtl_drawer_helpers.py` | 39 | function | `bind_selector` | `combo, ids, variable, cfg` |
@@ -3219,9 +3606,9 @@
 | UI / Tk | `ui/mtl_drawer_helpers.py` | 282 | function | `cancel_debounce` | `app` |
 | UI / Tk | `ui/mtl_drawer_helpers.py` | 293 | function | `accept_result` | `app, engine, seq` |
 | UI / Tk | `ui/mtl_drawer_helpers.py` | 310 | function | `restore_cached` | `app, engine, box, src_hash` |
-| UI / Tk | `ui/mtl_drawer_helpers.py` | 330 | function | `reset_external` | `app, engine, card, box, src_hash, check_readiness` |
-| UI / Tk | `ui/mtl_drawer_helpers.py` | 345 | function | `_candidates` | `app` |
-| UI / Tk | `ui/mtl_drawer_helpers.py` | 355 | function | `schedule` | `app` |
+| UI / Tk | `ui/mtl_drawer_helpers.py` | 329 | function | `reset_external` | `app, engine, card, box, src_hash, check_readiness` |
+| UI / Tk | `ui/mtl_drawer_helpers.py` | 347 | function | `_candidates` | `app` |
+| UI / Tk | `ui/mtl_drawer_helpers.py` | 357 | function | `schedule` | `app` |
 | UI / Tk | `ui/pa01_layout.py` | 23 | function | `set_tooltip_text` | `widget: Any, tip_text: str` |
 | UI / Tk | `ui/pa01_layout.py` | 41 | function | `box_action_state` | `app: Any` |
 | UI / Tk | `ui/pa01_layout.py` | 71 | function | `delete_artificial_action_state` | `app: Any` |
@@ -3236,39 +3623,39 @@
 | UI / Tk | `ui/pa01_layout.py` | 445 | function | `sync_pa01_footer_labels` | `app: Any, width: Optional[int]=None` |
 | UI / Tk | `ui/pa01_layout.py` | 474 | function | `apply_pa01_adaptive_controls` | `app: Any, width: Optional[int]=None` |
 | UI / Tk | `ui/pa01_layout.py` | 557 | function | `bind_editor_reflow` | `app: Any` |
-| UI / Tk | `ui/pa01_layout.py` | 615 | function | `arrange_inline_fields` | `app: Any` |
-| UI / Tk | `ui/pa01_layout.py` | 642 | function | `sync_pa01_header_grid` | `app: Any, width: Optional[int]=None` |
-| UI / Tk | `ui/pa01_layout.py` | 692 | function | `select_active_editor_text` | `app: Any` |
-| UI / Tk | `ui/pa01_layout.py` | 718 | function | `is_pa01_narrow_mode` | `app: Any` |
-| UI / Tk | `ui/pa01_layout.py` | 729 | function | `collapse_left_panel_if_narrow` | `app: Any` |
-| UI / Tk | `ui/pa01_layout.py` | 739 | function | `sync_right_rail_visibility` | `app: Any` |
-| UI / Tk | `ui/pa01_layout.py` | 763 | function | `apply_pa01_responsive_panels` | `app: Any, width: Optional[int]=None` |
-| UI / Tk | `ui/pa01_layout.py` | 802 | function | `update_voice_cue_badge` | `app: Any, voice_cue: Any, segment_count: int` |
-| UI / Tk | `ui/pa01_layout.py` | 841 | function | `get_pa01_box_cluster_palette` | `theme: Optional[Dict[str, str]]=None, is_light: Optional[bool]=None` |
-| UI / Tk | `ui/pa01_layout.py` | 870 | function | `sync_pa01_view_segments` | `app: Any` |
-| UI / Tk | `ui/pa01_layout.py` | 920 | function | `sync_pa01_preview_button` | `app: Any` |
-| UI / Tk | `ui/pa01_layout.py` | 969 | function | `get_pa01_select_state` | `app: Any` |
-| UI / Tk | `ui/pa01_layout.py` | 990 | function | `sync_pa01_box_select_toggle` | `app: Any` |
-| UI / Tk | `ui/pa01_layout.py` | 1031 | function | `toggle_pa01_box_selection` | `app: Any` |
-| UI / Tk | `ui/pa01_layout.py` | 1044 | class | `NavigationButton` | `` |
-| UI / Tk | `ui/pa01_layout.py` | 1047 | method | `NavigationButton.set_chevrons` | `self, normal, muted` |
-| UI / Tk | `ui/pa01_layout.py` | 1051 | method | `NavigationButton.configure` | `self, cnf=None, **kw` |
-| UI / Tk | `ui/pa01_layout.py` | 1059 | function | `sync_dock_tabs` | `app: Any` |
-| UI / Tk | `ui/pa01_layout.py` | 1076 | function | `refresh_pa01_theme_icons` | `app: Any` |
-| UI / Tk | `ui/pa01_layout.py` | 1235 | function | `measure_box0_summary_metrics` | `text: str, measure_fn: Any, ref_54d_w: int` |
-| UI / Tk | `ui/preview_ruby.py` | 15 | class | `Style` | `` |
-| UI / Tk | `ui/preview_ruby.py` | 26 | class | `Run` | `` |
-| UI / Tk | `ui/preview_ruby.py` | 33 | class | `_GradientRun` | `` |
-| UI / Tk | `ui/preview_ruby.py` | 40 | class | `Cell` | `` |
-| UI / Tk | `ui/preview_ruby.py` | 50 | function | `_gradient` | `first: str, last: str, length: int` |
-| UI / Tk | `ui/preview_ruby.py` | 57 | function | `_segments` | `text: str, tokens: Sequence[MecabToken]` |
-| UI / Tk | `ui/preview_ruby.py` | 77 | function | `parse_preview_ruby` | `text: str, tokens: Sequence[MecabToken]=()` |
-| UI / Tk | `ui/preview_ruby.py` | 183 | function | `render_preview_ruby` | `app, lines: tuple[tuple[Cell, ...], ...], *, family: str, preview_px: int, foreground: str, x: int, y: int, frame_y: int, frame_h: int` |
+| UI / Tk | `ui/pa01_layout.py` | 619 | function | `arrange_inline_fields` | `app: Any` |
+| UI / Tk | `ui/pa01_layout.py` | 646 | function | `sync_pa01_header_grid` | `app: Any, width: Optional[int]=None` |
+| UI / Tk | `ui/pa01_layout.py` | 696 | function | `select_active_editor_text` | `app: Any` |
+| UI / Tk | `ui/pa01_layout.py` | 722 | function | `is_pa01_narrow_mode` | `app: Any` |
+| UI / Tk | `ui/pa01_layout.py` | 733 | function | `collapse_left_panel_if_narrow` | `app: Any` |
+| UI / Tk | `ui/pa01_layout.py` | 743 | function | `sync_right_rail_visibility` | `app: Any` |
+| UI / Tk | `ui/pa01_layout.py` | 767 | function | `apply_pa01_responsive_panels` | `app: Any, width: Optional[int]=None` |
+| UI / Tk | `ui/pa01_layout.py` | 806 | function | `update_voice_cue_badge` | `app: Any, voice_cue: Any, segment_count: int` |
+| UI / Tk | `ui/pa01_layout.py` | 845 | function | `get_pa01_box_cluster_palette` | `theme: Optional[Dict[str, str]]=None, is_light: Optional[bool]=None` |
+| UI / Tk | `ui/pa01_layout.py` | 874 | function | `sync_pa01_view_segments` | `app: Any` |
+| UI / Tk | `ui/pa01_layout.py` | 924 | function | `sync_pa01_preview_button` | `app: Any` |
+| UI / Tk | `ui/pa01_layout.py` | 973 | function | `get_pa01_select_state` | `app: Any` |
+| UI / Tk | `ui/pa01_layout.py` | 994 | function | `sync_pa01_box_select_toggle` | `app: Any` |
+| UI / Tk | `ui/pa01_layout.py` | 1035 | function | `toggle_pa01_box_selection` | `app: Any` |
+| UI / Tk | `ui/pa01_layout.py` | 1048 | class | `NavigationButton` | `` |
+| UI / Tk | `ui/pa01_layout.py` | 1051 | method | `NavigationButton.set_chevrons` | `self, normal, muted` |
+| UI / Tk | `ui/pa01_layout.py` | 1055 | method | `NavigationButton.configure` | `self, cnf=None, **kw` |
+| UI / Tk | `ui/pa01_layout.py` | 1063 | function | `sync_dock_tabs` | `app: Any` |
+| UI / Tk | `ui/pa01_layout.py` | 1080 | function | `refresh_pa01_theme_icons` | `app: Any` |
+| UI / Tk | `ui/pa01_layout.py` | 1239 | function | `measure_box0_summary_metrics` | `text: str, measure_fn: Any, ref_54d_w: int` |
+| UI / Tk | `ui/preview_ruby.py` | 16 | class | `Style` | `` |
+| UI / Tk | `ui/preview_ruby.py` | 27 | class | `Run` | `` |
+| UI / Tk | `ui/preview_ruby.py` | 34 | class | `_GradientRun` | `` |
+| UI / Tk | `ui/preview_ruby.py` | 41 | class | `Cell` | `` |
+| UI / Tk | `ui/preview_ruby.py` | 51 | function | `_gradient` | `first: str, last: str, length: int` |
+| UI / Tk | `ui/preview_ruby.py` | 58 | function | `_segments` | `text: str, tokens: Sequence[MecabToken]` |
+| UI / Tk | `ui/preview_ruby.py` | 78 | function | `parse_preview_ruby` | `text: str, tokens: Sequence[MecabToken]=(), *, base_size: int=23` |
+| UI / Tk | `ui/preview_ruby.py` | 197 | function | `render_preview_ruby` | `app, lines: tuple[tuple[Cell, ...], ...], *, family: str, preview_px: int, foreground: str, x: int, y: int, frame_y: int, frame_h: int` |
 | UI / Tk | `ui/replace_prescan_dialog.py` | 11 | function | `preview` | `value: str` |
 | UI / Tk | `ui/replace_prescan_dialog.py` | 15 | function | `_window` | `parent, title, message` |
 | UI / Tk | `ui/replace_prescan_dialog.py` | 28 | function | `_wait` | `parent, window, cancel, focus` |
-| UI / Tk | `ui/replace_prescan_dialog.py` | 46 | function | `ask_prescan` | `parent, scope, candidates, dirty, query, replacement` |
-| UI / Tk | `ui/replace_prescan_dialog.py` | 69 | function | `run_scan` | `parent, scan, *args` |
+| UI / Tk | `ui/replace_prescan_dialog.py` | 69 | function | `ask_prescan` | `parent, scope, candidates, dirty, query, replacement` |
+| UI / Tk | `ui/replace_prescan_dialog.py` | 96 | function | `run_scan` | `parent, scan, *args` |
 | UI / Tk | `ui/ruby_layout.py` | 18 | class | `RubyLayoutMetrics` | `` |
 | UI / Tk | `ui/ruby_layout.py` | 31 | class | `PositionedToken` | `` |
 | UI / Tk | `ui/ruby_layout.py` | 50 | class | `RubyLayoutResult` | `` |
@@ -3279,32 +3666,32 @@
 | UI / Tk | `ui/ruby_layout.py` | 223 | function | `extract_selected_inline` | `layout: Optional[RubyLayoutResult], start_idx: int, end_idx: int` |
 | UI / Tk | `ui/ruby_view.py` | 26 | class | `RubyCanvasView` | `` |
 | UI / Tk | `ui/ruby_view.py` | 31 | method | `RubyCanvasView.__init__` | `self, master: tk.Misc, *, copy_callback: Optional[Callable[[str], Any]]=None, bg: str='#faf8fe', fg: str='#221833', ruby_fg: str='#6b5a88', select_bg: str='#e8dbfa', select_fg: str='#221833', inactive_select_bg: Optional[str]=None, border_col: str='#d4c4ec', base_font_spec: Any=('Segoe UI', 11)` |
-| UI / Tk | `ui/ruby_view.py` | 125 | method | `RubyCanvasView.apply_theme` | `self, *, bg: str, fg: str, ruby_fg: str, select_bg: str, select_fg: str, border_col: str, base_font_spec: Any, inactive_select_bg: Optional[str]=None` |
-| UI / Tk | `ui/ruby_view.py` | 200 | method | `RubyCanvasView.set_tokens` | `self, tokens: Sequence[MecabToken]` |
-| UI / Tk | `ui/ruby_view.py` | 215 | method | `RubyCanvasView.clear` | `self` |
-| UI / Tk | `ui/ruby_view.py` | 231 | method | `RubyCanvasView._measure_base` | `self, text: str` |
-| UI / Tk | `ui/ruby_view.py` | 239 | method | `RubyCanvasView._measure_ruby` | `self, text: str` |
-| UI / Tk | `ui/ruby_view.py` | 247 | method | `RubyCanvasView._current_canvas_width` | `self` |
-| UI / Tk | `ui/ruby_view.py` | 256 | method | `RubyCanvasView._relayout_and_draw` | `self` |
-| UI / Tk | `ui/ruby_view.py` | 291 | method | `RubyCanvasView._draw_layout` | `self` |
-| UI / Tk | `ui/ruby_view.py` | 350 | method | `RubyCanvasView._on_canvas_configure` | `self, event: tk.Event` |
-| UI / Tk | `ui/ruby_view.py` | 366 | method | `RubyCanvasView._run_debounced_relayout` | `self` |
-| UI / Tk | `ui/ruby_view.py` | 371 | method | `RubyCanvasView._on_mousewheel` | `self, event: tk.Event` |
-| UI / Tk | `ui/ruby_view.py` | 388 | method | `RubyCanvasView._canvas_hit` | `self, event: tk.Event` |
-| UI / Tk | `ui/ruby_view.py` | 393 | method | `RubyCanvasView._on_focus_in` | `self, _event: Optional[tk.Event]=None` |
-| UI / Tk | `ui/ruby_view.py` | 401 | method | `RubyCanvasView._on_focus_out` | `self, _event: Optional[tk.Event]=None` |
-| UI / Tk | `ui/ruby_view.py` | 409 | method | `RubyCanvasView._on_button1` | `self, event: tk.Event` |
-| UI / Tk | `ui/ruby_view.py` | 424 | method | `RubyCanvasView._on_b1_motion` | `self, event: tk.Event` |
-| UI / Tk | `ui/ruby_view.py` | 433 | method | `RubyCanvasView._on_shift_button1` | `self, event: tk.Event` |
-| UI / Tk | `ui/ruby_view.py` | 449 | method | `RubyCanvasView._on_select_all` | `self, _event: tk.Event=None` |
-| UI / Tk | `ui/ruby_view.py` | 458 | method | `RubyCanvasView._write_clipboard` | `self, text: str` |
-| UI / Tk | `ui/ruby_view.py` | 474 | method | `RubyCanvasView._copy_selected` | `self` |
-| UI / Tk | `ui/ruby_view.py` | 483 | method | `RubyCanvasView._copy_clean_all` | `self` |
-| UI / Tk | `ui/ruby_view.py` | 486 | method | `RubyCanvasView._copy_clicked_token` | `self` |
-| UI / Tk | `ui/ruby_view.py` | 493 | method | `RubyCanvasView._copy_inline_all` | `self` |
-| UI / Tk | `ui/ruby_view.py` | 498 | method | `RubyCanvasView._on_copy_shortcut` | `self, _event: tk.Event=None` |
-| UI / Tk | `ui/ruby_view.py` | 502 | method | `RubyCanvasView._on_context_menu` | `self, event: tk.Event` |
-| UI / Tk | `ui/ruby_view.py` | 510 | method | `RubyCanvasView.destroy` | `self` |
+| UI / Tk | `ui/ruby_view.py` | 126 | method | `RubyCanvasView.apply_theme` | `self, *, bg: str, fg: str, ruby_fg: str, select_bg: str, select_fg: str, border_col: str, base_font_spec: Any, inactive_select_bg: Optional[str]=None` |
+| UI / Tk | `ui/ruby_view.py` | 201 | method | `RubyCanvasView.set_tokens` | `self, tokens: Sequence[MecabToken]` |
+| UI / Tk | `ui/ruby_view.py` | 216 | method | `RubyCanvasView.clear` | `self` |
+| UI / Tk | `ui/ruby_view.py` | 233 | method | `RubyCanvasView._measure_base` | `self, text: str` |
+| UI / Tk | `ui/ruby_view.py` | 241 | method | `RubyCanvasView._measure_ruby` | `self, text: str` |
+| UI / Tk | `ui/ruby_view.py` | 249 | method | `RubyCanvasView._current_canvas_width` | `self` |
+| UI / Tk | `ui/ruby_view.py` | 258 | method | `RubyCanvasView._relayout_and_draw` | `self` |
+| UI / Tk | `ui/ruby_view.py` | 294 | method | `RubyCanvasView._draw_layout` | `self` |
+| UI / Tk | `ui/ruby_view.py` | 358 | method | `RubyCanvasView._on_canvas_configure` | `self, event: tk.Event` |
+| UI / Tk | `ui/ruby_view.py` | 374 | method | `RubyCanvasView._run_debounced_relayout` | `self` |
+| UI / Tk | `ui/ruby_view.py` | 379 | method | `RubyCanvasView._on_mousewheel` | `self, event: tk.Event` |
+| UI / Tk | `ui/ruby_view.py` | 396 | method | `RubyCanvasView._canvas_hit` | `self, event: tk.Event` |
+| UI / Tk | `ui/ruby_view.py` | 401 | method | `RubyCanvasView._on_focus_in` | `self, _event: Optional[tk.Event]=None` |
+| UI / Tk | `ui/ruby_view.py` | 409 | method | `RubyCanvasView._on_focus_out` | `self, _event: Optional[tk.Event]=None` |
+| UI / Tk | `ui/ruby_view.py` | 417 | method | `RubyCanvasView._on_button1` | `self, event: tk.Event` |
+| UI / Tk | `ui/ruby_view.py` | 432 | method | `RubyCanvasView._on_b1_motion` | `self, event: tk.Event` |
+| UI / Tk | `ui/ruby_view.py` | 441 | method | `RubyCanvasView._on_shift_button1` | `self, event: tk.Event` |
+| UI / Tk | `ui/ruby_view.py` | 457 | method | `RubyCanvasView._on_select_all` | `self, _event: tk.Event=None` |
+| UI / Tk | `ui/ruby_view.py` | 466 | method | `RubyCanvasView._write_clipboard` | `self, text: str` |
+| UI / Tk | `ui/ruby_view.py` | 482 | method | `RubyCanvasView._copy_selected` | `self` |
+| UI / Tk | `ui/ruby_view.py` | 491 | method | `RubyCanvasView._copy_clean_all` | `self` |
+| UI / Tk | `ui/ruby_view.py` | 494 | method | `RubyCanvasView._copy_clicked_token` | `self` |
+| UI / Tk | `ui/ruby_view.py` | 501 | method | `RubyCanvasView._copy_inline_all` | `self` |
+| UI / Tk | `ui/ruby_view.py` | 506 | method | `RubyCanvasView._on_copy_shortcut` | `self, _event: tk.Event=None` |
+| UI / Tk | `ui/ruby_view.py` | 510 | method | `RubyCanvasView._on_context_menu` | `self, event: tk.Event` |
+| UI / Tk | `ui/ruby_view.py` | 518 | method | `RubyCanvasView.destroy` | `self` |
 | UI / Tk | `ui/subtitle_editor.py` | 14 | function | `_time` | `value` |
 | UI / Tk | `ui/subtitle_editor.py` | 18 | function | `_line` | `value, limit=160` |
 | UI / Tk | `ui/subtitle_editor.py` | 22 | function | `_button` | `parent, label, command, **kwargs` |
@@ -3344,16 +3731,16 @@
 | UI / Tk | `ui/subtitle_editor.py` | 501 | method | `SubtitleWorkspaceController.toggle_lock` | `self` |
 | UI / Tk | `ui/subtitle_editor.py` | 506 | method | `SubtitleWorkspaceController.toggle_timing` | `self` |
 | UI / Tk | `ui/subtitle_editor.py` | 512 | method | `SubtitleWorkspaceController.restore_original` | `self` |
-| UI / Tk | `ui/subtitle_editor.py` | 523 | method | `SubtitleWorkspaceController.apply_repeats` | `self` |
-| UI / Tk | `ui/subtitle_editor.py` | 539 | method | `SubtitleWorkspaceController.structure` | `self, action` |
-| UI / Tk | `ui/subtitle_editor.py` | 587 | method | `SubtitleWorkspaceController.jump` | `self, result` |
-| UI / Tk | `ui/subtitle_editor.py` | 604 | method | `SubtitleWorkspaceController.search_key` | `self` |
-| UI / Tk | `ui/subtitle_editor.py` | 608 | method | `SubtitleWorkspaceController.replace` | `self, matcher, replacement, regex, ignore_ws, *, all_rows` |
-| UI / Tk | `ui/subtitle_editor.py` | 664 | method | `SubtitleWorkspaceController.raw_tree` | `self` |
-| UI / Tk | `ui/subtitle_editor.py` | 674 | method | `SubtitleWorkspaceController.import_cues` | `self, source_path, cues, notes=None` |
-| UI / Tk | `ui/subtitle_editor.py` | 702 | method | `SubtitleWorkspaceController.import_script` | `self, file_path=None` |
-| UI / Tk | `ui/subtitle_editor.py` | 721 | method | `SubtitleWorkspaceController.preview` | `self, path, cues, notes` |
-| UI / Tk | `ui/subtitle_editor.py` | 818 | method | `SubtitleWorkspaceController.export_script` | `self, file_path=None` |
+| UI / Tk | `ui/subtitle_editor.py` | 525 | method | `SubtitleWorkspaceController.apply_repeats` | `self` |
+| UI / Tk | `ui/subtitle_editor.py` | 541 | method | `SubtitleWorkspaceController.structure` | `self, action` |
+| UI / Tk | `ui/subtitle_editor.py` | 589 | method | `SubtitleWorkspaceController.jump` | `self, result` |
+| UI / Tk | `ui/subtitle_editor.py` | 606 | method | `SubtitleWorkspaceController.search_key` | `self` |
+| UI / Tk | `ui/subtitle_editor.py` | 610 | method | `SubtitleWorkspaceController.replace` | `self, matcher, replacement, regex, ignore_ws, *, all_rows` |
+| UI / Tk | `ui/subtitle_editor.py` | 666 | method | `SubtitleWorkspaceController.raw_tree` | `self` |
+| UI / Tk | `ui/subtitle_editor.py` | 676 | method | `SubtitleWorkspaceController.import_cues` | `self, source_path, cues, notes=None` |
+| UI / Tk | `ui/subtitle_editor.py` | 704 | method | `SubtitleWorkspaceController.import_script` | `self, file_path=None` |
+| UI / Tk | `ui/subtitle_editor.py` | 723 | method | `SubtitleWorkspaceController.preview` | `self, path, cues, notes` |
+| UI / Tk | `ui/subtitle_editor.py` | 820 | method | `SubtitleWorkspaceController.export_script` | `self, file_path=None` |
 | UI / Tk | `ui/theme_utils.py` | 78 | function | `get_search_hit_palette` | `theme: Dict[str, str]` |
 | UI / Tk | `ui/theme_utils.py` | 90 | function | `get_text_selection_palette` | `theme: Dict[str, str]` |
 | UI / Tk | `ui/theme_utils.py` | 121 | function | `wcag_relative_luminance` | `hex_color: str` |
@@ -3361,18 +3748,18 @@
 | UI / Tk | `ui/theme_utils.py` | 145 | function | `action_colors` | `theme: Dict[str, str]` |
 | UI / Tk | `ui/theme_utils.py` | 154 | function | `wcag_contrast_ratio` | `hex_a: str, hex_b: str` |
 | UI / Tk | `ui/theme_utils.py` | 162 | function | `best_contrast_fg` | `bg_hex: str, dark_fg: str='#14141a', light_fg: str='#ffffff'` |
-| UI / Tk | `ui/theme_utils.py` | 175 | function | `_ensure_wcag_fg` | `preferred_hex: str, bg_hex: str, dark_fg: str='#14141a', light_fg: str='#ffffff', min_ratio: float=4.5, *, fallback_fn: Optional[Callable[[str, str, str], str]]=None` |
-| UI / Tk | `ui/theme_utils.py` | 202 | function | `_wcag_muted_fg` | `muted_hex: str, bg_hex: str, fallback_fg: str, min_ratio: float=4.6` |
-| UI / Tk | `ui/theme_utils.py` | 223 | function | `blend_hex_color` | `base_hex: str, tint_hex: str, alpha: float` |
-| UI / Tk | `ui/theme_utils.py` | 236 | function | `contrast_safe_accent_fg` | `accent_hex: str, bg_hex: str, min_ratio: float=4.5` |
-| UI / Tk | `ui/theme_utils.py` | 248 | function | `get_all_script_card_palette` | `theme: Dict[str, str], *, is_active: bool, is_selected: bool` |
-| UI / Tk | `ui/tier2_restore_dialog.py` | 14 | function | `_preview` | `app, title, summary, rows, commit` |
-| UI / Tk | `ui/tier2_restore_dialog.py` | 102 | function | `_describe` | `snapshot` |
-| UI / Tk | `ui/tier2_restore_dialog.py` | 111 | function | `_story` | `app` |
-| UI / Tk | `ui/tier2_restore_dialog.py` | 205 | function | `show_restore` | `app` |
-| UI / Tk | `ui/tier2_restore_dialog.py` | 212 | function | `_locations` | `app` |
-| UI / Tk | `ui/tier2_restore_dialog.py` | 218 | function | `_dictionary` | `app, revert` |
-| UI / Tk | `ui/tier2_restore_dialog.py` | 267 | function | `show_xuat_backup` | `app` |
+| UI / Tk | `ui/theme_utils.py` | 177 | function | `_ensure_wcag_fg` | `preferred_hex: str, bg_hex: str, dark_fg: str='#14141a', light_fg: str='#ffffff', min_ratio: float=4.5, *, fallback_fn: Optional[Callable[[str, str, str], str]]=None` |
+| UI / Tk | `ui/theme_utils.py` | 204 | function | `_wcag_muted_fg` | `muted_hex: str, bg_hex: str, fallback_fg: str, min_ratio: float=4.6` |
+| UI / Tk | `ui/theme_utils.py` | 225 | function | `blend_hex_color` | `base_hex: str, tint_hex: str, alpha: float` |
+| UI / Tk | `ui/theme_utils.py` | 238 | function | `contrast_safe_accent_fg` | `accent_hex: str, bg_hex: str, min_ratio: float=4.5` |
+| UI / Tk | `ui/theme_utils.py` | 250 | function | `get_all_script_card_palette` | `theme: Dict[str, str], *, is_active: bool, is_selected: bool` |
+| UI / Tk | `ui/tier2_restore_dialog.py` | 15 | function | `_preview` | `app, title, summary, rows, commit` |
+| UI / Tk | `ui/tier2_restore_dialog.py` | 103 | function | `_describe` | `snapshot` |
+| UI / Tk | `ui/tier2_restore_dialog.py` | 112 | function | `_story` | `app` |
+| UI / Tk | `ui/tier2_restore_dialog.py` | 206 | function | `show_restore` | `app` |
+| UI / Tk | `ui/tier2_restore_dialog.py` | 213 | function | `_locations` | `app` |
+| UI / Tk | `ui/tier2_restore_dialog.py` | 219 | function | `_dictionary` | `app, revert` |
+| UI / Tk | `ui/tier2_restore_dialog.py` | 268 | function | `show_xuat_backup` | `app` |
 | UI / Tk | `ui/widgets.py` | 29 | function | `_load_app_version` | `` |
 | UI / Tk | `ui/widgets.py` | 62 | function | `_resolve_work_area` | `x: int, y: int, fallback_widget: Optional[tk.Widget]=None` |
 | UI / Tk | `ui/widgets.py` | 71 | class | `ToolTip` | `` |
@@ -3434,48 +3821,54 @@
 | UI / Tk | `ui/xuat_cache.py` | 212 | function | `_fallback_hash_source` | `text: str` |
 | UI / Tk | `ui/xuat_cache.py` | 216 | function | `_hash_source` | `text: str` |
 | UI / Tk | `ui/xuat_cache.py` | 220 | function | `_safe_current_doc` | `app` |
-| UI / Tk | `ui/xuat_cache.py` | 228 | function | `make_manual_override_provenance` | `app, box` |
-| UI / Tk | `ui/xuat_cache.py` | 236 | function | `is_manual_override_provenance` | `prov, app, box` |
-| UI / Tk | `ui/xuat_cache.py` | 244 | function | `lookup` | `app, box` |
-| UI / Tk | `ui/xuat_cache.py` | 249 | function | `_describe` | `row` |
-| UI / Tk | `ui/xuat_cache.py` | 254 | function | `_selection` | `app, match` |
-| UI / Tk | `ui/xuat_cache.py` | 265 | function | `usable` | `app` |
-| UI / Tk | `ui/xuat_cache.py` | 275 | function | `valid` | `app, box` |
-| UI / Tk | `ui/xuat_cache.py` | 279 | function | `external_gated` | `app` |
-| UI / Tk | `ui/xuat_cache.py` | 288 | function | `external_miss_decision` | `app, box` |
-| UI / Tk | `ui/xuat_cache.py` | 299 | function | `record_external_cache` | `app, engine_name: str, src_hash: str, provenance` |
-| UI / Tk | `ui/xuat_cache.py` | 315 | function | `cached_external` | `app, engine_name: str, src_hash: str, box` |
-| UI / Tk | `ui/xuat_cache.py` | 343 | function | `record_all_result` | `app, ctx, provenance` |
-| UI / Tk | `ui/xuat_cache.py` | 354 | function | `all_result_valid` | `app, box, ctx, *, allow_untracked: bool=False, allow_manual_override: bool=False` |
-| UI / Tk | `ui/xuat_cache.py` | 383 | function | `external_card_valid` | `app, box, card` |
-| UI / Tk | `ui/xuat_cache.py` | 400 | function | `invalidate_external` | `app, *, force: bool=False` |
-| UI / Tk | `ui/xuat_cache.py` | 473 | function | `invalidate_engines` | `app, engines` |
-| UI / Tk | `ui/xuat_cache.py` | 554 | function | `_set_warn_banner` | `card, show: bool, text: str='', tooltip: str=''` |
-| UI / Tk | `ui/xuat_cache.py` | 583 | function | `_snapshot_warn_count` | `snapshot` |
-| UI / Tk | `ui/xuat_cache.py` | 592 | function | `_snapshot_warn_tooltip` | `snapshot, n_warn: int` |
-| UI / Tk | `ui/xuat_cache.py` | 602 | function | `sync_card` | `app` |
-| UI / Tk | `ui/xuat_cache.py` | 674 | function | `card_valid` | `app, box, card` |
-| UI / Tk | `ui/xuat_cache.py` | 683 | function | `_open_file` | `app` |
-| UI / Tk | `ui/xuat_cache.py` | 722 | function | `_style_window` | `win, app` |
-| UI / Tk | `ui/xuat_cache.py` | 729 | function | `_viewer` | `app, row, lines` |
-| UI / Tk | `ui/xuat_cache.py` | 751 | class | `ScanReportDialog` | `` |
-| UI / Tk | `ui/xuat_cache.py` | 754 | method | `ScanReportDialog.__init__` | `self, parent, app, *, previous_grab=None` |
-| UI / Tk | `ui/xuat_cache.py` | 858 | method | `ScanReportDialog._on_refresh` | `self` |
-| UI / Tk | `ui/xuat_cache.py` | 864 | method | `ScanReportDialog.destroy` | `self` |
-| UI / Tk | `ui/xuat_cache.py` | 883 | function | `open_scan_report` | `app, parent=None` |
-| UI / Tk | `ui/xuat_cache.py` | 894 | function | `build_header` | `app, frame, header` |
-| UI / Tk | `ui/xuat_cache.py` | 930 | class | `Review` | `` |
-| UI / Tk | `ui/xuat_cache.py` | 934 | method | `Review.__init__` | `self, parent, items` |
-| UI / Tk | `ui/xuat_cache.py` | 996 | method | `Review.move` | `self, boxes, pages=0` |
-| UI / Tk | `ui/xuat_cache.py` | 1021 | method | `Review.preview` | `self, _event=None` |
-| UI / Tk | `ui/xuat_cache.py` | 1044 | method | `Review.pick` | `self, group` |
-| UI / Tk | `ui/xuat_cache.py` | 1050 | method | `Review.finish` | `self` |
-| UI / Tk | `ui/xuat_cache.py` | 1055 | function | `review_matches` | `parent, items, *, inspect=False` |
-| UI / Tk | `ui/xuat_cache.py` | 1076 | function | `_set_external_cards_status` | `app, engines, text: str, tooltip: str='', *, preserve_ready: bool=False, show_error_bar: bool=False, error_detail: str=''` |
-| UI / Tk | `ui/xuat_cache.py` | 1112 | function | `refresh_engines` | `app, engines, bypass_cache` |
-| UI / Tk | `ui/xuat_cache.py` | 1161 | function | `refresh_dialogue` | `app, inspect=False` |
-| UI / Tk | `ui/xuat_cache.py` | 1166 | function | `refresh` | `app, targets, *, batch=None, inspect=False, parent=None, on_terminal=None` |
-| UI / Tk | `ui/xuat_cache.py` | 1266 | function | `_publish_choices` | `app, decisions, batch` |
+| UI / Tk | `ui/xuat_cache.py` | 228 | function | `draft_key` | `app, box, engine, mode` |
+| UI / Tk | `ui/xuat_cache.py` | 234 | function | `capture_draft` | `app, pad` |
+| UI / Tk | `ui/xuat_cache.py` | 248 | function | `all_pad` | `app` |
+| UI / Tk | `ui/xuat_cache.py` | 254 | function | `all_draft` | `app, box, engine, fallback` |
+| UI / Tk | `ui/xuat_cache.py` | 258 | function | `display_result` | `app, pad, key, value, *, arrival=False` |
+| UI / Tk | `ui/xuat_cache.py` | 275 | function | `clear_provider` | `app, pad` |
+| UI / Tk | `ui/xuat_cache.py` | 290 | function | `make_manual_override_provenance` | `app, box` |
+| UI / Tk | `ui/xuat_cache.py` | 298 | function | `is_manual_override_provenance` | `prov, app, box` |
+| UI / Tk | `ui/xuat_cache.py` | 306 | function | `lookup` | `app, box` |
+| UI / Tk | `ui/xuat_cache.py` | 311 | function | `_describe` | `row` |
+| UI / Tk | `ui/xuat_cache.py` | 316 | function | `_selection` | `app, match` |
+| UI / Tk | `ui/xuat_cache.py` | 327 | function | `usable` | `app` |
+| UI / Tk | `ui/xuat_cache.py` | 337 | function | `valid` | `app, box` |
+| UI / Tk | `ui/xuat_cache.py` | 341 | function | `external_gated` | `app` |
+| UI / Tk | `ui/xuat_cache.py` | 350 | function | `external_miss_decision` | `app, box` |
+| UI / Tk | `ui/xuat_cache.py` | 361 | function | `record_external_cache` | `app, engine_name: str, src_hash: str, provenance` |
+| UI / Tk | `ui/xuat_cache.py` | 377 | function | `cached_external` | `app, engine_name: str, src_hash: str, box` |
+| UI / Tk | `ui/xuat_cache.py` | 405 | function | `record_all_result` | `app, ctx, provenance` |
+| UI / Tk | `ui/xuat_cache.py` | 416 | function | `all_result_valid` | `app, box, ctx, *, allow_untracked: bool=False, allow_manual_override: bool=False` |
+| UI / Tk | `ui/xuat_cache.py` | 445 | function | `external_card_valid` | `app, box, card` |
+| UI / Tk | `ui/xuat_cache.py` | 462 | function | `invalidate_external` | `app, *, force: bool=False` |
+| UI / Tk | `ui/xuat_cache.py` | 533 | function | `invalidate_engines` | `app, engines` |
+| UI / Tk | `ui/xuat_cache.py` | 615 | function | `_set_warn_banner` | `card, show: bool, text: str='', tooltip: str=''` |
+| UI / Tk | `ui/xuat_cache.py` | 644 | function | `_snapshot_warn_count` | `snapshot` |
+| UI / Tk | `ui/xuat_cache.py` | 653 | function | `_snapshot_warn_tooltip` | `snapshot, n_warn: int` |
+| UI / Tk | `ui/xuat_cache.py` | 663 | function | `sync_card` | `app` |
+| UI / Tk | `ui/xuat_cache.py` | 739 | function | `card_valid` | `app, box, card` |
+| UI / Tk | `ui/xuat_cache.py` | 748 | function | `_open_file` | `app` |
+| UI / Tk | `ui/xuat_cache.py` | 787 | function | `_style_window` | `win, app` |
+| UI / Tk | `ui/xuat_cache.py` | 794 | function | `_viewer` | `app, row, lines` |
+| UI / Tk | `ui/xuat_cache.py` | 816 | class | `ScanReportDialog` | `` |
+| UI / Tk | `ui/xuat_cache.py` | 819 | method | `ScanReportDialog.__init__` | `self, parent, app, *, previous_grab=None` |
+| UI / Tk | `ui/xuat_cache.py` | 923 | method | `ScanReportDialog._on_refresh` | `self` |
+| UI / Tk | `ui/xuat_cache.py` | 929 | method | `ScanReportDialog.destroy` | `self` |
+| UI / Tk | `ui/xuat_cache.py` | 948 | function | `open_scan_report` | `app, parent=None` |
+| UI / Tk | `ui/xuat_cache.py` | 959 | function | `build_header` | `app, frame, header` |
+| UI / Tk | `ui/xuat_cache.py` | 995 | class | `Review` | `` |
+| UI / Tk | `ui/xuat_cache.py` | 999 | method | `Review.__init__` | `self, parent, items` |
+| UI / Tk | `ui/xuat_cache.py` | 1061 | method | `Review.move` | `self, boxes, pages=0` |
+| UI / Tk | `ui/xuat_cache.py` | 1086 | method | `Review.preview` | `self, _event=None` |
+| UI / Tk | `ui/xuat_cache.py` | 1109 | method | `Review.pick` | `self, group` |
+| UI / Tk | `ui/xuat_cache.py` | 1115 | method | `Review.finish` | `self` |
+| UI / Tk | `ui/xuat_cache.py` | 1120 | function | `review_matches` | `parent, items, *, inspect=False` |
+| UI / Tk | `ui/xuat_cache.py` | 1141 | function | `_set_external_cards_status` | `app, engines, text: str, tooltip: str='', *, preserve_ready: bool=False, show_error_bar: bool=False, error_detail: str=''` |
+| UI / Tk | `ui/xuat_cache.py` | 1177 | function | `refresh_engines` | `app, engines, bypass_cache` |
+| UI / Tk | `ui/xuat_cache.py` | 1226 | function | `refresh_dialogue` | `app, inspect=False` |
+| UI / Tk | `ui/xuat_cache.py` | 1231 | function | `refresh` | `app, targets, *, batch=None, inspect=False, parent=None, on_terminal=None` |
+| UI / Tk | `ui/xuat_cache.py` | 1331 | function | `_publish_choices` | `app, decisions, batch` |
 
 ## Safe use
 
