@@ -1,0 +1,410 @@
+"""Story Web repository validation, Git-First publication, API fallback and pinned reply collection."""
+from __future__ import annotations
+
+import ctypes
+import json
+import os
+import re
+import secrets
+import shutil
+import subprocess
+import tempfile
+import time
+from base64 import b64decode, b64encode
+from concurrent.futures import ThreadPoolExecutor
+from ctypes import wintypes
+from pathlib import Path
+from urllib.error import HTTPError, URLError
+from urllib.parse import urlencode
+from urllib.request import HTTPRedirectHandler, ProxyHandler, Request, build_opener
+
+from . import story_progress as _progress
+from . import story_worker as worker
+from .story_config import _WEB_REPO_SLUG, _paths_overlap_resolved, checked, _workflow_module
+from .story_dispatch import (
+    RUN, _batch_prompts, _job_files, _write_job, _reply_name, _same_reply, render_agents_md,
+)
+from .story_files import assert_no_reparse_in_path, ensure_safe_directory, write_bytes_atomic
+
+_WEB_PREFIX = "Misora"
+_TOKEN_RE = re.compile(r"[A-Za-z0-9_]{20,300}")
+_TOKEN_ENV = ("MISORA_GITHUB_TOKEN", "GITHUB_TOKEN", "GH_TOKEN")
+_GIT_SHA_RE = re.compile(r"[a-f0-9]{40}")
+SHARD_MAX_EPISODES = 1500
+SHARD_MAX_FILES = 2500
+TREE_BATCH_MAX_ENTRIES = 300
+TREE_BATCH_MAX_BYTES = 4 * 1024 * 1024
+_GITHUB_HTTPS_REMOTE = re.compile(
+    r"^https?://(?:[^/@\s]+@)?github\.com/([A-Za-z0-9._-]+/[A-Za-z0-9._-]+?)(?:\.git)?/?$",
+    re.IGNORECASE,
+)
+_GITHUB_SSH_REMOTE = re.compile(
+    r"^(?:ssh://)?git@github\.com[:/]([A-Za-z0-9._-]+/[A-Za-z0-9._-]+?)(?:\.git)?/?$",
+    re.IGNORECASE,
+)
+_AUTH_REDACT_RE = re.compile(r"(?:://[^/\s@]+@|AUTHORIZATION:\s*[^\r\n\"']+|gh[pousr]_[A-Za-z0-9_]+)", re.IGNORECASE)
+
+
+class _GitHubAPIError(ValueError):
+    def __init__(self, message: str, *, status: int | None = None, retry_after: float | None = None):
+        super().__init__(message)
+        self.status = status
+        self.retry_after = retry_after
+
+
+class _NoRedirect(HTTPRedirectHandler):
+    def redirect_request(self, req, fp, code, msg, headers, newurl):
+        return None
+
+
+def _redact_auth(text: str) -> str:
+    return _AUTH_REDACT_RE.sub("<redacted>", text or "")
+
+
+def has_git_cli() -> bool:
+    """Return True when the git executable is available on PATH."""
+    return bool(shutil.which("git"))
+
+
+def _windows_github_credential(target="git:https://github.com"):
+    if os.name != "nt":
+        return ""
+
+    class _Credential(ctypes.Structure):
+        _fields_ = [
+            ("Flags", wintypes.DWORD), ("Type", wintypes.DWORD),
+            ("TargetName", wintypes.LPWSTR), ("Comment", wintypes.LPWSTR),
+            ("LastWritten", wintypes.FILETIME), ("CredentialBlobSize", wintypes.DWORD),
+            ("CredentialBlob", ctypes.POINTER(ctypes.c_ubyte)), ("Persist", wintypes.DWORD),
+            ("AttributeCount", wintypes.DWORD), ("Attributes", ctypes.c_void_p),
+            ("TargetAlias", wintypes.LPWSTR), ("UserName", wintypes.LPWSTR),
+        ]
+
+    try:
+        advapi = ctypes.WinDLL("Advapi32", use_last_error=True)
+        ptr = ctypes.POINTER(_Credential)()
+        advapi.CredReadW.argtypes = [wintypes.LPCWSTR, wintypes.DWORD, wintypes.DWORD, ctypes.POINTER(type(ptr))]
+        advapi.CredReadW.restype = wintypes.BOOL
+        advapi.CredFree.argtypes = [ctypes.c_void_p]
+        advapi.CredFree.restype = None
+        if not advapi.CredReadW(target, 1, 0, ctypes.byref(ptr)):
+            return ""
+        try:
+            blob = ctypes.string_at(ptr.contents.CredentialBlob, ptr.contents.CredentialBlobSize)
+            return blob.decode("utf-16le" if b"\x00" in blob else "ascii").rstrip("\x00")
+        finally:
+            advapi.CredFree(ptr)
+    except (OSError, UnicodeError, AttributeError):
+        return ""
+
+
+def _auth_helper_output(cmd, payload=b""):
+    env = os.environ.copy()
+    for key in (*_TOKEN_ENV, "GIT_ASKPASS", "SSH_ASKPASS", "GH_DEBUG"):
+        env.pop(key, None)
+    env.update(GIT_TERMINAL_PROMPT="0", GCM_INTERACTIVE="never", GH_PROMPT_DISABLED="1")
+    try:
+        res = subprocess.run(cmd, input=payload, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL,
+                             env=env, timeout=15, check=False)
+    except (OSError, subprocess.TimeoutExpired):
+        return b""
+    return res.stdout if res.returncode == 0 else b""
+
+
+def _env_github_token() -> str:
+    for key in _TOKEN_ENV:
+        token = (os.environ.get(key) or "").strip()
+        if _TOKEN_RE.fullmatch(token):
+            return token
+    return ""
+
+
+def resolve_github_token() -> str:
+    """Resolve a GitHub token automatically (env -> Windows Credential -> git credential -> gh auth)."""
+    token = _env_github_token()
+    if token:
+        return token
+    token = _windows_github_credential()
+    if _TOKEN_RE.fullmatch(token):
+        return token
+    out = _auth_helper_output(
+        ["git", "-c", "core.askPass=", "credential", "fill"],
+        b"protocol=https\nhost=github.com\n\n",
+    )
+    for line in out.splitlines():
+        if line.startswith(b"password="):
+            cand = line.removeprefix(b"password=").decode("ascii", "replace").strip()
+            if _TOKEN_RE.fullmatch(cand):
+                return cand
+    cand = _auth_helper_output(["gh", "auth", "token", "--hostname", "github.com"]).rstrip(b"\r\n").decode("ascii", "replace")
+    if _TOKEN_RE.fullmatch(cand):
+        return cand
+    raise ValueError(
+        "GitHub token unavailable for direct API board. Run 'gh auth login', sign in via Git, "
+        "or set MISORA_GITHUB_TOKEN / GITHUB_TOKEN."
+    )
+
+
+def probe_github_auth(slug: str | None) -> tuple[bool, str]:
+    """Fast local (zero-network) probe of GitHub board transport readiness for Main Menu badges."""
+    if not slug:
+        return False, "unset"
+    if not _WEB_REPO_SLUG.fullmatch(slug.strip()):
+        return False, "invalid slug"
+    if has_git_cli():
+        return True, "Git push"
+    try:
+        resolve_github_token()
+        return True, "API fallback"
+    except ValueError:
+        return False, "API · NO TOKEN"
+
+
+def detect_git_remote_slug(directory: Path | None) -> str | None:
+    """Return GitHub owner/repo if ``directory`` sits inside a Git repo with a GitHub origin."""
+    if not directory or not has_git_cli():
+        return None
+    try:
+        if not Path(directory).exists():
+            return None
+        proc = subprocess.run(
+            ["git", "-C", str(directory), "remote", "get-url", "origin"],
+            check=False,
+            stdin=subprocess.DEVNULL,
+            capture_output=True,
+            timeout=5,
+            env={**os.environ, "GIT_TERMINAL_PROMPT": "0"},
+        )
+        if proc.returncode != 0:
+            return None
+        return _infer_web_repo(proc.stdout.decode("utf-8", "replace").strip())
+    except (OSError, subprocess.SubprocessError):
+        return None
+
+
+def _git_extra_auth_args() -> list[str]:
+    """If an explicit env token is configured, pass it cleanly via one-shot HTTP header (never saved)."""
+    token = _env_github_token()
+    if not token:
+        return []
+    basic = b64encode(f"x-access-token:{token}".encode("ascii")).decode("ascii")
+    return ["-c", f"http.extraheader=AUTHORIZATION: basic {basic}"]
+
+
+def preflight_git_board(slug: str, *, remote_url: str | None = None, timeout: int = 15) -> tuple[bool, str]:
+    """Fast 1-second connectivity & credential check via ``git ls-remote`` BEFORE extraction."""
+    if not _WEB_REPO_SLUG.fullmatch(slug or ""):
+        return False, f"Invalid GitHub board repo slug: {slug!r} (expected owner/repo)"
+    if not has_git_cli():
+        return False, "git CLI not found on PATH"
+    url = remote_url or f"https://github.com/{slug}.git"
+    env = os.environ.copy()
+    env["GIT_TERMINAL_PROMPT"] = "0"
+    env["GCM_INTERACTIVE"] = "never"
+    cmd = ["git", *_git_extra_auth_args(), "ls-remote", "--heads", url, "main"]
+    try:
+        proc = subprocess.run(
+            cmd, check=False, stdin=subprocess.DEVNULL, capture_output=True,
+            timeout=timeout, env=env,
+        )
+    except subprocess.TimeoutExpired:
+        return False, f"Git preflight timed out after {timeout}s for {slug}"
+    except OSError as exc:
+        return False, f"Git preflight failed: {exc}"
+    if proc.returncode != 0:
+        detail = _redact_auth((proc.stderr or proc.stdout).decode("utf-8", "replace").strip())
+        first_line = detail.splitlines()[0][:180] if detail else f"exit code {proc.returncode}"
+        return False, (
+            f"Cannot access GitHub board {slug}: {first_line}. "
+            "Verify the repository exists and sign in via Git / 'gh auth login'."
+        )
+    out = proc.stdout.decode("utf-8", "replace").strip()
+    if out:
+        sha = out.split()[0][:10]
+        return True, f"connected (main @ {sha})"
+    return True, "connected (empty repository — will initialize main)"
+
+
+def _managed_cache_dir(state_dir: Path, slug: str) -> Path:
+    safe_name = slug.replace("/", "__")
+    if not re.fullmatch(r"[A-Za-z0-9._-]+__[A-Za-z0-9._-]+", safe_name):
+        raise ValueError(f"Invalid GitHub board repo slug: {slug!r}")
+    return checked(ensure_safe_directory(checked(state_dir / "web_cache")) / f"{safe_name}.git")
+
+
+def _managed_remote_url(slug: str) -> str:
+    return f"https://github.com/{slug}.git"
+
+
+def _ensure_managed_bare_repo(cache_dir: Path, remote_url: str) -> Path:
+    """Create or reuse an internal bare Git cache under ``work_dir/.local/web_cache/``."""
+    if not (cache_dir / "HEAD").is_file():
+        ensure_safe_directory(cache_dir.parent)
+        if cache_dir.exists():
+            shutil.rmtree(cache_dir, ignore_errors=True)
+        cache_dir.mkdir(parents=True, exist_ok=True)
+        _git_process(cache_dir, "init", "--bare", "--initial-branch=main", timeout=30)
+        _git_process(cache_dir, "remote", "add", "origin", remote_url, timeout=15)
+        _git_process(cache_dir, "config", "core.autocrlf", "false", timeout=15)
+        _git_process(cache_dir, "config", "gc.auto", "0", timeout=15)
+    else:
+        cur = _git(cache_dir, "remote", "get-url", "origin", timeout=15).strip()
+        if cur != remote_url:
+            _git_process(cache_dir, "remote", "set-url", "origin", remote_url, timeout=15)
+    return cache_dir
+
+
+def _git_push_with_progress(
+    repo: Path,
+    refspec: str,
+    *,
+    label: str,
+    extra_args: list[str] | None = None,
+    timeout: int = 300,
+    expected_head_sha: str | None = None,
+) -> subprocess.CompletedProcess:
+    """Run ``git push --progress`` streaming Git's live object/MB progress onto stderr."""
+    env = os.environ.copy()
+    env["GIT_TERMINAL_PROMPT"] = "0"
+    env["GCM_INTERACTIVE"] = "never"
+    lease = [f"--force-with-lease=refs/heads/main:{expected_head_sha}"] if expected_head_sha else []
+    cmd = ["git", *(extra_args or ()), "-C", str(repo), "push", "--progress", *lease, "origin", refspec]
+    captured: list[str] = []
+    with _progress.Spinner(label, auto_tick=True, cancel_hint=True) as sp:
+        proc = subprocess.Popen(
+            cmd,
+            stdin=subprocess.DEVNULL,
+            stdout=subprocess.PIPE,
+            stderr=subprocess.PIPE,
+            env=env,
+        )
+        deadline = time.monotonic() + timeout
+        try:
+            assert proc.stderr is not None
+            buf = bytearray()
+            while True:
+                if time.monotonic() > deadline:
+                    proc.kill()
+                    raise ValueError(f"git push timed out after {timeout}s")
+                chunk = proc.stderr.read(256)
+                if not chunk:
+                    break
+                buf.extend(chunk)
+                while b"\r" in buf or b"\n" in buf:
+                    r_idx = buf.find(b"\r")
+                    n_idx = buf.find(b"\n")
+                    cut = min(i for i in (r_idx, n_idx) if i >= 0)
+                    line = _redact_auth(bytes(buf[:cut]).decode("utf-8", "replace").strip())
+                    del buf[:cut + 1]
+                    if line:
+                        captured.append(line)
+                        sp.tick(line[:72])
+            if buf:
+                tail = _redact_auth(bytes(buf).decode("utf-8", "replace").strip())
+                if tail:
+                    captured.append(tail)
+            out_bytes = proc.stdout.read() if proc.stdout else b""
+            rc = proc.wait(timeout=15)
+        except BaseException:
+            try:
+                proc.kill()
+                proc.wait(timeout=5)
+            except OSError:
+                pass
+            raise
+    return subprocess.CompletedProcess(cmd, rc, out_bytes, "\n".join(captured).encode("utf-8"))
+
+
+def _publish_managed_git(
+    cache_dir: Path,
+    slug: str,
+    stage: Path,
+    prefix: str,
+    expected: set[str],
+    run: str,
+    *,
+    remote_url: str | None = None,
+) -> str:
+    """Publish staged tree onto ``origin/main`` via managed bare Git cache (zero REST API calls)."""
+    url = remote_url or _managed_remote_url(slug)
+    _ensure_managed_bare_repo(cache_dir, url)
+    auth_args = _git_extra_auth_args()
+    file_count = len(expected)
+    last_err = ""
+
+    for attempt in range(1, 4):
+        stage_prog = _progress.StageProgress(4)
+        with stage_prog.spin(f"Git fetching {slug} main (attempt {attempt}/3)", auto_tick=True, cancel_hint=True):
+            # Shallow treeless fetch keeps bandwidth tiny even on huge board repos.
+            fetch_proc = _git_process(
+                cache_dir, *auth_args, "fetch", "--no-tags", "--depth=1",
+                "origin", "+refs/heads/main:refs/remotes/origin/main",
+                timeout=120, allowed=(0, 1, 128),
+            )
+            base = ""
+            if fetch_proc.returncode == 0:
+                rev = _git_process(cache_dir, "rev-parse", "--verify", "refs/remotes/origin/main",
+                                   timeout=15, allowed=(0, 128))
+                if rev.returncode == 0:
+                    base = rev.stdout.decode("utf-8", "replace").strip()
+            else:
+                detail = _redact_auth((fetch_proc.stderr or fetch_proc.stdout).decode("utf-8", "replace").strip())
+                if "couldn't find remote ref" not in detail.lower():
+                    raise ValueError(f"git fetch failed for {slug}: {detail}")
+
+        index_file = stage.parent / f"index.{attempt}"
+        if index_file.exists():
+            index_file.unlink(missing_ok=True)
+
+        def staged(*args):
+            return _git_process(
+                stage, f"--git-dir={cache_dir}", f"--work-tree={stage}", *args,
+                index=index_file, timeout=180,
+            ).stdout.decode("utf-8", "replace").strip()
+
+        with stage_prog.spin(f"Git staging {file_count:,} files into compressed pack", auto_tick=True, cancel_hint=True):
+            if base:
+                staged("read-tree", base)
+            staged("add", "--", prefix)
+            if base:
+                actual_paths = set(staged("diff", "--cached", "--name-only", base).splitlines())
+            else:
+                actual_paths = set(staged("ls-files", "--cached").splitlines())
+            if actual_paths != expected:
+                raise ValueError("unexpected staged paths in managed Git publish")
+
+        with stage_prog.spin(f"Git committing {run}", auto_tick=True, cancel_hint=True):
+            tree_sha = staged("write-tree")
+            commit_args = ["commit-tree", tree_sha]
+            if base:
+                commit_args.extend(["-p", base])
+            commit_args.extend(["-m", "Translate story " + run])
+            # Ensure author/committer identity exists even on fresh Windows installs.
+            commit = _git_process(
+                stage,
+                "-c", "user.name=Misora Story",
+                "-c", "user.email=misora-story@local.invalid",
+                f"--git-dir={cache_dir}", f"--work-tree={stage}",
+                *commit_args, index=index_file, timeout=60,
+            ).stdout.decode("utf-8", "replace").strip()
+
+        push_res = _git_push_with_progress(
+            cache_dir,
+            f"{commit}:refs/heads/main",
+            label=f"[4/4] Git pushing {file_count:,} files to {slug}",
+            extra_args=auth_args,
+            timeout=300,
+        )
+        if push_res.returncode == 0:
+            return commit
+        detail = _redact_auth((push_res.stderr or push_res.stdout).decode("utf-8", "replace").strip())
+        last_err = detail or f"exit code {push_res.returncode}"
+        lower = last_err.lower()
+        if any(tok in lower for tok in ("non-fast-forward", "fetch first", "[rejected]", "cannot lock ref")):
+            if attempt < 3:
+                continue
+        raise ValueError(f"git push failed for {slug}: {last_err}")
+
+    raise ValueError(f"git push failed after 3 attempts due to concurrent main updates: {last_err}")
+
+

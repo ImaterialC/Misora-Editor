@@ -1,0 +1,498 @@
+"""Native ADV, speaker and dialogue controls, Quick Edit and calibrated rulers."""
+
+from __future__ import annotations
+
+from typing import Any, Dict, List, Optional, Tuple
+
+from ui.legacy_seam import is_alt_modifier, legacy_host as host
+
+
+def _commit_adv_change(app, delta, *, label=None, reverse=False):
+    """Commit a checked proposal, or replay an already popped local operation."""
+    path = host.Path(delta.file_path).resolve()
+    doc = app.current_doc
+    entry = app.open_documents[path]
+    journal = app.undo_journal
+    local = delta.native_adv_override
+    dirty = app.is_dirty, entry.get("dirty")
+    had_dirty = "dirty" in entry
+    if local is not None:
+        records, boxes, breaks = doc.records[:], doc.boxes, doc.break_char
+        removed = doc.removed_records.copy()
+        original_shape = host.adv_edits._shape(doc)
+    else:
+        _, target, argument = delta.native_adv
+    if label is not None:
+        # Publication may evict an old op and clear redo before a checkpoint fails.
+        with journal._lock:
+            state = journal._get_state(path)
+            history = state.undo_stack[:], state.redo_stack[:], state.revision, journal._last_active_file
+    try:
+        if local is not None:
+            doc.records[:] = host.adv_edits.local_override_records(doc, local[2], reverse)
+            doc._rebuild_boxes()
+            if not host.adv_edits.local_result_matches(doc, delta, reverse, original_shape):
+                raise ValueError("Live override differs from the verified projection")
+        else:
+            doc.records[target.row].args[0] = argument
+        app._mark_document_dirty(path)
+        if label is not None:
+            journal.record_native_adv(delta, label)
+        if local is not None or str(path) in app._saved_state_checkpoints:
+            app._evaluate_checkpoints_for_op(host.UndoOperation(label or "Local ADV", 0, [delta]))
+    except Exception:
+        if local is not None:
+            doc.records[:] = records
+            doc.boxes, doc.break_char = boxes, breaks
+            doc.removed_records.clear()
+            doc.removed_records.update(removed)
+        else:
+            doc.records[target.row].args[0] = target.args[0]
+        app.is_dirty, entry["dirty"] = dirty
+        if not had_dirty:
+            entry.pop("dirty")
+        if label is not None:
+            with journal._lock:
+                state.undo_stack, state.redo_stack, state.revision, journal._last_active_file = history
+        # History replay leaves the failed pop to the caller's normal restoration.
+        raise
+    finally:
+        app._adv_projection = app._clean_metrics = None
+    doc._adv_outstanding = True
+
+
+def _assign_speaker_to_current_box(self, new_speaker: str) -> None:
+    if getattr(self, "is_box0_active", False):
+        return
+    self.speaker_var.set(new_speaker)
+    self._commit_speaker_edit(source="menu")
+
+
+def _append_speaker_attribute(self, attr_suffix: str) -> None:
+    cur = self.speaker_var.get().strip()
+    new_val = f"{cur}{attr_suffix}" if cur else attr_suffix
+    self.speaker_var.set(new_val)
+    self._on_speaker_edited()
+    self.show_toast(f"Updated speaker: {new_val}")
+
+
+def _prompt_append_speaker_attribute(self) -> None:
+    """Modal prompt to append a custom attribute/variant to current speaker."""
+    t = self.theme
+    dlg = host.tk.Toplevel(self)
+    dlg.title("Append Speaker Attribute")
+    dlg.geometry("380x150")
+    dlg.resizable(False, False)
+    dlg.transient(self)
+    dlg.grab_set()
+    dlg.configure(bg=t["bg_panel"])
+    host.apply_window_icon(dlg)
+
+    host.tk.Label(dlg, text="Enter Attribute (e.g. （サマー） or (Summer)):", font=("Segoe UI", 9, "bold"), bg=t["bg_panel"], fg=host.best_contrast_fg(t["bg_panel"])).pack(padx=14, pady=(14, 6), anchor="w")
+    var_attr = host.tk.StringVar(master=dlg, value="（サマー）")
+    ent = host.tk.Entry(dlg, textvariable=var_attr, font=("Segoe UI", 10), bg=t["bg_editor"], fg=host.best_contrast_fg(t["bg_editor"]))
+    ent.pack(fill="x", padx=14, pady=4)
+    ent.focus_set()
+    ent.select_range(0, host.tk.END)
+
+    btn_row = host.tk.Frame(dlg, bg=t["bg_panel"])
+    btn_row.pack(fill="x", padx=14, pady=10)
+
+    def _safe_close(_e: Optional[host.tk.Event] = None):
+        host.safe_grab_release(dlg)
+        dlg.destroy()
+
+    def _commit():
+        val = var_attr.get().strip()
+        if val:
+            self._append_speaker_attribute(val)
+        _safe_close()
+
+    dlg.protocol("WM_DELETE_WINDOW", _safe_close)
+    dlg.bind("<Escape>", _safe_close)
+    ent.bind("<Return>", lambda e: _commit())
+    host.ttk.Button(btn_row, text="Append", style="Pink.TButton", command=_commit).pack(side="right", padx=(4, 0))
+    host.ttk.Button(btn_row, text="Cancel", style="TButton", command=_safe_close).pack(side="right")
+
+
+def _on_card_focus_in(self, box_idx: int) -> None:
+    """Update active indicators and controls when a Box Card gains focus."""
+    if getattr(self, "_suppress_continuous_events", False) or not self.current_doc:
+        return
+
+    self.is_box0_active = (box_idx == -1)
+    if box_idx != -1 and 0 <= box_idx < len(self.current_doc.boxes):
+        self.current_box_idx = box_idx
+
+    self._highlight_active_card_header(box_idx)
+    self._sync_header_controls_for_card(box_idx)
+    self._update_raw_view()
+
+
+def _sync_header_controls_for_card(self, box_idx: int) -> None:
+    """Sync top ribbon controls (speaker, voice cue, box counter) to active card."""
+    host.sync_box_actions(self)
+    if not self.current_doc:
+        return
+    total = len(self.current_doc.boxes) if self.current_doc.boxes else 0
+    if box_idx == -1:
+        self.speaker_var.set("")
+        self._speaker_ac_user_typed = False
+        if hasattr(self, "entry_speaker"):
+            self.entry_speaker.config(state="disabled")
+        if hasattr(self, "btn_speaker_dropdown"):
+            self.btn_speaker_dropdown.config(state="disabled")
+        host.sync_pa01_nav_capsule(self, 0, total, True)
+        host.update_voice_cue_badge(self, "", 0)
+        if hasattr(self, "btn_lock_box") and self.btn_lock_box.winfo_exists():
+            lock_bg = self.theme["bg_panel"]
+            lock_fg = host.best_contrast_fg(lock_bg, self.theme["fg_text"], "#ffffff")
+            ico_lock = host.load_pa01_icon(self, "lock_open", bg_hex=lock_bg)
+            lock_kw = {"text": "🔓", "bg": lock_bg, "fg": lock_fg, "bd": 0, "relief": "flat", "highlightthickness": 0}
+            if ico_lock is not None:
+                lock_kw["image"] = ico_lock
+                lock_kw["compound"] = "none"
+                self.btn_lock_box._pa01_icon_ref = ico_lock
+            self.btn_lock_box.config(**lock_kw)
+        if hasattr(self, "btn_prev"):
+            self.btn_prev.config(state="disabled")
+        if hasattr(self, "btn_next"):
+            self.btn_next.config(state="normal" if total > 0 else "disabled")
+    elif 0 <= box_idx < total:
+        box = self.current_doc.boxes[box_idx]
+        self._sync_speaker_controls_for_doc(self.current_doc, box)
+        self._speaker_ac_user_typed = False
+        host.sync_pa01_nav_capsule(self, box_idx, total, False)
+        if hasattr(self, "lbl_voice_cue"):
+            host.update_voice_cue_badge(self, box.voice_cue, len(box.segs))
+        if hasattr(self, "lbl_segs_badge"):
+            self.lbl_segs_badge.config(text="")
+        if hasattr(self, "btn_lock_box") and self.btn_lock_box.winfo_exists():
+            is_locked = box_idx in self._locked_boxes
+            lock_bg = self.theme["accent_yellow"] if is_locked else self.theme["bg_panel"]
+            lock_fg = host.best_contrast_fg(lock_bg, self.theme["fg_text"], "#ffffff")
+            ico_lock = host.load_pa01_icon(self, "lock_closed" if is_locked else "lock_open", bg_hex=lock_bg, size=(18, 18))
+            lock_kw = {"text": "🔒" if is_locked else "🔓", "bg": lock_bg, "fg": lock_fg, "bd": 0, "relief": "flat", "highlightthickness": 0}
+            if ico_lock is not None:
+                lock_kw["image"] = ico_lock
+                lock_kw["compound"] = "none"
+                self.btn_lock_box._pa01_icon_ref = ico_lock
+            self.btn_lock_box.config(**lock_kw)
+        if hasattr(self, "btn_prev"):
+            can_prev = (box_idx > 0) or (self.current_doc and self.current_doc.has_metadata())
+            self.btn_prev.config(state="normal" if can_prev else "disabled")
+        if hasattr(self, "btn_next"):
+            self.btn_next.config(state="normal" if box_idx < total - 1 else "disabled")
+
+    if hasattr(self, "_refresh_raw_text_panel"):
+        self._refresh_raw_text_panel()
+
+
+def _copy_single_card_dialogue(self, box_idx: int) -> None:
+    """Copy dialogue from a single Box Card to clipboard."""
+    if self.current_doc and 0 <= box_idx < len(self.current_doc.boxes):
+        text = self.current_doc.boxes[box_idx].clean_text
+        self.clipboard_clear()
+        self.clipboard_append(text)
+        self.show_toast(f"📋 Copied dialogue from Dialogue Box #{box_idx + 1}")
+
+
+def _card_shortcut_wrap(self, w: host.tk.Text, open_t: str, close_t: str) -> None:
+    """Wrap selected text in card editor with NGUI tags."""
+    try:
+        sel_first = w.index("sel.first")
+        sel_last = w.index("sel.last")
+        txt = w.get(sel_first, sel_last)
+        w.delete(sel_first, sel_last)
+        w.insert(sel_first, f"{open_t}{txt}{close_t}")
+    except host.tk.TclError:
+        w.insert(host.tk.INSERT, f"{open_t}{close_t}")
+    self._commit_widget_edit(w)
+
+
+def _reset_speaker_pin(self, notify: bool = False) -> None:
+    """Clear pinned speaker state and restore button visual styling."""
+    was_pinned = bool(getattr(self, "_is_speaker_pinned", False))
+    self._is_speaker_pinned = False
+    self._pinned_speaker_name = None
+    if hasattr(self, "btn_pin_speaker") and self.btn_pin_speaker.winfo_exists():
+        t = self.theme
+        btn_bg = t.get("bg_panel", "#faf8fe")
+        ico_pin = self.get_icon("pin", (16, 16), dpi_aware=True)
+        pin_kw = {"bg": btn_bg, "relief": "flat"}
+        if ico_pin is not None:
+            pin_kw["image"] = ico_pin
+            pin_kw["compound"] = "none"
+            self.btn_pin_speaker._pa01_icon_ref = ico_pin
+            self.ico_pin = ico_pin
+        self.btn_pin_speaker.config(**pin_kw)
+    if notify and was_pinned:
+        self.show_toast("Speaker Unpinned")
+
+
+def _on_toggle_pin_speaker(self) -> None:
+    """Toggle persistent speaker pinning (captures canonical speaker identity; U-02)."""
+    if self._is_speaker_pinned:
+        self._reset_speaker_pin(notify=True)
+        return
+    if not self.current_doc or not self.current_doc.boxes:
+        self.show_toast("No story document loaded")
+        return
+    if getattr(self, "is_box0_active", False):
+        captured = ""
+    elif 0 <= self.current_box_idx < len(self.current_doc.boxes):
+        captured = self.current_doc.boxes[self.current_box_idx].speaker
+    else:
+        captured = ""
+    self._is_speaker_pinned = True
+    self._pinned_speaker_name = captured
+    t = self.theme
+    if hasattr(self, "btn_pin_speaker") and self.btn_pin_speaker.winfo_exists():
+        pin_bg = t["highlight_bg"]
+        ico_pin = self.get_icon("pin", (16, 16), dpi_aware=True)
+        pin_kw = {"bg": pin_bg, "relief": "sunken"}
+        if ico_pin is not None:
+            pin_kw["image"] = ico_pin
+            pin_kw["compound"] = "none"
+            self.btn_pin_speaker._pa01_icon_ref = ico_pin
+            self.ico_pin = ico_pin
+        self.btn_pin_speaker.config(**pin_kw)
+    disp = captured if captured else "(Narration)"
+    self.show_toast(f"📌 Speaker Pinned: '{disp}' locked for Next/Prev & New Dialogue Box")
+
+
+def _on_size_dropdown_clicked(self) -> None:
+    """Inspect native size first. Inline markup remains an explicit legacy choice."""
+    previous = getattr(self, "_size_menu", None)
+    if previous is not None:
+        previous.destroy()
+    menu = self._size_menu = host.tk.Menu(self, tearoff=0)
+    state = self._current_adv_state()
+    if state is not None:
+        self.adv_inspector.populate_menu(menu, size_only=True)
+        menu.add_separator()
+    legacy = host.tk.Menu(menu, tearoff=0)
+    for title, value in (("Small (80%)", "80%"), ("Large (130%)", "130%"),
+                         ("Extra Large / Roar (160%)", "160%"), ("Huge (200%)", "200%"),
+                         ("Close size tag", None)):
+        legacy.add_command(label=title, command=lambda size=value: self.on_insert_font_size(size))
+    menu.add_cascade(label="Inline size (Legacy)", menu=legacy)
+    from ui.dark_menubar import popup
+    popup(menu, self.btn_size.winfo_rootx(),
+          self.btn_size.winfo_rooty() + self.btn_size.winfo_height())
+
+
+def on_insert_font_size(self, size_val: Optional[str]) -> None:
+    """Insert font size tags (<size=...>...</size>) around selection or at caret."""
+    if not getattr(self, "is_box0_active", False) and self.current_doc and self.is_box_locked(self.current_box_idx):
+        self.show_toast(f"Dialogue Box #{self.current_box_idx + 1} is locked.")
+        return
+
+    if self.var_continuous_view.get() and self.current_doc:
+        self.var_continuous_view.set(False)
+        self._on_toggle_continuous_view()
+
+    from ui.live_preview import is_legacy_mode, set_preview_mode
+    if is_legacy_mode(self):
+        set_preview_mode(self, "off", render=False)
+        self._auto_resize_dialogue_box()
+        self._update_top_header_title()
+
+    target = self.txt_dialogue
+    if self.var_continuous_view.get() and hasattr(self, "_card_widgets") and self.current_box_idx in self._card_widgets:
+        target = self._get_card_text_widget(self.current_box_idx)
+
+    if size_val:
+        open_t = f"<size={size_val}>"
+        close_t = "</size>"
+        try:
+            sel_first = target.index("sel.first")
+            sel_last = target.index("sel.last")
+            sel_txt = target.get(sel_first, sel_last)
+            target.delete(sel_first, sel_last)
+            target.insert(sel_first, f"{open_t}{sel_txt}{close_t}")
+        except host.tk.TclError:
+            target.insert(host.tk.INSERT, f"{open_t}{close_t}")
+            target.mark_set(host.tk.INSERT, f"{host.tk.INSERT} - {len(close_t)}c")
+    else:
+        target.insert(host.tk.INSERT, "</size>")
+
+    target.focus_set()
+    self._commit_widget_edit(target)
+
+
+def on_clear_search_highlights(self, *, silent: bool = False) -> None:
+    """Clear editor `search_hit` presentation tags without mutating results, text, dirty state, or Undo."""
+    if vars(self).get("_subtitle_workspace"):
+        self._subtitle_workspace.text.tag_remove("search_hit", "1.0", "end")
+    self._search_highlights_active = False
+    summary = getattr(vars(self).get("_as_box0_card"), "txt_summary", None)
+    if summary is not None and summary.winfo_exists():
+        summary.tag_remove("search_hit", "1.0", host.tk.END)
+    for attr in ("txt_dialogue", "txt_continuous", "txt_box0_summary", "txt_all_script"):
+        w = getattr(self, attr, None)
+        if w is not None:
+            try:
+                if not hasattr(w, "winfo_exists") or w.winfo_exists():
+                    w.tag_remove("search_hit", "1.0", host.tk.END)
+            except Exception:
+                pass
+    seen_cards = set()
+    for seq_cards in (
+        getattr(self, "_as_visible_cards", {}).values(),
+        getattr(self, "_as_card_pool", ()),
+    ):
+        for card in list(seq_cards):
+            if card is None or id(card) in seen_cards:
+                continue
+            seen_cards.add(id(card))
+            body = getattr(card, "txt_body", None)
+            if body is not None:
+                try:
+                    if not hasattr(body, "winfo_exists") or body.winfo_exists():
+                        body.tag_remove("search_hit", "1.0", host.tk.END)
+                except Exception:
+                    pass
+    box0_card = getattr(self, "_as_box0_card", None)
+    if box0_card is not None:
+        summary = getattr(box0_card, "txt_summary", None)
+        if summary is not None:
+            try:
+                if not hasattr(summary, "winfo_exists") or summary.winfo_exists():
+                    summary.tag_remove("search_hit", "1.0", host.tk.END)
+            except Exception:
+                pass
+    if not silent and hasattr(self, "show_toast"):
+        self.show_toast("Cleared search highlights (results preserved)")
+
+
+def _highlight_dialogue_matches(
+    self,
+    explicit_span: Optional[Tuple[int, int]] = None,
+    *,
+    scroll_to_first: bool = True,
+) -> None:
+    """Highlight active search keyword spans inside the single-box dialogue editor."""
+    if not self.current_doc and self.var_preview_compiled.get():
+        return
+
+    self.txt_dialogue.tag_remove("search_hit", "1.0", host.tk.END)
+
+    if explicit_span is not None:
+        s, e = explicit_span
+        if e > s:
+            start_idx = f"1.0 + {s}c"
+            end_idx = f"1.0 + {e}c"
+            self.txt_dialogue.tag_add("search_hit", start_idx, end_idx)
+            raise_tags = getattr(self, "_raise_dialogue_tags", None)
+            if callable(raise_tags):
+                raise_tags(self.txt_dialogue)
+            if scroll_to_first:
+                self.txt_dialogue.see(start_idx)
+            return
+
+    if not getattr(self, "_search_highlights_active", True):
+        return
+
+    if not self.active_search_options or not self.active_search_options.query.strip():
+        return
+
+    text = self.txt_dialogue.get("1.0", "end-1c")
+    if not text:
+        return
+
+    try:
+        matcher = self.search_engine._compile_matcher(self.active_search_options)
+        matches = matcher(text)
+        for s, e, _ in matches:
+            if e > s:
+                self.txt_dialogue.tag_add("search_hit", f"1.0 + {s}c", f"1.0 + {e}c")
+        if matches:
+            raise_tags = getattr(self, "_raise_dialogue_tags", None)
+            if callable(raise_tags):
+                raise_tags(self.txt_dialogue)
+            if scroll_to_first:
+                self.txt_dialogue.see(f"1.0 + {matches[0][0]}c")
+    except Exception:
+        pass
+
+
+def _rebuild_quick_edit_widgets(self, box: Optional[host.Box], box_idx: Optional[int]) -> None:
+    """Show/hide unified single-box Quick Edit surface with idempotent pack geometry (Q-22)."""
+    if not hasattr(self, "txt_quick_edit") or not self.txt_quick_edit.winfo_exists():
+        return
+
+    if not self.current_doc:
+        for w in (self.txt_quick_edit, self.qe_scroll_x, self.qe_scroll_y):
+            if self._is_widget_packed(w):
+                w.pack_forget()
+        self.lbl_qe_title.config(text="Quick Edit — No Story Document")
+        self.lbl_qe_segs_badge.config(text="")
+        self.lbl_qe_placeholder.config(text="Open a story bundle or v2 script to use Quick Edit.")
+        if not self._is_widget_packed(self.lbl_qe_placeholder):
+            self.lbl_qe_placeholder.pack(fill="both", expand=True)
+        self._qe_seg_widgets = []
+        self._qe_session = None
+        self._qe_stale = False
+        self._clear_widget_owners("quick_edit")
+        return
+
+    if getattr(self, "is_box0_active", False) or box is None or box_idx is None:
+        for w in (self.txt_quick_edit, self.qe_scroll_x, self.qe_scroll_y):
+            if self._is_widget_packed(w):
+                w.pack_forget()
+        if getattr(self, "is_box0_active", False):
+            self.lbl_qe_title.config(text="Quick Edit — Box 0 (Story Metadata)")
+            placeholder_msg = "Box 0 metadata is edited in Dialogue Box 0 Metadata mode."
+        else:
+            self.lbl_qe_title.config(text="Quick Edit — 0 Dialogue Boxes")
+            placeholder_msg = "Select a dialogue box to edit."
+        self.lbl_qe_segs_badge.config(text="")
+        self.lbl_qe_placeholder.config(text=placeholder_msg)
+        if not self._is_widget_packed(self.lbl_qe_placeholder):
+            self.lbl_qe_placeholder.pack(fill="both", expand=True)
+        self._qe_seg_widgets = []
+        self._qe_session = None
+        self._qe_stale = False
+        self._clear_widget_owners("quick_edit")
+        return
+
+    if self._is_widget_packed(self.lbl_qe_placeholder):
+        self.lbl_qe_placeholder.pack_forget()
+    if not self._is_widget_packed(self.txt_quick_edit):
+        for w in (self.qe_scroll_y, self.qe_scroll_x, self.txt_quick_edit):
+            if self._is_widget_packed(w):
+                w.pack_forget()
+        self.qe_scroll_y.pack(side="right", fill="y")
+        self.qe_scroll_x.pack(side="bottom", fill="x")
+        self.txt_quick_edit.pack(side="left", fill="both", expand=True)
+    self._qe_seg_widgets = [self.txt_quick_edit]
+
+    sp_disp = box.speaker if box.speaker else "(Narration)"
+    n_segs = len(box.segs)
+    self.lbl_qe_title.config(text=f"Quick Edit — Box #{box_idx + 1}: {sp_disp}")
+    self.lbl_qe_segs_badge.config(text=f"[{n_segs} segs]" if n_segs > 1 else "")
+
+    self._suppress_qe_events = True
+    try:
+        self.txt_quick_edit.config(state="normal")
+        self.txt_quick_edit.delete("1.0", host.tk.END)
+        self.txt_quick_edit.insert("1.0", box.clean_text)
+        self.txt_quick_edit.edit_modified(False)
+        self._qe_session = {
+            "file_path": str(self.current_file_path or ""),
+            "doc": self.current_doc,
+            "box_uid": host._get_box_uid(box),
+            "box_index": box_idx,
+            "old_snapshot": self._snapshot_box(box),
+            "dirty": False,
+        }
+        self._stamp_widget_owner(
+            "quick_edit",
+            (id(self.current_doc), host._get_box_uid(box), str(self.current_file_path or "")),
+        )
+        self._qe_stale = False
+    finally:
+        self._suppress_qe_events = False
+
+

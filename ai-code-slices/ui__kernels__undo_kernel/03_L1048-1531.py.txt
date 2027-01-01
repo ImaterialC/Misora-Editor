@@ -1,0 +1,484 @@
+def _apply_box_structural_delta(self, delta, reverse, refresh_ui) -> bool:
+    target_file = host.Path(delta.file_path) if delta.file_path else None
+    if not self._ensure_delta_target_active(target_file):
+        return False
+    if not self.current_doc:
+        return False
+    is_insert = (delta.op_type == "insert") if not reverse else (delta.op_type != "insert")
+    indices = getattr(delta, "indices", None)
+    delta_jp_keys = getattr(delta, "jp_keys", None)
+    if not hasattr(self, "_original_jp_by_uid") or self._original_jp_by_uid is None:
+        self._original_jp_by_uid = {}
+    if not hasattr(self, "_modified_box_uids"):
+        self._modified_box_uids = set()
+    target_p = target_file or self.current_file_path
+    snap = _capture_doc_replay_state(self, target_p)
+    has_selected_boxes = snap["has_selected"]
+    if has_selected_boxes and hasattr(self, "_snapshot_selected_box_uids"):
+        sel_uids, box0_sel = self._snapshot_selected_box_uids()
+    else:
+        sel_uids, box0_sel = set(), False
+    pending_jp_register: List[Tuple[int, str]] = []
+    pending_jp_unregister: List[int] = []
+    try:
+        self._clear_widget_owners()
+        if is_insert:
+            if indices is not None and len(indices) == len(delta.snapshots):
+                iter_pairs = list(zip(indices, delta.snapshots))
+                self.current_box_idx = indices[0] if indices else delta.box_index
+            else:
+                iter_pairs = [(delta.box_index + offset, snap_b) for offset, snap_b in enumerate(delta.snapshots)]
+                self.current_box_idx = delta.box_index
+            for offset, (idx, snap_b) in enumerate(iter_pairs):
+                inserted_box = self.current_doc.insert_box(idx, snap_b)
+                new_uid = host._get_box_uid(inserted_box)
+                jp_val = (
+                    delta_jp_keys[offset]
+                    if isinstance(delta_jp_keys, list) and offset < len(delta_jp_keys)
+                    else None
+                )
+                if new_uid is not None:
+                    self._modified_box_uids.add(new_uid)
+                    if jp_val:
+                        self._original_jp_by_uid[new_uid] = jp_val
+                        pending_jp_register.append((new_uid, jp_val))
+        else:
+            if indices is not None:
+                delete_indices = list(indices)
+            else:
+                delete_indices = list(range(delta.box_index, delta.box_index + len(delta.snapshots)))
+            deleted_uids = [
+                host._get_box_uid(self.current_doc.boxes[i])
+                for i in delete_indices
+                if 0 <= i < len(self.current_doc.boxes)
+            ]
+            self.current_doc.delete_boxes(delete_indices)
+            for duid in deleted_uids:
+                if duid is not None:
+                    self._original_jp_by_uid.pop(duid, None)
+                    self._modified_box_uids.discard(duid)
+                    if hasattr(self, "_locked_box_uids"):
+                        self._locked_box_uids.discard(duid)
+                    pending_jp_unregister.append(duid)
+            target_box = indices[0] if indices else delta.box_index
+            self.current_box_idx = max(0, min(target_box, len(self.current_doc.boxes) - 1)) if self.current_doc.boxes else 0
+
+        if hasattr(self, "sync_manager") and self.sync_manager is not None:
+            for new_uid, jp_val in pending_jp_register:
+                self.sync_manager.register_jp_key(new_uid, jp_val)
+                snap["sync_registered_uids"].append(new_uid)
+            if pending_jp_unregister and hasattr(self.sync_manager, "unregister_jp_keys"):
+                self.sync_manager.unregister_jp_keys(pending_jp_unregister)
+                snap["sync_unregistered_uids"].extend(pending_jp_unregister)
+
+        self.is_box0_active = bool((not self.current_doc.boxes) and self.current_doc.has_metadata())
+        if has_selected_boxes and hasattr(self, "_restore_selected_box_uids"):
+            self._restore_selected_box_uids(sel_uids, box0_sel)
+        elif hasattr(self, "_reset_as_selection_anchor"):
+            self._reset_as_selection_anchor()
+
+        open_k = snap["open_k"]
+        if open_k is not None and open_k in getattr(self, "open_documents", {}):
+            ent = self.open_documents[open_k]
+            ent["original_jp_by_uid"] = dict(self._original_jp_by_uid)
+            ent["modified_box_uids"] = set(self._modified_box_uids)
+            if hasattr(self, "_locked_box_uids"):
+                ent["locked_box_uids"] = set(self._locked_box_uids)
+        self._resync_box_indices_from_uids()
+        self._mark_document_dirty(target_p)
+        if refresh_ui:
+            self._update_views()
+            if self._should_sync_clean_view_after_history():
+                self._sync_clean_view_to_current_box()
+            self._dirty_state_changed()
+    except Exception as exc:
+        _restore_doc_replay_state(self, snap, exc)
+        raise
+    return True
+
+
+def _apply_plain_text_delta(self, delta, reverse, refresh_ui) -> bool:
+    target_tx = delta.old_content if reverse else delta.new_content
+    target_file = host.Path(delta.file_path) if delta.file_path else None
+    if not self._ensure_delta_target_active(target_file):
+        return False
+    self._plain_text_content = target_tx
+    target_p = target_file or self.current_file_path
+    if target_p and hasattr(self, "open_documents"):
+        open_k = self._find_open_doc_key(target_p) if hasattr(self, "_find_open_doc_key") else host.Path(target_p).resolve()
+        if open_k and open_k in self.open_documents:
+            self.open_documents[open_k]["plain_text"] = target_tx
+    self._mark_document_dirty(target_p)
+    if refresh_ui:
+        self._update_views()
+    return True
+
+
+def _call_restore_bundle_checked(
+    self,
+    src_bak: Any,
+    dst_path: host.Path,
+    *,
+    expected_source_sha256: str,
+    expected_post_sha256: str,
+) -> None:
+    """Invoke _restore_bundle_atomic with conditional SHA checks when supported, keeping legacy 2-arg mocks intact."""
+    restore_fn = self._restore_bundle_atomic
+    supports_kw = False
+    try:
+        sig = inspect.signature(restore_fn)
+        params = sig.parameters
+        supports_kw = (
+            "expected_source_sha256" in params
+            or any(p.kind == inspect.Parameter.VAR_KEYWORD for p in params.values())
+        )
+    except (TypeError, ValueError):
+        supports_kw = False
+
+    if supports_kw:
+        restore_fn(
+            src_bak,
+            dst_path,
+            expected_source_sha256=expected_source_sha256,
+            verify_postimage_sha256=expected_post_sha256,
+        )
+        return
+
+    # Legacy 2-arg callable (e.g. test monkeypatch): verify preimage before call and postimage after.
+    live_sha = host.compute_file_fingerprint(dst_path).sha256
+    if live_sha != expected_source_sha256.lower():
+        raise host.ExternalBundleModifiedError(
+            f"Target bundle '{dst_path.name}' changed externally before restore.",
+            dst_path,
+            expected_source_sha256,
+            live_sha,
+        )
+    restore_fn(src_bak, dst_path)
+    post_sha = host.compute_file_fingerprint(dst_path).sha256
+    if post_sha != expected_post_sha256.lower():
+        raise host.ExternalBundleModifiedError(
+            f"Target bundle '{dst_path.name}' post-restore digest mismatch.",
+            dst_path,
+            expected_post_sha256,
+            post_sha,
+        )
+
+
+def _apply_bulk_file_delta(self, delta, reverse, refresh_ui) -> bool:
+    """Replay BulkFileDelta with strict preflight SHA verification and ownership-aware compensation (S04-B01)."""
+    def _refuse(reason: str) -> bool:
+        self._last_history_failure_reason = reason
+        if getattr(self, "logger", None):
+            self.logger.warning("File I/O", f"Bulk history replay refused: {reason}")
+        if hasattr(self, "set_status"):
+            self.set_status(f"Undo/Redo refused: {reason}", is_error=True)
+        return False
+
+    per_file = list(getattr(delta, "per_file", ()) or ())
+    if not per_file:
+        return True
+
+    raw_digests = getattr(delta, "file_digests", None)
+    digests_map: Dict[str, Dict[str, Any]] = {}
+    if isinstance(raw_digests, dict):
+        for k, v in raw_digests.items():
+            if isinstance(v, dict):
+                digests_map[_canon_path_key(k)] = v
+
+    active_k = self._find_open_doc_key(self.current_file_path) if self.current_file_path else None
+    seen_targets: Set[str] = set()
+    staged_targets: List[Dict[str, Any]] = []
+
+    # Step 1: Preflight ALL targets, aliases, stale flags, backups, SHAs, and XU003 before any write.
+    for item in per_file:
+        is_bundle = len(item) >= 4 and bool(item[3])
+        fpath_str = item[0]
+        try:
+            fp = host.Path(fpath_str).resolve()
+        except Exception as exc:
+            return _refuse(f"invalid target path '{fpath_str}': {exc}")
+        canon = _canon_path_key(fp)
+        if canon in seen_targets:
+            return _refuse(f"duplicate/aliased target path '{fp.name}' in bulk history record")
+        seen_targets.add(canon)
+
+        open_k = self._find_open_doc_key(fp) if hasattr(self, "_find_open_doc_key") else None
+        open_entry = self.open_documents.get(open_k) if (open_k and open_k in getattr(self, "open_documents", {})) else None
+        if isinstance(open_entry, dict) and open_entry.get("stale_disk_diverged", False):
+            return _refuse(f"'{fp.name}' is marked stale/diverged; reload before replaying bulk history")
+
+        if not fp.is_file():
+            return _refuse(f"target file '{fp.name}' is missing on disk")
+        try:
+            live_bytes = fp.read_bytes()
+        except Exception as exc:
+            return _refuse(f"could not read '{fp.name}': {exc}")
+        live_sha = host.hashlib.sha256(live_bytes).hexdigest()
+
+        meta = digests_map.get(canon)
+
+        if is_bundle:
+            orig_bak_p = host.Path(item[1])
+            mod_bak_p = host.Path(item[2])
+            src_bak_p = orig_bak_p if reverse else mod_bak_p
+            expected_bak_p = mod_bak_p if reverse else orig_bak_p
+            if not src_bak_p.is_file():
+                return _refuse(f"required backup snapshot '{src_bak_p.name}' is missing for '{fp.name}'")
+            try:
+                src_bak_sha = host.compute_file_fingerprint(src_bak_p).sha256
+            except Exception as exc:
+                return _refuse(f"could not read backup snapshot '{src_bak_p.name}': {exc}")
+
+            if meta is not None:
+                expected_live_sha = meta.get("after_sha256" if reverse else "before_sha256")
+                expected_src_sha = meta.get("orig_backup_sha256" if reverse else "mod_backup_sha256") or meta.get(
+                    "before_sha256" if reverse else "after_sha256"
+                )
+                if not expected_live_sha or not expected_src_sha:
+                    return _refuse(f"incomplete bulk digest metadata for '{fp.name}'")
+                if src_bak_sha != str(expected_src_sha).lower():
+                    return _refuse(f"backup snapshot '{src_bak_p.name}' for '{fp.name}' was modified on disk")
+            else:
+                # Legacy/test-constructed 4-tuple without file_digests: require both backup files
+                # and verify live file strictly matches the opposite snapshot.
+                if not expected_bak_p.is_file():
+                    return _refuse(f"missing verification backup '{expected_bak_p.name}' for legacy bulk record '{fp.name}'")
+                try:
+                    expected_live_sha = host.compute_file_fingerprint(expected_bak_p).sha256
+                except Exception as exc:
+                    return _refuse(f"could not verify legacy backup '{expected_bak_p.name}': {exc}")
+                expected_src_sha = src_bak_sha
+
+            if live_sha != str(expected_live_sha).lower():
+                return _refuse(
+                    f"'{fp.name}' was modified externally on disk since Replace All; refusing overwrite"
+                )
+
+            if self._is_glossary_armed():
+                snapshot, env, _, _, _ = self._load_supported_bundle(src_bak_p)
+                try:
+                    if not self._guard_save_story_xu003(snapshot, fp):
+                        return _refuse(f"XU003 glossary placeholder guard blocked '{fp.name}'")
+                finally:
+                    host.dispose_unity_env(env)
+
+            staged_targets.append({
+                "fp": fp,
+                "is_bundle": True,
+                "open_k": open_k,
+                "src_bak": src_bak_p,
+                "live_bytes": live_bytes,
+                "live_sha": live_sha,
+                "target_sha": src_bak_sha,
+            })
+        else:
+            old_tx = item[1]
+            new_tx = item[2]
+            text_to_set = old_tx if reverse else new_tx
+            prev_text = new_tx if reverse else old_tx
+            if meta is None:
+                return _refuse(
+                    f"ambiguous legacy text bulk record for '{fp.name}' lacks verified before/after digests"
+                )
+            expected_live_sha = meta.get("after_sha256" if reverse else "before_sha256")
+            expected_target_sha = meta.get("before_sha256" if reverse else "after_sha256")
+            if not expected_live_sha or not expected_target_sha:
+                return _refuse(f"incomplete bulk text digest metadata for '{fp.name}'")
+            if live_sha != str(expected_live_sha).lower():
+                return _refuse(
+                    f"'{fp.name}' was modified externally on disk since Replace All; refusing overwrite"
+                )
+
+            enc = meta.get("encoding") or "utf-8"
+            has_bom = bool(meta.get("has_bom", False))
+            nl = meta.get("newline")
+            recorded_bytes = meta.get("before_bytes" if reverse else "after_bytes")
+            reencoded_bytes = host.encode_with_metadata(
+                text_to_set, encoding=enc, has_bom=has_bom, newline=nl
+            )
+            if isinstance(recorded_bytes, (bytes, bytearray)):
+                outgoing_bytes = bytes(recorded_bytes)
+            else:
+                outgoing_bytes = reencoded_bytes
+            outgoing_sha = host.hashlib.sha256(outgoing_bytes).hexdigest()
+            if outgoing_sha != str(expected_target_sha).lower():
+                return _refuse(f"bulk replay payload digest mismatch for '{fp.name}'")
+
+            if self._is_glossary_armed():
+                if not self._guard_save_plain_text_xu003(text_to_set, fp):
+                    return _refuse(f"XU003 glossary placeholder guard blocked '{fp.name}'")
+
+            staged_targets.append({
+                "fp": fp,
+                "is_bundle": False,
+                "open_k": open_k,
+                "text_to_set": text_to_set,
+                "prev_text": prev_text,
+                "enc": enc,
+                "has_bom": has_bom,
+                "nl": nl,
+                "live_bytes": live_bytes,
+                "live_sha": live_sha,
+                "outgoing_bytes": outgoing_bytes,
+                "reencoded_matches": (outgoing_bytes == reencoded_bytes),
+                "target_sha": outgoing_sha,
+            })
+
+    # Step 2: Execute writes with per-write identity verification, tracking owned postimages.
+    applied_files: List[Dict[str, Any]] = []
+    refresh_failures: List[Tuple[str, str]] = []
+    active_updated = False
+    try:
+        for spec in staged_targets:
+            fp = spec["fp"]
+            open_k = spec["open_k"]
+            if spec["is_bundle"]:
+                _call_restore_bundle_checked(
+                    self,
+                    spec["src_bak"],
+                    fp,
+                    expected_source_sha256=spec["live_sha"],
+                    expected_post_sha256=spec["target_sha"],
+                )
+            else:
+                if spec["reencoded_matches"]:
+                    host.write_atomic_utf8(
+                        fp,
+                        spec["text_to_set"],
+                        encoding=spec["enc"],
+                        has_bom=spec["has_bom"],
+                        newline=spec["nl"],
+                        expected_source_sha256=spec["live_sha"],
+                        verify_postimage=True,
+                    )
+                else:
+                    host.write_atomic_bytes(
+                        fp,
+                        spec["outgoing_bytes"],
+                        expected_source_sha256=spec["live_sha"],
+                        verify_postimage=True,
+                    )
+
+            _engine = getattr(self, "search_engine", None)
+            if callable(getattr(_engine, "invalidate_path", None)):
+                try:
+                    _engine.invalidate_path(fp)
+                except Exception:
+                    pass
+            applied_files.append(spec)
+
+            if open_k and open_k in self.open_documents:
+                if spec["is_bundle"]:
+                    ok_sync, was_active = self._sync_open_bundle_after_disk_restore(open_k, fp, active_k)
+                else:
+                    ok_sync, was_active = self._sync_open_text_after_disk_restore(
+                        open_k, fp, spec["text_to_set"], active_k
+                    )
+                if not ok_sync:
+                    refresh_failures.append((fp.name, "cache refresh failed"))
+                if was_active:
+                    active_updated = True
+    except Exception as ex:
+        self.logger.error("File I/O", f"Failed applying bulk delta: {ex}")
+        rollback_disk_failures: List[Tuple[host.Path, str]] = []
+        rollback_conflicts: List[Tuple[host.Path, str]] = []
+        rollback_reload_failures: List[Tuple[host.Path, str]] = []
+        affected_paths: List[host.Path] = []
+
+        # Step 3: Ownership-aware compensation in reverse order from verified live preimages.
+        for spec in reversed(applied_files):
+            rolled_fp: host.Path = spec["fp"]
+            open_k = self._find_open_doc_key(rolled_fp) if hasattr(self, "_find_open_doc_key") else spec["open_k"]
+            try:
+                if not rolled_fp.is_file():
+                    raise host.ExternalFileModifiedError(
+                        f"'{rolled_fp.name}' disappeared before compensation.", rolled_fp, spec["target_sha"], None
+                    )
+                current_sha = host.compute_file_fingerprint(rolled_fp).sha256
+                if current_sha != spec["target_sha"]:
+                    # A newer external edit won: do NOT overwrite it.
+                    rollback_conflicts.append((rolled_fp, "external edit won during compensation"))
+                    affected_paths.append(rolled_fp)
+                    if open_k and open_k in self.open_documents:
+                        self.open_documents[open_k]["stale_disk_diverged"] = True
+                        self.open_documents[open_k]["dirty"] = True
+                    continue
+
+                host.write_atomic_bytes(
+                    rolled_fp,
+                    spec["live_bytes"],
+                    expected_source_sha256=spec["target_sha"],
+                    verify_postimage=True,
+                )
+                post_rb_sha = host.compute_file_fingerprint(rolled_fp).sha256
+                if post_rb_sha != spec["live_sha"]:
+                    raise RuntimeError("Compensated postimage digest did not match pre-replay live bytes.")
+                _engine = getattr(self, "search_engine", None)
+                if callable(getattr(_engine, "invalidate_path", None)):
+                    try:
+                        _engine.invalidate_path(rolled_fp)
+                    except Exception:
+                        pass
+                if open_k and open_k in self.open_documents:
+                    if spec["is_bundle"]:
+                        rb_ok, _ = self._sync_open_bundle_after_disk_restore(open_k, rolled_fp, active_k)
+                    else:
+                        rb_ok, _ = self._sync_open_text_after_disk_restore(
+                            open_k, rolled_fp, spec["prev_text"], active_k
+                        )
+                    if not rb_ok:
+                        rollback_reload_failures.append((rolled_fp, "cache reload failed after compensation"))
+                        affected_paths.append(rolled_fp)
+            except host.ExternalFileModifiedError as conf_ex:
+                self.logger.warning("File I/O", f"Compensation skipped due to concurrent edit on '{rolled_fp}': {conf_ex}")
+                rollback_conflicts.append((rolled_fp, str(conf_ex)))
+                affected_paths.append(rolled_fp)
+                if open_k and open_k in self.open_documents:
+                    self.open_documents[open_k]["stale_disk_diverged"] = True
+                    self.open_documents[open_k]["dirty"] = True
+            except Exception as rb_ex:
+                self.logger.critical("File I/O", f"Rollback failed for '{rolled_fp}': {rb_ex}")
+                rollback_disk_failures.append((rolled_fp, str(rb_ex)))
+                affected_paths.append(rolled_fp)
+                if open_k and open_k in self.open_documents:
+                    self.open_documents[open_k]["stale_disk_diverged"] = True
+                    self.open_documents[open_k]["dirty"] = True
+
+        if rollback_disk_failures or rollback_conflicts or rollback_reload_failures:
+            detail_parts = []
+            if rollback_conflicts:
+                detail_parts.append(
+                    f"Preserved newer external edit(s) on {len(rollback_conflicts)} file(s): "
+                    + ", ".join(p.name for p, _ in rollback_conflicts)
+                )
+            if rollback_disk_failures:
+                detail_parts.append(
+                    f"Disk rollback failed for {len(rollback_disk_failures)} file(s): "
+                    + ", ".join(p.name for p, _ in rollback_disk_failures)
+                )
+            if rollback_reload_failures:
+                detail_parts.append(
+                    f"Cache reload failed (stale_disk_diverged set) for {len(rollback_reload_failures)} file(s): "
+                    + ", ".join(p.name for p, _ in rollback_reload_failures)
+                )
+            err_text = f"Failed applying bulk file changes:\n{ex}\n\n" + "\n".join(detail_parts)
+            if hasattr(self, "set_status"):
+                self.set_status("Undo/Redo rollback incomplete — see error details.", is_error=True)
+            host.messagebox.showerror("Undo/Redo Error", err_text)
+            raise _IncompleteCompensationError(err_text, affected_paths=affected_paths) from ex
+
+        host.messagebox.showerror(
+            "Undo/Redo Error",
+            f"Failed applying bulk file changes:\n{ex}\n\nOperation was safely rolled back.",
+        )
+        raise _BulkReplayRolledBackError(str(ex)) from ex
+
+    if refresh_failures:
+        self._last_history_refresh_warnings = refresh_failures
+
+    if active_updated and refresh_ui:
+        self._update_views()
+        self._dirty_state_changed()
+        if hasattr(self, "_sync_edit_menu_states"):
+            self._sync_edit_menu_states()
+    return True

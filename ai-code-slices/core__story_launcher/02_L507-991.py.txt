@@ -1,0 +1,485 @@
+def _counts(groups):
+    return Counter({key: sum(len(group[key]) for group in groups)
+                    for key in ("new", "changed", "backlog")})
+
+
+def _target_menu(counts):
+    print("\nStart / Resume Translation")
+    print(_ALL_TYPES)
+    print(_RULE)
+    _option(1, f"New only ({_episodes(counts['new'])})",
+            "Queue newly added episodes across all types. Automatically skip\n"
+            "Installed/Global files, changed episodes and older backlog.")
+    _option(2, f"All untranslated ({_episodes(counts.total())})",
+            "Queue New + Changed + Backlog across all types. Automatically skip\n"
+            "Installed/Global files. Confirm before queuing more than 12 episodes.")
+    _option(3, "Specific target (Arc / IDs / Range / Single Type)",
+            "Choose ADV, LipSync or Movie, then filter or queue that type only.\n"
+            "Installed/Global files are skipped. You can also resume an active run.")
+    _option(0, "Back to Main Menu", "Return without creating or changing a run.")
+    print(_RULE)
+
+
+def _select_runs(libraries, groups, choice, no_db):
+    if choice in ("1", "2"):
+        return [(lib, group["new"] if choice == "1" else
+                 group["new"] + group["changed"] + group["backlog"])
+                for lib, group in zip(libraries, groups)]
+    if choice != "3":
+        raise ValueError("Choose a listed target number.")
+    examples = {
+        "adv": "Arc 1419, IDs 5222000,5222007 or range 5222000-5222007.",
+        "lipsync": "Category love or IDs love_1812,shiori_1001.",
+        "movie": "Prefix 900, ID movie_900672401 or range 900672401-900672405.",
+    }
+    choices = {(_TYPES[item.family.name], examples[item.family.name]): item for item in libraries}
+    active = _run_choices(libraries)
+    if active:
+        choices[("Resume an active run", "Open an existing job without queuing new episodes.")] = "resume"
+    lib = _workflow_module().choose("Specific target", choices)
+    if not lib:
+        return []
+    if lib == "resume":
+        return _resume(no_db, active) or []
+    print(examples[lib.family.name])
+    print("Enter a selector, 'all' for all untranslated or 'new' for new only.")
+    query = input("Selection (blank to cancel) > ").strip()
+    if not query:
+        return []
+    ids = select_targets(query, lib.manifest, lib.family, lib.new)
+    return [(lib, lib.eligible(ids))]
+
+
+def _preflight_github_if_needed(lib, options) -> None:
+    """Run 1-second GitHub connectivity/auth preflight BEFORE extracting episodes (BUG-04)."""
+    via = options.get("via", "agent")
+    wants_web = via == "web" or (
+        via == "hybrid"
+        and bool(lib.paths.web_repo or lib.paths.web_repo_dir)
+        and not options.get("no_web_publish")
+    )
+    if not wants_web:
+        return
+    if lib.paths.web_repo_dir:
+        lib.web(write=False)
+        return
+    slug = lib.paths.web_repo
+    if not slug:
+        raise ValueError("Configure GitHub board repo (owner/repo) in 5. Settings first.")
+    with _progress.Spinner(f"Preflight checking GitHub board {slug}", auto_tick=True, cancel_hint=True):
+        if story_web.has_git_cli():
+            ok, detail = story_web.preflight_git_board(slug)
+            if not ok:
+                raise ValueError(detail)
+        else:
+            story_web.GitHubBoard(slug).verify_access()
+
+
+def _confirm_preflight(lib, plans, options, *, cfg=None, sources=None):
+    """Unified Pre-Flight Summary Card (UX-16): 1 confirmation screen with live W/B/G toggles."""
+    adv_libs = [item for item, ids in plans if ids and item.family is ADV]
+    adv_lib = adv_libs[0] if adv_libs else None
+    src_map = sources or {}
+    via = options["via"]
+    has_web = bool(lib.paths.web_repo or lib.paths.web_repo_dir)
+    can_toggle_gh = via == "hybrid" and has_web
+    work_remote = story_web.detect_git_remote_slug(lib.paths.work_dir) if has_web else None
+    total = sum(len(ids) for _, ids in plans)
+    type_count = sum(1 for _, ids in plans if ids)
+    transport_label = (
+        "local Git" if lib.paths.web_repo_dir else ("Git push" if story_web.has_git_cli() else "GitHub API")
+    )
+    while True:
+        print("\n" + _RULE)
+        print(f"  Ready to Dispatch ({type_count} type{'s' if type_count != 1 else ''} · {_episodes(total)})")
+        for item, ids in plans:
+            if not ids:
+                continue
+            detail = ", ".join(ids[:3]) + (f" ... +{len(ids) - 3:,}" if len(ids) > 3 else "")
+            extra = ""
+            if item.family is ADV:
+                w_st = "ON" if item.wrap else "OFF"
+                b_st = "ON" if getattr(item, "auto_insert_box", False) else "OFF"
+                extra = f"  |  Wrap: {w_st}  |  PA-04 Box: {b_st}"
+            print(f"  {_TYPES[item.family.name]:<8} {len(ids):>6,} ep  ({detail}){extra}")
+        if via == "hybrid":
+            a_k = lib.paths.hybrid_agent_tokens // 1000
+            s_k = lib.paths.hybrid_batch_tokens // 1000
+            print(f"  Mode     Hybrid  (Agent {a_k}k tok · Web/ZIP {s_k}k tok · whole episodes)")
+        elif via in ("zip", "web"):
+            b_k = getattr(lib.paths, f"{via}_batch_tokens") // 1000
+            print(f"  Mode     {via.upper()}  ({b_k}k tok/batch · whole episodes)")
+        else:
+            print("  Mode     Agent  (1 local queue per type)")
+        if via in ("hybrid", "web"):
+            target = lib.paths.web_repo or str(lib.paths.web_repo_dir or "-")
+            if via == "web":
+                print(f"  GitHub   {target}  [ON · via {transport_label}]")
+            elif has_web:
+                gh_on = not options.get("no_web_publish", False)
+                st = f"ON · via {transport_label}" if gh_on else "OFF · local Agent + ZIP only"
+                print(f"  GitHub   {target}  [{st}]")
+            else:
+                print("  GitHub   - (not configured · local Agent + ZIP only)")
+            if (work_remote and lib.paths.web_repo
+                    and work_remote.casefold() == lib.paths.web_repo.casefold()
+                    and not options.get("no_web_publish", False)):
+                print(f"  [!] Note: web_repo '{lib.paths.web_repo}' matches work_dir's Git remote "
+                      "(dedicated board repo recommended).")
+        print(_RULE)
+        keys = ["[Enter] Start"]
+        if adv_lib is not None:
+            keys.extend(["W=Wrap", "B=Auto Box"])
+        if can_toggle_gh:
+            keys.append("G=GitHub ON/OFF")
+        keys.append("0=Cancel")
+        ans = input("  " + "  |  ".join(keys) + " > ").strip().lower()
+        if ans in ("", "y", "yes"):
+            return True
+        if ans in ("0", "n", "no"):
+            return False
+        if ans == "w" and adv_lib is not None:
+            if src_map.get("word_wrap") == "cli":
+                print("  Locked by CLI --word-wrap override for this session.")
+                continue
+            new_val = not adv_lib.wrap
+            for item in adv_libs:
+                item.wrap = new_val
+            if cfg is not None:
+                save_workflow_config(cfg, {"word_wrap": new_val})
+        elif ans == "b" and adv_lib is not None:
+            if src_map.get("auto_insert_box") == "cli":
+                print("  Locked by CLI --auto-insert-box override for this session.")
+                continue
+            new_val = not getattr(adv_lib, "auto_insert_box", False)
+            for item in adv_libs:
+                item.auto_insert_box = new_val
+            if cfg is not None:
+                save_workflow_config(cfg, {"auto_insert_box": new_val})
+        elif ans == "g" and can_toggle_gh:
+            options["no_web_publish"] = not options.get("no_web_publish", False)
+        else:
+            print("  Enter blank to start, W/B/G to toggle, or 0 to cancel.")
+
+
+def _start(lib, no_db, run=None, *, libraries=None, server_url=None, cfg=None, sources=None):
+    if run:
+        _check_db(lib, no_db, run)
+        options = _choose_dispatch(lib, ask_github=True)
+        if options:
+            _preflight_github_if_needed(lib, options)
+            orig_url = getattr(lib, "_dashboard_server_url", None)
+            lib._dashboard_server_url = server_url
+            try:
+                lib.send(run, no_db=no_db, **options)
+            finally:
+                lib._dashboard_server_url = orig_url
+        return
+
+    libraries = libraries or [lib]
+    groups = [_targets(item) for item in libraries]
+    _target_menu(_counts(groups))
+    choice = input("Target > ").strip()
+    if choice in ("", "0"):
+        return
+    plans = _select_runs(libraries, groups, choice, no_db)
+    if plans in ("watch", "watch_auto"):
+        return plans
+    if not plans:
+        return
+    total = sum(len(ids) for _, ids in plans)
+    if not total:
+        print("No eligible episodes.")
+        return
+    _check_db(lib, no_db)
+    options = _choose_dispatch(lib, ask_github=False)
+    if not options:
+        return
+    if not _confirm_preflight(lib, plans, options, cfg=cfg, sources=sources):
+        return
+    _preflight_github_if_needed(lib, options)
+    results = []
+    multi_plan = sum(1 for _, ids in plans if ids) > 1
+    for item, ids in plans:
+        if not ids:
+            continue
+        name = _TYPES[item.family.name]
+        run_id = None
+        orig_launch = item.launch
+        orig_suppress = getattr(item, "_suppress_handoff_present", False)
+        orig_url = getattr(item, "_dashboard_server_url", None)
+        try:
+            run_id = item.create(ids, no_db=no_db)
+            if not run_id:
+                results.append(f"{name}  No eligible episodes")
+                continue
+            if multi_plan:
+                item.launch = False
+                item._suppress_handoff_present = True
+            else:
+                item._dashboard_server_url = server_url
+            code = item.send(run_id, no_db=no_db, **options)
+            record = item.current(run_id)
+            state = record["phase"]
+            saved_slots = sum(int((b or {}).get("saved_slots", 0)) for b in record.get("bindings", {}).values())
+            total_slots = sum(int((b or {}).get("lines", 0)) for b in record.get("bindings", {}).values())
+            slot_note = f" ({total_slots:,} slots, {saved_slots:,} auto-saved)" if saved_slots else f" ({total_slots:,} slots)"
+            gh_state = record.get("web_publish_state")
+            gh_note = f" · GitHub {gh_state}" if gh_state else ""
+            label = "Needs review" if code else "Completed" if state == "completed" else "Dispatched"
+            results.append(f"{name}  {run_id}  {label}{slot_note}{gh_note}")
+        except _ERRORS as exc:
+            results.append(f"{name}  {run_id or 'Creation'} failed: {exc}")
+        finally:
+            item.launch = orig_launch
+            item._suppress_handoff_present = orig_suppress
+            item._dashboard_server_url = orig_url
+    if multi_plan:
+        all_views = _collect_active_views(libraries)
+        if all_views:
+            unified_path = checked(lib.root / "dashboards" / "latest_dashboard.html")
+            write_bytes_atomic(unified_path, dashboard.render_unified(all_views).encode())
+            dashboard.open_dashboard(
+                unified_path, enabled=lib.launch, url=server_url,
+                active_run=all_views[0].get("run") if all_views else None,
+            )
+            print("\nDashboard:", server_url or unified_path)
+    print("\nRun summary", *results, sep="\n  ")
+    if len(results) > 1:
+        print("Use Option 2 (Collect / Watch), D (Dashboard), W (Watch), or Option 9 to manage runs.")
+
+
+def _check_db(lib, no_db, run=None):
+    if not no_db and not _regular_db(lib.paths.master_db) and (
+        not run or lib.current(run)["phase"] == "queued"
+    ):
+        raise ValueError("Configured DB unavailable. Fix or clear it in 5. Settings / Paths.")
+
+
+def _undo_latest(libraries):
+    latest = {}
+    total_checks = sum(len(r.get("bindings", {})) for lib in libraries for r in lib.runs.values())
+    with _progress.ProgressBar(total_checks, "Scanning installation receipts") as bar:
+        for lib in libraries:
+            for run, record in lib.runs.items():
+                installed = []
+                for sid in record.get("bindings", {}):
+                    bar.advance(1, detail=sid)
+                    if not isinstance(sid, str) or not re.fullmatch(lib.family.pattern, sid):
+                        print("Skipping invalid receipt ID:", sid)
+                        continue
+                    path = lib.receipt(run, sid)
+                    try:
+                        if path.exists() and worker.read(path)["state"] in ("installed", "pending", "undo_pending"):
+                            installed.append((path.stat().st_mtime_ns, lib.family.filename(sid)))
+                    except (OSError, ValueError, KeyError):
+                        continue
+                if installed:
+                    latest[run] = (lib, installed)
+    if not latest:
+        print("No installed receipts found.")
+        return
+    run = max(latest, key=lambda r: max(latest[r][1]))
+    lib, installed = latest[run]
+    print("Undo", run, *[name for _, name in installed], sep="\n")
+    lib.remove(run, "undo", False)
+
+
+def _browse(lib):
+    print("Filter tips: enter an arc/prefix, 'status:<kind>' (new|backlog|nocdn|ready|active|held|isolated|installed|conflict), or blank for all.")
+    raw = input("Filter (blank for all) > ").strip().lower()
+    status_filter = None
+    prefix = ""
+    for part in raw.split():
+        if part.startswith("status:"):
+            status_filter = part.partition(":")[2]
+        else:
+            prefix = part
+    ids = sorted(sid for sid in lib.manifest.keys() | lib.installed.keys() | lib.empty.keys()
+                 if not prefix or sid.startswith(prefix) or sid.removeprefix("movie_").startswith(prefix))
+    lib.inspect(ids, show_progress=True)
+    rows = []
+    status_counts = Counter()
+    for sid in ids:
+        st = lib.status(sid)
+        status_counts[st] += 1
+        if status_filter:
+            key = st.lower()
+            if status_filter == "nocdn" and key != "downloading":
+                continue
+            elif status_filter == "ready" and key != "received":
+                continue
+            elif status_filter == "active" and key not in ("queued", "received", "held", "isolated"):
+                continue
+            elif status_filter == "installed" and not key.startswith("installed/"):
+                continue
+            elif status_filter == "conflict" and "conflict" not in key:
+                continue
+            elif status_filter not in ("nocdn", "ready", "active", "installed", "conflict") and status_filter not in key:
+                continue
+        entry = lib.installed.get(sid)
+        rows.append((sid, st, entry.rel_path if entry else ""))
+    print("Summary:", " | ".join(f"{k}={v:,}" for k, v in sorted(status_counts.items())))
+    print(f"Showing {len(rows):,} matching episode(s).")
+    page_size = 40
+    show_all = False
+    for idx, (sid, st, rel) in enumerate(rows, 1):
+        print(f"  {sid:<18} {st:<24} {rel}")
+        if not show_all and idx % page_size == 0 and idx < len(rows):
+            ans = input(f"-- {idx}/{len(rows)} shown (Enter=next, a=all, q=quit) > ").strip().lower()
+            if ans == "q":
+                break
+            if ans == "a":
+                show_all = True
+
+
+def _run_choices(libraries):
+    records = [(lib, r) for lib in libraries for r in _active(lib)]
+    records.sort(key=lambda pair: pair[1].get("created", 0), reverse=True)
+    return {(f"{_TYPES[lib.family.name]} - {r['run']}",
+             f"{r.get('via', 'queued')} - {_episodes(len(r['bindings']))}. Select this run only."):
+            (lib, r["run"]) for lib, r in records}
+
+
+_MAIN = {
+    "1": ("Start / Resume Translation", "Queue new, all untranslated, or specific target."),
+    "2": ("Collect & Apply / Watch Live", "Validate (Check 1+2), install verified work, or Watch Live."),
+    "3": ("Undo Last Apply", "Undo the most recent installation using saved receipts."),
+    "4": ("Browse Episodes", "Inspect episode IDs, status, and installed paths."),
+    "5": ("Settings / Paths", "Configure folders, GitHub board, wrap/PA-04, budgets & CPUs."),
+    "6": ("Retry Isolated", "Retry quarantined/rejected translations across all types."),
+    "7": ("Check Installed Integrity", "Verify installed bundle structure vs CDN originals."),
+    "8": ("Inspect Installed Translations", "Find leftover JP or blank slots in installed scripts."),
+    "9": ("Manage Active Run", "Inspect, verify (Check 1+2), publish GitHub, resend or cancel."),
+    "10": ("Sync CDN via Kyouka (S)", "Download missing/updated CDN story bundles."),
+    "11": ("Delete / Reset", "Delete active runs, local work, or Misora-installed bundles."),
+    "0": ("Exit", "Close the wizard (saved runs persist)."),
+}
+
+
+def _show_reset_menu():
+    print("\nMISORA STORY - Delete / Reset")
+    print(_RULE)
+    _option(1, "Delete active queue / run(s)",
+            "Delete selected run(s) locally AND on GitHub (Misora/).\n"
+            "Installed translations, settings and folders stay untouched.")
+    _option(2, "Clear all local jobs, work & caches",
+            "Delete local runs, inbox files, caches and undo receipts.\n"
+            "Installed translations, settings and GitHub runs stay in place.")
+    _option(3, "Remove all Misora-installed translations",
+            "Undo verified installs and remove remaining Auto/Misora bundles.\n"
+            "Keep edited installs, Global, settings and manual translations.")
+    _option(4, "Reset All (Delete local work, GitHub runs & Misora installs)",
+            "Remove installs, local work AND old GitHub Misora/ runs in one step.\n"
+            "Keeps your settings, folders, CDN sources, Global & glossary. Requires RESET.")
+    _option(0, "Back to Main Menu", "Return without deleting anything.")
+    print(_RULE)
+
+
+def _show_reset_preview(plan, *, compact=False):
+    print(f"\nDelete / Reset preview ({plan.scope})")
+    if plan.runs:
+        print("Active runs:", ", ".join(plan.runs))
+    if plan.scope in ("installed", "all"):
+        print(f"Auto/Misora: {len(plan.bundles):,} bundles to remove, {plan.disputed:,} protected, "
+              f"{len(plan.receipts):,} receipts to undo, {len(plan.remaining):,} without receipts")
+    if compact:
+        # Group work under the outermost reviewed directory. A run never includes its siblings.
+        folders = {item.path for item in plan.work if item.directory}
+        groups = Counter(path.parent for path in plan.bundles)
+        for item in plan.work:
+            root = item.path
+            while root.parent in folders:
+                root = root.parent
+            groups[root] += 1
+        for path, count in groups.items():
+            print(f"  {count:>7,} items  {path}")
+    else:
+        for receipt in plan.receipts:
+            print("  Undo receipt", receipt.journal.path)
+        for path in plan.paths:
+            print("  Delete", path)
+    print(f"Local to delete: {plan.file_count:,} files and {plan.directory_count:,} directories")
+    if plan.remote_runs:
+        preview_list = ", ".join(plan.remote_runs[:6]) + ("..." if len(plan.remote_runs) > 6 else "")
+        print(f"GitHub ({plan.remote_slug}): {len(plan.remote_runs)} run folder(s) under Misora/ to remove: {preview_list}")
+    if plan.scope == "work":
+        print("This erases undo receipts and edit protection. Installed files stay in place.")
+    if plan.scope == "all":
+        print("Preserved: misora_config.json settings, configured folders, CDN, Global & glossary.")
+    for warning in plan.warnings:
+        print("WARNING:", warning)
+    for note in plan.remote_warnings:
+        print("Note:", note)
+
+
+def reset_action(paths, cfg, scope, run=None, *, interactive=False, yes=False, dry_run=False, include_remote=True):
+    plan = story_reset.preview_reset(
+        paths, scope, run, config_path=cfg, show_progress=interactive, include_remote=include_remote,
+    )
+    compact = interactive and len(plan.paths) > 30
+    _show_reset_preview(plan, compact=compact)
+    if plan.disputed and scope == "all":
+        print("Reset All blocked. Resolve the disputed files first. Nothing deleted.")
+        return 1
+    if dry_run or not (plan.paths or plan.receipts or plan.remote_runs):
+        print("Dry run. Nothing deleted." if dry_run else "Nothing to delete.")
+        return int(bool(plan.warnings))
+    if interactive:
+        prompt = "Type RESET to confirm > " if scope == "all" else "Delete these items? [y/N] "
+        answer = input(("D for full paths. " if compact else "") + prompt)
+        if compact and answer.lower() == "d":
+            _show_reset_preview(plan)
+            answer = input(prompt)
+        yes = answer == "RESET" if scope == "all" else answer.strip().lower() == "y"
+    if not yes:
+        print("Cancelled." if interactive else "Nothing deleted. Supply --yes to confirm.")
+        return 0 if interactive else 1
+    story_reset.execute_reset(paths, plan, config_path=cfg, show_progress=interactive)
+    remote_msg = f" and {len(plan.remote_runs)} GitHub run(s)" if plan.remote_runs else ""
+    print(f"Deleted {plan.file_count:,} files, {plan.directory_count:,} directories{remote_msg}.")
+    return int(bool(plan.warnings))
+
+
+def _reset_menu(paths, cfg):
+    _show_reset_menu()
+    command = input("Choice > ").strip()
+    if command in ("", "0"):
+        return
+    scopes = dict(zip(("1", "2", "3", "4"), story_reset.SCOPES))
+    if command not in scopes:
+        raise ValueError("Choose 1-4 or 0 to go back.")
+    scope = scopes[command]
+    run = None
+    if scope == "active":
+        runs = story_reset.active_runs(paths)
+        if not runs:
+            print("No active runs.")
+            return
+        options = {("All active runs", f"Delete all {len(runs):,} active queues across all types."): "all"}
+        options.update({(key, "Delete only this run and its job files."): key for key in runs})
+        selection = choose("Select active runs", options)
+        if selection is None:
+            return
+        if selection != "all":
+            run = selection
+    if reset_action(paths, cfg, scope, run, interactive=True) == 0:
+        return scope
+
+
+def hold_options(categories, *, interactive):
+    if not categories:
+        return "0"
+    print("Extraction holds:", len(categories))
+    for reason, count in Counter(categories.values()).items():
+        print(f"  {reason}: {count}")
+    if not interactive or set(categories.values()) == {"packet validation"}:
+        return "0"
+    _option(1, "Delete suspect CDN copies, re-download via Kyouka & re-verify",
+            "Replace only the affected CDN files after a verified download succeeds.")
+    _option(2, "Verify existing CDN files against official manifest MD5",
+            "Keep local files unchanged. No download.")
+    _option(0, "Keep as Held and continue", "")
+    return input("Choice [0]: ").strip() or "0"
+
+

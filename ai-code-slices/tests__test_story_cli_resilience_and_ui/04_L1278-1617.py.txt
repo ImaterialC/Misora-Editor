@@ -1,0 +1,340 @@
+    def test_dashboard_preserves_ui_state_and_unpublished_label(self):
+        html = story_dashboard.render_unified([{
+            "run": "20261230-aaaa111122", "family": "ADV Story", "mode": "Hybrid",
+            "web_configured": True, "web_publish_state": "unpublished",
+            "episodes": [{"id": "1000001", "batch": "b01", "segment": "w01", "status": "Pending"}],
+            "batches": [],
+        }])
+        sentinel = story_dashboard.render_unified(
+            [{"run": "example", "note": "@LIVE_CONFIG@"}], live_config={"live": True, "token": "only-once"})
+        self.assertEqual(sentinel.count("only-once"), 1)
+        self.assertIn("@LIVE_CONFIG@", sentinel)
+        self.assertNotIn(' style="', html)
+        self.assertIn("collapsedBatches", html)
+        self.assertIn("runUiState", html)
+        self.assertIn("GitHub MCP (Not published yet", html)
+        self.assertIn("Local Only", html)
+
+    def test_worker_fix_events_wire_echo_and_corrupt_seen(self):
+        fixes = []
+        self.assertEqual(story_worker.auto_fix("A・B… Hello !", fixes=fixes), "A·B... Hello!")
+        self.assertEqual([event["kind"] for event in fixes], ["latin_middot", "ellipsis", "punctuation"])
+        self.assertEqual(fixes[1]["after"], fixes[2]["before"])
+        with self.assertRaisesRegex(ValueError, "wire echo"):
+            story_worker._prepare_value({"text": "こんにちは"}, "Hello @v4")
+        with tempfile.TemporaryDirectory() as td:
+            path = story_worker._seen_file(Path(td))
+            seen = story_worker._load_seen(Path(td), "job")
+            for bad in ({"step": True}, {"batch_count": []}, {"spk_step": {"x": None}}):
+                story_worker.save(path, seen | bad)
+                with self.assertRaises(ValueError):
+                    story_worker._load_seen(Path(td), "job", reset=True)
+                self.assertEqual(story_worker.read(path), seen | bad)
+
+    def test_pre_cancel_and_output_folder_guards(self):
+        from threading import Event
+
+        event = Event()
+        event.set()
+        for mapper in (story_parallel.parallel_map, story_parallel.parallel_process_map):
+            with self.assertRaises(KeyboardInterrupt):
+                mapper([1, 2], abs, cancel_event=event)
+        self.assertEqual(story_config.validate_output_subdir("Auto//Misora"), "Auto/Misora")
+        for bad in ("C:folder", "//server/share", "Auto/../other", "/Auto"):
+            with self.assertRaises((ValueError, story_config.StoryError)):
+                story_config.validate_output_subdir(bad)
+
+    def test_dry_run_distinguishes_equal_and_conflicting_returns(self):
+        with tempfile.TemporaryDirectory() as td:
+            path = Path(td) / "local.json"
+            answer = {"version": 4, "lines": {"1": "Hello"}}
+            story_worker.save(path, answer)
+            lib = mock.Mock(installed=set())
+            lib._reply.return_value = path
+            lib.review.return_value = None, None, {}
+            record = {"bindings": {"1000001": {"file": "episode"}}, "exchange": True}
+            for reply, rc in ((answer, 0), (answer | {"lines": {"1": "Bye"}}, 2)):
+                lib._web_results.return_value = [("episode.json", json.dumps(reply).encode(), "main")]
+                with redirect_stdout(io.StringIO()) as out:
+                    code = story_dispatch._collect_dry_run(
+                        lib, "run", None, record, {"episode.json": "1000001"}, [], False, None)
+                self.assertEqual(code, rc)
+                self.assertIn(f"conflict {int(bool(rc))}", out.getvalue())
+            self.assertEqual(story_worker.read(path), answer)
+
+    def test_worker_box_boundary_and_box_atomic_self_heal(self):
+        # 1. Box-boundary windowing: must finish active box instead of splitting mid-box.
+        lines = {
+            str(i): {"text": "あ" * 45, "box": 999 if 310 <= i <= 315 else i}
+            for i in range(1, 520)
+        }
+        win = story_worker._window(lines, list(lines.keys()))
+        self.assertEqual(len(win), 315)
+        with self.assertRaisesRegex(ValueError, "atomic window"):
+            story_worker._window({k: v | {"box": 1} for k, v in lines.items()}, list(lines))
+        self.assertEqual(lines[win[-1]]["box"], 999)
+
+        # 2. Box-atomic inline self-heal (1010500 #71-73 pattern) + 2nd-failure partial save.
+        with tempfile.TemporaryDirectory() as td:
+            root = Path(td)
+            (root / "packets").mkdir()
+            (root / "results").mkdir()
+            packet = {
+                "lines": {
+                    "1": {"role": "dialogue", "who": "マホ", "box": 10, "text": "うちと[[G_M_2005]]をお祝いする、"},
+                    "2": {"role": "dialogue", "who": "マホ", "box": 10, "text": "満開の"},
+                    "3": {"role": "dialogue", "who": "マホ", "box": 10, "text": "大花火どす♪"},
+                    "4": {"role": "dialogue", "who": "マホ", "box": 11, "text": "きれいどすなあ！"},
+                },
+                "speakers": {},
+                "tokens": {"[[G_M_2005]]": "Ouji-han"},
+                "terms": {},
+                "term_rules": {},
+            }
+            raw_pkt = story_worker.encode(packet)
+            (root / "packets" / "1010500.json").write_bytes(raw_pkt)
+            wb = Path(story_worker.__file__).read_bytes()
+            (root / "worker.py").write_bytes(wb)
+            job = {
+                "version": 4, "run": "20261230-bbbb111122", "family": "adv", "ids": ["1010500"],
+                "hashes": {
+                    "packets/1010500.json": story_worker.digest(raw_pkt),
+                    "worker.py": story_worker.digest(wb),
+                },
+            }
+            (root / "ASSIGNMENT.json").write_bytes(story_worker.encode(job))
+
+            out1 = io.StringIO()
+            with redirect_stdout(out1), mock.patch("sys.stderr", io.StringIO()):
+                story_worker.run_worker(root)
+            rows1 = [json.loads(ln) for ln in out1.getvalue().splitlines()]
+            b1 = next(r[1] for r in rows1 if r[0] == "batch")
+
+            # 1st attempt: mask shifted from #1 into #3 inside box 10.
+            out2 = io.StringIO()
+            with redirect_stdout(out2), mock.patch("sys.stderr", io.StringIO()):
+                story_worker.run_worker(root, {
+                    "batch": b1,
+                    "t": {
+                        "1": "A sky full of blooming fireworks",
+                        "2": "celebrating me",
+                        "3": "and [[G_M_2005]]♪",
+                        "4": "So pretty!",
+                    },
+                })
+            rows2 = [json.loads(ln) for ln in out2.getvalue().splitlines()]
+            ok2 = next(r[1] for r in rows2 if r[0] == "ok")
+            self.assertEqual(ok2["confirmed"], 1)  # only #4 (box 11) locked
+            self.assertEqual(ok2["isolated"], 0)
+            self.assertEqual(ok2["retry"], 3)      # #1, #2, #3 retried together
+            self.assertEqual(ok2["box_retry_siblings"], 2)
+            # Retry window must emit read-only ctx containing neighbor #4.
+            ctx_row = next(r[1] for r in rows2 if r[0] == "ctx")
+            self.assertTrue(any(item[0] == "4" for item in ctx_row))
+            b2 = next(r[1] for r in rows2 if r[0] == "batch")
+
+            checkpoint = root / "results" / ".ckpt_1010500.json"
+            original = checkpoint.read_bytes()
+            with redirect_stdout(io.StringIO()), mock.patch("sys.stderr", io.StringIO()):
+                story_worker.run_worker(root, {"batch": b2, "t": {"2": "日本語", "3": "[[G_M_2005]]"}})
+            partial = story_worker.read(checkpoint)
+            self.assertNotIn("box_staged", partial)
+            self.assertEqual(set(partial["isolated"]), {"3"})
+            self.assertEqual(partial["t"]["2"], "celebrating me")
+            self.assertEqual(partial["t"]["1"], "A sky full of blooming fireworks")
+            checkpoint.write_bytes(original)
+
+            # 2nd attempt: #3 still fails -> valid siblings #1 & #2 MUST be saved, only #3 isolated!
+            out3 = io.StringIO()
+            with redirect_stdout(out3), mock.patch("sys.stderr", io.StringIO()):
+                story_worker.run_worker(root, {
+                    "batch": b2,
+                    "t": {
+                        "1": "Celebrating me and [[G_M_2005]],",
+                        "2": "in full bloom,",
+                        "3": "grand [[G_M_2005]] fireworks♪",
+                    },
+                })
+            rows3 = [json.loads(ln) for ln in out3.getvalue().splitlines()]
+            ok3 = next(r[1] for r in rows3 if r[0] == "ok")
+            self.assertEqual(ok3["confirmed"], 2)
+            self.assertEqual(ok3["isolated"], 1)
+            ckpt = json.loads((root / "results" / ".ckpt_1010500.json").read_text("utf-8"))
+            self.assertNotIn("box_staged", ckpt)
+            self.assertEqual(sorted(ckpt["t"].keys()), ["1", "2", "4"])
+            self.assertEqual(ckpt["t"]["2"], "in full bloom,")
+            self.assertEqual(sorted(ckpt["isolated"].keys()), ["3"])
+
+    def test_worker_inline_self_heal_handles_seven_bracket_errors(self):
+        with tempfile.TemporaryDirectory() as td:
+            root = Path(td)
+            (root / "packets").mkdir()
+            (root / "results").mkdir()
+            lines = {str(i): {"role": "dialogue", "who": "ペコリーヌ", "text": "【美食殿】の仲間です。"} for i in range(1, 9)}
+            raw_pkt = story_worker.encode({"lines": lines, "speakers": {}, "tokens": {}, "terms": {}, "term_rules": {}})
+            (root / "packets" / "1008402.json").write_bytes(raw_pkt)
+            wb = Path(story_worker.__file__).read_bytes()
+            (root / "worker.py").write_bytes(wb)
+            job = {
+                "version": 4, "run": "20261230-cccc111122", "family": "adv", "ids": ["1008402"],
+                "hashes": {"packets/1008402.json": story_worker.digest(raw_pkt), "worker.py": story_worker.digest(wb)},
+            }
+            (root / "ASSIGNMENT.json").write_bytes(story_worker.encode(job))
+            out1 = io.StringIO()
+            with redirect_stdout(out1), mock.patch("sys.stderr", io.StringIO()):
+                story_worker.run_worker(root)
+            b1 = json.loads(out1.getvalue().splitlines()[0])[1]
+            # 7 lines convert 【...】 -> [...]; 1 line stays clean.
+            replies = {str(i): "Members of [Gourmet Guild]." for i in range(1, 8)}
+            replies["8"] = "Members of 【Gourmet Guild】."
+            out2 = io.StringIO()
+            with redirect_stdout(out2), mock.patch("sys.stderr", io.StringIO()):
+                story_worker.run_worker(root, {"batch": b1, "t": replies})
+            ok2 = json.loads(out2.getvalue().splitlines()[0])[1]
+            # Deterministic _auto_fix_brackets() restores [Gourmet Guild] -> 【Gourmet Guild】 at 0 retries.
+            self.assertEqual(ok2["confirmed"], 8)
+            self.assertEqual(ok2["isolated"], 0)
+            self.assertNotIn("retry", ok2)
+            ckpt = json.loads((root / "results" / ".ckpt_1008402.json").read_text("utf-8"))
+            self.assertEqual(ckpt["t"]["1"], "Members of 【Gourmet Guild】.")
+
+    def test_worker_agent_groups_and_hygiene(self):
+        with tempfile.TemporaryDirectory() as td:
+            root = Path(td)
+            (root / "packets").mkdir()
+            (root / "results").mkdir()
+            wb = Path(story_worker.__file__).read_bytes()
+            (root / "worker.py").write_bytes(wb)
+            hashes = {"worker.py": story_worker.digest(wb)}
+            for sid in ("1000001", "1000002"):
+                raw = story_worker.encode({"lines": {"1": {"role": "dialogue", "text": "はい。"}}, "speakers": {}, "tokens": {}})
+                (root / "packets" / f"{sid}.json").write_bytes(raw)
+                hashes[f"packets/{sid}.json"] = story_worker.digest(raw)
+            job = {
+                "version": 4, "run": "20261230-dddd111122", "family": "adv",
+                "ids": ["1000001", "1000002"],
+                "segments": {"w01": ["1000001"], "w02": ["1000002"]},
+                "agent_groups": {"a01": ["1000001"], "a02": ["1000002"]},
+                "hashes": hashes,
+            }
+            (root / "ASSIGNMENT.json").write_bytes(story_worker.encode(job))
+            checked_job = story_worker.check_job_hygiene(root)
+            self.assertEqual(story_worker._resolve_segment_ids(checked_job, "a02"), ("a02", ["1000002"]))
+            self.assertEqual(story_worker._resolve_segment_ids(checked_job, "w01"), ("w01", ["1000001"]))
+            # Reject overlapping agent_groups.
+            bad_job = dict(job, agent_groups={"a01": ["1000001", "1000002"], "a02": ["1000002"]})
+            (root / "ASSIGNMENT.json").write_bytes(story_worker.encode(bad_job))
+            with self.assertRaises(ValueError):
+                story_worker.check_job_hygiene(root)
+
+    def test_partition_web_max_slots_and_agent_tail_merge(self):
+        from core import story_dispatch
+        ids = ["1001001", "1001002", "1001003", "1001004"]
+        tmap = {"1001001": 6000, "1001002": 6000, "1001003": 6000, "1001004": 6000}
+        smap = {"1001001": 300, "1001002": 300, "1001003": 500, "1001004": 200}
+        # Web cap of 450 splits 300+300 and keeps 500 intact as oversized single episode.
+        segs = story_dispatch.partition_episodes_by_tokens(
+            ids, ADV, tmap, batch_tokens=18000, slot_map=smap, max_slots=450,
+        )
+        self.assertEqual([g[1] for g in segs], [["1001001"], ["1001002"], ["1001003"], ["1001004"]])
+        self.assertTrue(segs[2][3])  # 500 > 450 marked oversized
+        # Agent tail-merge folds a <25% trailing micro-group into previous group.
+        tmap_merge = {"1001001": 55000, "1001002": 55000, "1002001": 110000, "1003001": 15000}
+        ags = story_dispatch.partition_episodes_by_tokens(
+            ["1001001", "1001002", "1002001", "1003001"], ADV, tmap_merge,
+            batch_tokens=120000, tail_merge_ratio=0.25,
+        )
+        self.assertEqual(len(ags), 2)
+        self.assertEqual(ags[-1][1], ["1002001", "1003001"])
+
+    def test_story_qc_choice_and_speaker_shift_zero_fp(self):
+        from core import story_qc
+        # 1. Valid cases (proper-noun {0}, ellipsis, normal dialogue) -> 0 errors.
+        good_addrs = [
+            {"rows": [0], "arg": 1, "box": 1, "segment": 0, "role": "dialogue",
+             "who": "コッコロ", "parts": ["おはようございます。"], "ids": {"0": "1"}, "decisions": {}},
+            {"rows": [1], "arg": 1, "box": 2, "segment": 0, "role": "narration",
+             "who": None, "parts": ["{0}とアカリは歩いた。"], "ids": {"0": "2"}, "decisions": {}},
+            {"rows": [2], "arg": 1, "box": 3, "segment": 0, "role": "dialogue",
+             "who": "ペコリーヌ", "parts": ["そうそう。"], "ids": {"0": "3"}, "decisions": {}},
+            {"rows": [3], "arg": 1, "box": 4, "segment": 0, "role": "dialogue",
+             "who": "キャル", "parts": ["だから……"], "ids": {"0": "4"}, "decisions": {}},
+            {"rows": [4], "arg": 1, "box": None, "segment": 0, "role": "choice",
+             "who": None, "parts": ["ありがとう！"], "ids": {"0": "5"}, "decisions": {}},
+        ]
+        good_rest = {
+            "1": "Good morning.",
+            "2": "{0} and Akari walked together.",
+            "3": "...and then we ate.",
+            "4": "Wait a second!",
+            "5": "Thanks!",
+        }
+        errs, _ = story_qc.check_translation_qc({}, good_rest, good_addrs, family=ADV, sid="1000001")
+        self.assertEqual(errs, [])
+
+        # 2. 1407003 #52 pattern: choice continuation fragment -> hard reject.
+        bad_choice = [
+            {"rows": [0], "arg": 1, "box": None, "segment": 0, "role": "choice",
+             "who": None, "parts": ["やった！"], "ids": {"0": "1"}, "decisions": {}},
+        ]
+        errs, _ = story_qc.check_translation_qc(
+            {}, {"1": "plenty of your favorite dishes♪"}, bad_choice, family=ADV, sid="1407003",
+        )
+        self.assertTrue(any(e.code == "choice_continuation_fragment" for e in errs))
+
+        # 3. 1390003 pattern: >= 2 lowercase continuations across speaker changes -> hard reject.
+        shifted_addrs = [
+            {"rows": [0], "arg": 1, "box": 1, "segment": 0, "role": "dialogue",
+             "who": "キョウカ", "parts": ["家、間違ってませんか？"], "ids": {"0": "1"}, "decisions": {}},
+            {"rows": [1], "arg": 1, "box": 2, "segment": 0, "role": "dialogue",
+             "who": "貴族の女の子", "parts": ["私が用があるのはこの家ですわ！"], "ids": {"0": "2"}, "decisions": {}},
+            {"rows": [2], "arg": 1, "box": 3, "segment": 0, "role": "dialogue",
+             "who": "キョウカ", "parts": ["ダメですっ！"], "ids": {"0": "3"}, "decisions": {}},
+            {"rows": [3], "arg": 1, "box": 4, "segment": 0, "role": "dialogue",
+             "who": "貴族の女の子", "parts": ["執事にも主を選ぶ権利はありますわ。"], "ids": {"0": "4"}, "decisions": {}},
+        ]
+        shifted_rest = {
+            "1": "Have you got the wrong house?",
+            "2": "of the rumor I heard!",
+            "3": "No way!",
+            "4": "that a butler can choose his master.",
+        }
+        errs, _ = story_qc.check_translation_qc({}, shifted_rest, shifted_addrs, family=ADV, sid="1390003")
+        self.assertTrue(any(e.code == "speaker_shift_detected" for e in errs))
+
+    def test_web_prompt_and_dashboard_agent_groups(self):
+        from core import story_dispatch
+        wp = story_dispatch._web_prompt("BASE\n", "owner/repo", "Misora/r/w01", "misora/r/w01")
+        self.assertIn("@v4\n@1\nFirst line translation", wp)
+        self.assertIn("【...】", story_dispatch.PROMPT)
+        md = story_dispatch.render_agents_md(
+            "20261230-aaaa111122", ADV, via="hybrid",
+            segments=["w01", "w02"], agent_groups={"a01": ["1000001"], "a02": ["1000002"]},
+            slot_counts={"1000001": 100, "1000002": 400},
+        )
+        self.assertIn("a02 (1 ep, 400 slots), a01 (1 ep, 100 slots)", md)
+        html = story_dashboard.render_unified([{
+            "run": "20261230-aaaa111122", "family": "ADV Story", "mode": "Hybrid",
+            "episodes": [{"id": "1000001", "batch": "b01", "segment": "w01", "status": "Pending"}],
+            "batches": [{
+                "id": "b01", "count": 1, "first_id": "1000001", "last_id": "1000001",
+                "folder": r"D:\work\exchange\r\b01", "agent_prompt": "Full batch",
+                "agent_groups": [{
+                    "id": "a01", "batch": "b01", "count": 1, "slots": 120,
+                    "first_id": "1000001", "last_id": "1000001",
+                    "est_tokens": 5000, "agent_prompt": "Group a01 prompt",
+                    "counts": {"Pending": 1},
+                }],
+                "segments": [{
+                    "id": "w01", "batch": "b01", "segment_index": 1, "segment_total": 1,
+                    "count": 1, "first_id": "1000001", "last_id": "1000001",
+                    "agent_prompt": "Seg", "counts": {"Pending": 1},
+                }],
+            }],
+        }])
+        self.assertIn("Agent Parallel Groups", html)
+        self.assertIn("Copy Agent Group Prompt", html)
+
+
+if __name__ == "__main__":
+    unittest.main()

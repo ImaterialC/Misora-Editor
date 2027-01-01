@@ -1,0 +1,400 @@
+@dataclass(frozen=True)
+class InstalledBundle:
+    story_id: str
+    origin: str
+    rel_path: str
+    abs_path: Path
+    priority_rank: int
+    depth: int
+    duplicates: tuple[str, ...] = ()
+
+def _latest_manifest(cdn: Path, family=ADV) -> Path:
+    if not _resilience.is_drive_mounted(cdn):
+        raise ValueError(f"CDN drive offline: {cdn}")
+    root = cdn / "manifests"
+    try:
+        if not root.is_dir():
+            raise ValueError(f"Manifest directory not found: {root}")
+        versions = sorted(
+            (p for p in root.iterdir() if p.name.isascii() and p.name.isdigit() and p.is_dir()),
+            key=lambda p: int(p.name),
+            reverse=True,
+        )
+    except OSError as exc:
+        raise ValueError(f"Cannot read manifest directory {root}: {exc}") from exc
+    for version in versions:
+        candidate = version / family.manifest
+        try:
+            if candidate.is_file():
+                manifest_rows(candidate, family)
+                return candidate
+        except (ValueError, OSError, StoryError, MemoryError) as exc:
+            print("Invalid manifest:", exc)
+            continue
+    raise ValueError(f"No numeric version with {family.manifest} under {root}")
+
+
+def _has_disk_manifest(cdn, family):
+    try:
+        _latest_manifest(cdn, family)
+    except (ValueError, OSError, StoryError):
+        return False
+    return True
+
+
+def _read(path: Path) -> str:
+    if path.resolve().suffix.lower() == ".unity3d" or path.suffix.lower() == ".unity3d":
+        raise ValueError(f"Expected a text file, got a Unity bundle: {path}")
+    try:
+        st = os.lstat(path)
+        if st.st_size > _resilience.MAX_MANIFEST_BYTES:
+            raise ValueError(
+                f"Text file exceeds {_resilience.MAX_MANIFEST_BYTES // (1024 * 1024)} MiB safety limit: {path}"
+            )
+        return path.read_text(encoding="utf-8-sig")
+    except UnicodeError as exc:
+        raise ValueError(f"Invalid UTF-8 in {path}: {exc}") from exc
+
+
+def _classify_resource_path(
+    dir_parts: tuple[str, ...],
+    output_subdir_parts: tuple[str, ...],
+) -> tuple[int, str]:
+    """Return ``(priority_rank, origin)`` matching PrincessRedirector 2.0.0 default order.
+
+    Default ``FolderPriorityOrder = ., Manual, Global, *, Auto`` maps:
+    ``.`` -> 0, ``Manual`` -> 1, ``Global`` -> 2, ``*`` (incl. ``Legacy_Global``) -> 3, ``Auto`` -> 4.
+    """
+    depth = len(dir_parts)
+    folded = tuple(seg.casefold() for seg in dir_parts)
+    out_folded = tuple(seg.casefold() for seg in output_subdir_parts)
+
+    if depth == 0:
+        priority_rank = 0
+    elif folded[0] == "manual":
+        priority_rank = 1
+    elif folded[0] == "global":
+        priority_rank = 2
+    elif folded[0] == "auto":
+        priority_rank = 4
+    else:
+        priority_rank = 3
+
+    if len(folded) >= len(out_folded) and folded[: len(out_folded)] == out_folded:
+        origin = "Misora"
+    elif depth > 0 and folded[0] in ("global", "legacy_global"):
+        origin = "Global"
+    elif depth > 0 and folded[0] == "manual":
+        origin = "Manual"
+    elif depth > 0 and folded[0] == "auto":
+        origin = "Auto"
+    else:
+        origin = "Custom"
+    return priority_rank, origin
+
+
+def _raise_scan_error(exc):
+    raise exc
+
+
+def iter_resource_bundles(resources: Path, cancel_event=None, *, on_item=None):
+    """Include zero-byte and misnamed candidates without treating them as installed translations."""
+    if not _resilience.is_drive_mounted(resources):
+        raise StoryIOError(f"Drive offline for RedirectedResources: {resources}")
+    root_abs = assert_no_reparse_in_path(os.path.abspath(resources), must_exist=True)
+    if not root_abs.is_dir():
+        raise ValueError(f"RedirectedResources path is not a directory: {root_abs}")
+
+    for dirpath, dirnames, filenames in os.walk(root_abs, topdown=True, followlinks=False, onerror=_raise_scan_error):
+        if cancel_event and cancel_event.is_set():
+            return
+        cur_dir = Path(dirpath)
+        kept_dirs: list[str] = []
+        for dname in dirnames:
+            if dname.startswith(".") or dname.casefold() in IGNORED_RESOURCE_DIRS:
+                continue
+            try:
+                dst = os.lstat(cur_dir / dname)
+            except FileNotFoundError:
+                continue
+            if is_reparse_or_symlink(dst) or not stat.S_ISDIR(dst.st_mode):
+                continue
+            kept_dirs.append(dname)
+        dirnames[:] = sorted(kept_dirs, key=str.casefold)
+
+        for fname in filenames:
+            if cancel_event and cancel_event.is_set():
+                return
+            if not fname.lower().endswith(".unity3d"):
+                continue
+            full_path = cur_dir / fname
+            try:
+                fst = os.lstat(full_path)
+            except FileNotFoundError:
+                continue
+            if is_reparse_or_symlink(fst) or not stat.S_ISREG(fst.st_mode):
+                continue
+            rel = full_path.relative_to(root_abs)
+            if on_item is not None:
+                on_item(rel)
+            yield full_path, rel, fst
+
+
+def _scan_redirected_resources_all(
+    resources: Path,
+    *,
+    output_subdir: str = DEFAULT_OUTPUT_SUBDIR,
+    families=None,
+    on_item=None,
+) -> dict[str, tuple[dict[str, InstalledBundle], dict[str, tuple[str, ...]]]]:
+    """Single-pass walk of RedirectedResources classifying all requested families at once."""
+    out_parts = tuple(validate_output_subdir(output_subdir).split("/"))
+    target_families = tuple(families or FAMILIES.values())
+    candidates: dict[str, dict[str, list[tuple[tuple[int, int, str], InstalledBundle]]]] = {
+        f.name: {} for f in target_families
+    }
+    zero_byte_lists: dict[str, dict[str, list[str]]] = {f.name: {} for f in target_families}
+    for full_path, relative, fst in iter_resource_bundles(resources, on_item=on_item):
+        lower = full_path.name.lower()
+        for family in target_families:
+            sid = family.key(lower)
+            if not sid:
+                continue
+            rel_posix = relative.as_posix()
+            if fst.st_size == 0:
+                zero_byte_lists[family.name].setdefault(sid, []).append(rel_posix)
+            else:
+                dir_parts = relative.parent.parts
+                rank, origin = _classify_resource_path(dir_parts, out_parts)
+                depth = len(dir_parts)
+                entry = InstalledBundle(sid, origin, rel_posix, full_path, rank, depth)
+                candidates[family.name].setdefault(sid, []).append(((rank, depth, rel_posix.casefold()), entry))
+            break
+
+    result: dict[str, tuple[dict[str, InstalledBundle], dict[str, tuple[str, ...]]]] = {}
+    for family in target_families:
+        installed: dict[str, InstalledBundle] = {}
+        for sid, items in candidates[family.name].items():
+            items.sort(key=lambda pair: pair[0])
+            winner = items[0][1]
+            dups = tuple(item[1].rel_path for item in items[1:])
+            installed[sid] = (
+                InstalledBundle(
+                    story_id=winner.story_id,
+                    origin=winner.origin,
+                    rel_path=winner.rel_path,
+                    abs_path=winner.abs_path,
+                    priority_rank=winner.priority_rank,
+                    depth=winner.depth,
+                    duplicates=dups,
+                )
+                if dups
+                else winner
+            )
+        zero_byte = {
+            sid: tuple(sorted(paths, key=str.casefold))
+            for sid, paths in zero_byte_lists[family.name].items()
+        }
+        result[family.name] = (installed, zero_byte)
+    return result
+
+
+def _scan_redirected_resources(
+    resources: Path,
+    *,
+    output_subdir: str = DEFAULT_OUTPUT_SUBDIR,
+    family=ADV,
+    on_item=None,
+) -> tuple[dict[str, InstalledBundle], dict[str, tuple[str, ...]]]:
+    """Only canonical, nonempty files participate in Auto Story ownership."""
+    return _scan_redirected_resources_all(
+        resources, output_subdir=output_subdir, families=(family,), on_item=on_item
+    )[family.name]
+
+
+def is_path_within(child: Path | None, parent: Path | None) -> bool:
+    """Return True when child resolves inside parent (cross-drive / OSError safe)."""
+    if child is None or parent is None:
+        return False
+    try:
+        return Path(child).resolve().is_relative_to(Path(parent).resolve())
+    except (OSError, ValueError):
+        return False
+
+
+def _paths_overlap_resolved(path_a: Path, path_b: Path) -> bool:
+    ra = path_a.resolve()
+    rb = path_b.resolve()
+    return ra.is_relative_to(rb) or rb.is_relative_to(ra)
+
+
+def _resolve_config_path(explicit: Path | None) -> Path:
+    if explicit is not None:
+        return explicit
+    env_cfg = (os.environ.get(_CONFIG_ENV_VAR) or "").strip()
+    if env_cfg:
+        return Path(env_cfg)
+    return _REPO_ROOT / DEFAULT_CONFIG_FILENAME
+
+
+def select_targets(text, manifest, family=ADV, new=(), *, quiet=False):
+    """Expand only explicit selectors. An empty match must never mean all new."""
+    selected = set()
+    for part in re.split(r"[,\s]+", text.strip().lower()):
+        if not part:
+            continue
+        if part == "new":
+            selected.update(set(new) & manifest.keys())
+            continue
+        if part == "all":
+            selected.update(manifest)
+            continue
+        if family is LIPSYNC and re.fullmatch(r"[a-z0-9]+_[0-9]+", part):
+            selected.add(part)
+            continue
+        prefix = part.removeprefix("movie_") if family is MOVIE else part
+        separator = r"-(?:movie_)?" if family is MOVIE else "-"
+        interval = re.fullmatch(r"([0-9]+)" + separator + r"([0-9]+)", prefix)
+        if interval and family is not LIPSYNC:
+            lo, hi = interval.groups()
+            width = 9 if family is MOVIE else 7
+            if len(lo) != width or len(hi) != width or lo > hi:
+                raise ValueError(f"invalid range: {part}")
+            matches = {sid for sid in manifest if lo <= sid.removeprefix("movie_") <= hi}
+        elif re.fullmatch(family.pattern, part):
+            matches = {part}
+        else:
+            matches = {sid for sid in manifest if sid.startswith(part)
+                       or (family is MOVIE and sid.removeprefix("movie_").startswith(prefix))}
+        if not matches and not quiet:
+            print(part, "not listed")
+        selected.update(matches)
+    return sorted(selected)
+
+
+def manifest_rows(path, family=ADV):
+    rows = {}
+    saw_lipsync = False
+    for line in _read(path).splitlines():
+        fields = line.split(",")
+        sid = family.key(fields[0][2:]) if fields[0].startswith("a/") else None
+        if (not sid and family is LIPSYNC
+                and re.fullmatch(r"a/lipsyncothers_lipsync_[a-z0-9]+_[0-9]+\.unity3d", fields[0])):
+            saw_lipsync = True
+        if sid:
+            if len(fields) < 2 or not re.fullmatch("[0-9a-fA-F]{32}", fields[1]) or sid in rows:
+                raise ValueError(f"invalid manifest entry {sid}")
+            rows[sid] = fields[1].lower()
+    if not rows and not saw_lipsync:
+        raise ValueError(f"empty story manifest {path}")
+    return rows
+
+
+def _read_lock_owner(info_path: Path) -> str:
+    try:
+        if info_path.is_file() and info_path.stat().st_size <= 4096:
+            data = json.loads(info_path.read_text(encoding="utf-8"))
+            if isinstance(data, dict):
+                parts = []
+                if data.get("pid"):
+                    parts.append(f"PID {data['pid']}")
+                if data.get("started_at"):
+                    parts.append(f"since {data['started_at']}")
+                if data.get("action"):
+                    parts.append(str(data["action"]))
+                if parts:
+                    return " · ".join(parts)
+    except (OSError, ValueError):
+        pass
+    return ""
+
+
+def _win32_lock_fd(fd: int, *, unlock: bool = False) -> None:
+    import ctypes
+    import msvcrt
+
+    class _OVERLAPPED(ctypes.Structure):
+        _fields_ = [
+            ("Internal", ctypes.c_void_p),
+            ("InternalHigh", ctypes.c_void_p),
+            ("Offset", ctypes.c_uint32),
+            ("OffsetHigh", ctypes.c_uint32),
+            ("hEvent", ctypes.c_void_p),
+        ]
+
+    handle = ctypes.c_void_p(msvcrt.get_osfhandle(fd))
+    overlapped = _OVERLAPPED()
+    k32 = ctypes.windll.kernel32
+    if unlock:
+        k32.UnlockFileEx.argtypes = [
+            ctypes.c_void_p, ctypes.c_uint32, ctypes.c_uint32, ctypes.c_uint32, ctypes.POINTER(_OVERLAPPED)
+        ]
+        k32.UnlockFileEx.restype = ctypes.c_int
+        k32.UnlockFileEx(handle, 0, 1, 0, ctypes.byref(overlapped))
+        return
+    # LOCKFILE_FAIL_IMMEDIATELY (0x1) | LOCKFILE_EXCLUSIVE_LOCK (0x2) — zero 10s C-runtime sleep!
+    k32.LockFileEx.argtypes = [
+        ctypes.c_void_p, ctypes.c_uint32, ctypes.c_uint32, ctypes.c_uint32, ctypes.c_uint32,
+        ctypes.POINTER(_OVERLAPPED),
+    ]
+    k32.LockFileEx.restype = ctypes.c_int
+    ok = k32.LockFileEx(handle, 0x00000003, 0, 1, 0, ctypes.byref(overlapped))
+    if not ok:
+        err = ctypes.get_last_error() or k32.GetLastError()
+        raise PermissionError(err, f"LockFileEx failed (WinError {err})")
+
+
+@contextmanager
+def lock(root, *, action: str = ""):
+    if not _resilience.is_drive_mounted(root):
+        raise StoryIOError(f"Work folder drive is offline: {root}")
+    lock_path = assert_no_reparse_in_path(Path(root) / ".lock")
+    info_path = Path(root) / ".lock.info"
+    with lock_path.open("a+b") as stream:
+        stream.seek(0)
+        locked = False
+        try:
+            if os.name == "nt":
+                _win32_lock_fd(stream.fileno(), unlock=False)
+            else:
+                import fcntl
+                fcntl.flock(stream, fcntl.LOCK_EX | fcntl.LOCK_NB)
+            locked = True
+        except OSError as exc:
+            owner = _read_lock_owner(info_path)
+            detail = f" ({owner})" if owner else ""
+            raise PermissionError(
+                getattr(exc, "errno", 13),
+                f"Work folder is locked by another Misora Story process{detail}. "
+                "Close the other window or retry.",
+            ) from exc
+        try:
+            try:
+                import time as _time
+                payload = json.dumps(
+                    {"pid": os.getpid(), "started_at": _time.strftime("%H:%M:%S"), "action": action},
+                    ensure_ascii=False,
+                ).encode("utf-8")
+                write_bytes_atomic(info_path, payload, overwrite=True)
+            except (OSError, StoryError):
+                pass
+            yield
+        finally:
+            try:
+                info_path.unlink(missing_ok=True)
+            except OSError:
+                pass
+            if locked:
+                if os.name == "nt":
+                    try:
+                        _win32_lock_fd(stream.fileno(), unlock=True)
+                    except OSError:
+                        pass
+                else:
+                    import fcntl
+                    try:
+                        fcntl.flock(stream, fcntl.LOCK_UN)
+                    except OSError:
+                        pass
+
+

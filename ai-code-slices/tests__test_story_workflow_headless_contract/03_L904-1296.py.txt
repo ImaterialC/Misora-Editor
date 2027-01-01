@@ -1,0 +1,393 @@
+    def test_hybrid_midrun_collect_preserves_in_progress_batch_and_completes(self) -> None:
+        with tempfile.TemporaryDirectory() as td:
+            tmp = Path(td)
+            cdn, tl, work, cfg, _db, _bundles = self._setup_workspace(tmp)
+            remote = tmp / "remote.git"
+            remote.mkdir()
+            _git(remote, "init", "--bare", "-b", "main")
+            web_repo = tmp / "web_repo"
+            _git(tmp, "clone", str(remote), str(web_repo))
+            _git(web_repo, "config", "user.email", "test@example.invalid")
+            _git(web_repo, "config", "user.name", "Test User")
+            (web_repo / "README.md").write_text("seed\n", encoding="utf-8")
+            _git(web_repo, "add", "README.md")
+            _git(web_repo, "commit", "-m", "seed")
+            _git(web_repo, "push", "-u", "origin", "main")
+            github_url = "https://github.com/example/story-web.git"
+            docs = {
+                "1000001": _make_doc([(0, ["Title"]), (6, ["ヒヨリ", "おはよう"])]),
+                "1000002": _make_doc([(0, ["Title"]), (6, ["ヒヨリ", "こんにちは"])]),
+            }
+            installed = []
+
+            def install(sid, source, output, binding, addresses, restored, wrap, journal, occupied,
+                        *, run_id=None, report_movie=None):
+                installed.append(sid)
+                output.mkdir(parents=True, exist_ok=True)
+                target = output / f"storydata_{sid}.unity3d"
+                payload = f"installed-{sid}".encode()
+                target.write_bytes(payload)
+                story_worker.save(journal, {"sha": _sha256(payload), "file": target.name,
+                                             "state": "installed", "sid": sid,
+                                             "source_sha": binding["sha"], "run": run_id})
+
+            base = ["--cdn-root", str(cdn), "--translation-root", str(tl), "--work-dir", str(work),
+                    "--config", str(cfg), "--web-repo-dir", str(web_repo), "--web-repo", "example/story-web",
+                    "--no-open", "--no-db"]
+            def local_github_git(repo, *args, **kwargs):
+                if args[:2] == ("remote", "get-url"):
+                    return github_url + "\n"
+                return _git(Path(repo), *args)
+
+            with (mock.patch("core.story_workflow.opened", self._fake_opened_ctx(docs)),
+                  mock.patch("core.story_apply.install", side_effect=install),
+                  mock.patch("core.story_workflow._git", side_effect=local_github_git)):
+                self.assertEqual(story_workflow.main([
+                    "new", "--ids", "1000001,1000002", "--via", "hybrid", "--batch-size", "1",
+                    "--web-publish", *base,
+                ]), 0)
+                self.assertEqual(_git(remote, "rev-list", "--count", "main").strip(), "2")
+                (run,) = _run_ids(work)
+                record = story_worker.read(work / ".local" / f"{run}.json")
+                self.assertEqual(set(record["batches"]), {"b01"})
+                self.assertEqual(set(record["segments"]), {"w01", "w02"})
+                for bid in record["batches"]:
+                    folder = work / "exchange" / run / bid
+                    self.assertTrue((folder / "ASSIGNMENT.json").is_file())
+                for wid in record["segments"]:
+                    self.assertTrue((work / "zips" / run / f"{wid}.zip").is_file())
+                first = next(sid for sid, binding in record["bindings"].items() if binding["segment"] == "w01")
+                pending = next(sid for sid, binding in record["bindings"].items() if binding["segment"] == "w02")
+                first_packet = story_worker.read(work / "jobs" / run / f"{first}.packet")
+                story_worker.save(work / "exchange" / run / "b01" / "results" / f"{record['bindings'][first]['file']}.json",
+                                  self._valid_reply(first_packet))
+                pending_folder = work / "exchange" / run / "b01"
+                out_file = pending_folder / "_out.txt"
+                out_file.write_bytes(b"unfinished output\r\n")
+                pending_meta = record["bindings"][pending]
+                checkpoint = pending_folder / "results" / f".ckpt_{pending_meta['file']}.json"
+                checkpoint.write_bytes(story_worker.encode({
+                    "job": record["batches"]["b01"]["agent_hash"], "t": {}, "hold": {},
+                }))
+                before_out, before_checkpoint = out_file.read_bytes(), checkpoint.read_bytes()
+                dashboard = work / "dashboards" / "latest_dashboard.html"
+                per_run_dashboard = work / "dashboards" / run / "story_dashboard.html"
+                self.assertEqual(story_workflow.main(["apply", "--run", run, *base]), 2)
+                partial = story_worker.read(work / ".local" / f"{run}.json")
+                self.assertTrue(partial["active"])
+                self.assertEqual(installed, [first])
+                self.assertEqual(out_file.read_bytes(), before_out)
+                self.assertEqual(checkpoint.read_bytes(), before_checkpoint)
+                self.assertTrue(dashboard.is_file())
+                self.assertFalse(per_run_dashboard.exists())
+                self.assertIn(b'"Installed"', dashboard.read_bytes())
+                second_packet = story_worker.read(work / "jobs" / run / f"{pending}.packet")
+                story_worker.save(pending_folder / "results" / f"{pending_meta['file']}.json",
+                                  self._valid_reply(second_packet))
+                self.assertEqual(story_workflow.main(["collect", "--run", run, *base]), 0)
+                complete = story_worker.read(work / ".local" / f"{run}.json")
+                self.assertFalse(complete["active"])
+                self.assertEqual(complete["phase"], "completed")
+                self.assertEqual(set(installed), {first, pending})
+
+    def test_cancel_and_clear_remove_returns_from_all_hybrid_batches(self) -> None:
+        with tempfile.TemporaryDirectory() as td:
+            tmp = Path(td)
+            cdn, tl, work, cfg, _db, _bundles = self._setup_workspace(tmp)
+            docs = {
+                "1000001": _make_doc([(0, ["Title"]), (6, ["ヒヨリ", "おはよう"])]),
+                "1000002": _make_doc([(0, ["Title"]), (6, ["ヒヨリ", "こんにちは"])]),
+            }
+            base = ["--cdn-root", str(cdn), "--translation-root", str(tl), "--work-dir", str(work),
+                    "--config", str(cfg), "--no-open", "--no-db"]
+            with mock.patch("core.story_workflow.opened", self._fake_opened_ctx(docs)):
+                self.assertEqual(story_workflow.main([
+                    "new", "--ids", "1000001,1000002", "--via", "hybrid", "--batch-size", "1", *base,
+                ]), 0)
+                (run,) = _run_ids(work)
+                record = story_worker.read(work / ".local" / f"{run}.json")
+                first = next(sid for sid, binding in record["bindings"].items() if binding["segment"] == "w01")
+                pending = next(sid for sid, binding in record["bindings"].items() if binding["segment"] == "w02")
+                first_result = work / "exchange" / run / "b01" / "results" / f"{record['bindings'][first]['file']}.json"
+                checkpoint = work / "exchange" / run / "b01" / "results" / f".ckpt_{record['bindings'][pending]['file']}.json"
+                first_result.write_bytes(b"partial return")
+                checkpoint.write_bytes(b"unfinished checkpoint")
+                self.assertEqual(story_workflow.main(["cancel", "--run", run, "--yes", *base]), 0)
+                self.assertFalse(story_worker.read(work / ".local" / f"{run}.json")["active"])
+                self.assertTrue(first_result.is_file())
+                self.assertTrue(checkpoint.is_file())
+                self.assertEqual(story_workflow.main(["clear", "--run", run, "--yes", *base]), 0)
+                self.assertFalse(first_result.exists())
+                self.assertFalse(checkpoint.exists())
+
+    def test_zip_batch_size_creates_separate_archives(self) -> None:
+        with tempfile.TemporaryDirectory() as td:
+            tmp = Path(td)
+            cdn, tl, work, cfg, _db, _bundles = self._setup_workspace(tmp)
+            docs = {
+                "1000001": _make_doc([(0, ["Title"]), (6, ["ヒヨリ", "おはよう"])]),
+                "1000002": _make_doc([(0, ["Title"]), (6, ["ヒヨリ", "こんにちは"])]),
+            }
+            base = ["--cdn-root", str(cdn), "--translation-root", str(tl), "--work-dir", str(work),
+                    "--config", str(cfg), "--no-open", "--no-db"]
+            with mock.patch("core.story_workflow.opened", self._fake_opened_ctx(docs)):
+                self.assertEqual(story_workflow.main([
+                    "new", "--ids", "1000001,1000002", "--via", "zip", "--batch-size", "1", *base,
+                ]), 0)
+            (run,) = _run_ids(work)
+            record = story_worker.read(work / ".local" / f"{run}.json")
+            self.assertEqual(set(record["batches"]), {"b01", "b02"})
+            self.assertEqual(sorted(p.name for p in (work / "zips" / run).glob("*.zip")),
+                             ["b01.zip", "b02.zip"])
+
+
+def _unity_bytes(*pairs):
+    return b"UnityFS\0" + json.dumps([(name, raw.hex()) for name, raw in pairs]).encode()
+
+
+def _unity_load(raw):
+    if not raw.startswith(b"UnityFS\0"):
+        raise bundle_io.BundleIOError("not UnityFS")
+    objects = []
+    for pid, (name, script) in enumerate(json.loads(raw[8:]), 1):
+        data = SimpleNamespace(m_Name=name, m_Script=bytes.fromhex(script), save=lambda: None)
+        objects.append(SimpleNamespace(type=SimpleNamespace(name="TextAsset"), path_id=pid,
+                                       read=lambda obj=data: obj, raw_data=data.m_Script))
+
+    def save(*, packer):
+        return _unity_bytes(*[(obj.read().m_Name, obj.read().m_Script) for obj in objects])
+
+    container = SimpleNamespace(signature="UnityFS", files={}, save=save)
+    return SimpleNamespace(file=container, objects=objects)
+
+
+class StoryHoldRecoveryTests(unittest.TestCase):
+    def setUp(self):
+        temp = tempfile.TemporaryDirectory()
+        self.addCleanup(temp.cleanup)
+        self.root = Path(temp.name)
+        self.helper = StoryKyoukaContractTests()
+        self.cdn, self.tl, self.work, _, self.lib = self.helper._workspace(self.root)
+        self.lib.sources.mkdir(parents=True)
+        self.manifest = self.cdn / "manifests" / "123" / ADV.manifest
+        self.manifest.parent.mkdir(parents=True)
+        self.ledger = self.lib.state / "cdn_non_translatable.json"
+        self.sid = "1000001"
+        self.story = _make_doc([(0, ["Title"])]).to_binary()
+        self.empty = _make_doc([(10, [])]).to_binary()
+        self.enterContext(mock.patch.object(bundle_io, "get_unitypy", return_value=SimpleNamespace(load=_unity_load)))
+
+    def _populate(self, entries):
+        lines = []
+        for sid, (local, official) in entries.items():
+            name = ADV.filename(sid)
+            (self.lib.sources / name).write_bytes(local)
+            lines.append(f"a/{name},{hashlib.md5(official).hexdigest()}")
+        self.manifest.write_text("\n".join(lines), encoding="utf-8")
+        self.lib.scan()
+
+    def _cli(self, *args):
+        return story_workflow.main(["verify-holds", "--cdn-root", str(self.cdn),
+                                    "--translation-root", str(self.tl), "--work-dir", str(self.work),
+                                    "--config", str(self.root / "config.json"), "--no-open", *args])
+
+    def test_exact_multi_asset_roundtrip_and_ambiguous_rejection(self):
+        source, scratch = self.root / "storydata_5209000.unity3d", self.root / "scratch.unity3d"
+        sibling = ("storydata_5206000", self.empty)
+        target = ("storydata_5209000", self.story)
+        source.write_bytes(_unity_bytes(sibling, target))
+        with story_packet.opened(source, ADV, "5209000") as loaded:
+            binding = story_packet.identity(loaded)
+            self.assertEqual((binding["asset"], binding["path_id"]), (target[0], "2"))
+        field = dict(parts=["Title"], ids={"0": "1"}, role="title", rows=[0], arg=0)
+        story_apply.rebuild(source, scratch, binding, [field], {"1": "Changed"}, str)
+        with story_packet.opened(scratch, ADV, "5209000") as loaded:
+            self.assertEqual(loaded.doc.records[0].args, ["Changed"])
+            self.assertEqual(loaded.env.objects[0].read().m_Script, self.empty)
+        for pair in (target, (target[0].upper(), self.story)):
+            source.write_bytes(_unity_bytes(target if pair == target else sibling, pair))
+            with self.assertRaises(story_files.StoryValidationError):
+                with story_packet.opened(source, ADV, "5209000"):
+                    self.fail("ambiguous selection")
+
+    def test_multichunk_rollback_restores_live_aliases(self):
+        from core import continuation_box
+
+        doc = _make_doc([(6, ["A", "original"])])
+        record, box = doc.records[0], doc.boxes[0]
+        args = record.args
+        insert = continuation_box.insert_continuation_box
+
+        def fail_second(doc, index):
+            if index:
+                raise ValueError("second chunk")
+            return insert(doc, index)
+
+        with mock.patch.object(continuation_box, "insert_continuation_box", side_effect=fail_second):
+            with self.assertRaisesRegex(ValueError, "second chunk"):
+                story_apply._split_box(doc, 0, ["one", "two", "three"])
+        self.assertEqual(doc.records, [record])
+        self.assertIs(doc.boxes[0], box)
+        self.assertIs(record.args, args)
+        self.assertEqual(args, ["A", "original"])
+
+    def test_auto_insert_box_pa04_split_roundtrip_registry_and_hazard_skip(self):
+        from core import continuation_box
+
+        # Script with:
+        # - Box 0 (record 0): Title
+        # - Dialogue Box #1 (record 1): Kyaru >3 lines with NGUI color tag -> MUST split into 2 boxes
+        # - touch#10 (record 2)
+        # - Dialogue Box #2 (record 3): Hiyori >3 lines followed immediately by choice#91 -> MUST skip (PA-04 hazard)
+        # - choice#91 (record 4)
+        # - touch#10 (record 5)
+        # - Dialogue Box #3 (record 6): Kokkoro 5 lines -> MUST split into 2 boxes in reverse order
+        doc_in = _make_doc([
+            (0, ["Title"]),
+            (6, ["キャル", "orig1"]),
+            (10, []),
+            (6, ["ヒヨリ", "orig2"]),
+            (91, ["opt"]),
+            (10, []),
+            (6, ["ペコリーヌ", "sep"]),
+            (10, []),
+            (6, ["コッコロ", "orig3"]),
+        ])
+        source = self.root / "storydata_5209001.unity3d"
+        source.write_bytes(_unity_bytes(("storydata_5209001", doc_in.to_binary())))
+        with story_packet.opened(source, ADV, "5209001") as loaded:
+            binding = story_packet.identity(loaded)
+        addresses = [
+            dict(parts=["orig1"], ids={"0": "1"}, role="dialogue", rows=[1], arg=1),
+            dict(parts=["orig2"], ids={"0": "2"}, role="dialogue", rows=[3], arg=1),
+            dict(parts=["orig3"], ids={"0": "3"}, role="dialogue", rows=[8], arg=1),
+        ]
+        restored = {
+            "1": "[FF0000]Line 1\nLine 2\nLine 3\nLine 4[-]",
+            "2": "Hazard 1\nHazard 2\nHazard 3\nHazard 4",
+            "3": "K1\nK2\nK3\nK4\nK5",
+        }
+        out_dir = self.root / "out"
+        journal = self.root / "receipt.json"
+        registry = self.root / "misora_artificial_boxes.json"
+
+        story_apply.install(
+            "5209001", source, out_dir, binding, addresses, restored, lambda t: t,
+            journal, lambda: False, run_id="20261230-aaaa111122",
+            auto_insert_box=True, registry_path=registry,
+        )
+        installed_path = out_dir / "storydata_5209001.unity3d"
+        self.assertTrue(installed_path.is_file())
+        self.assertTrue(registry.is_file())
+
+        pending = story_worker.read(journal) | {"state": "pending"}
+        self.assertEqual(len(pending["pa04"]["boxes"]), 2)
+        registry.unlink()
+        for _ in range(2):  # crash before merge, then after merge but before final receipt
+            story_worker.save(journal, pending)
+            status, _ = story_apply.reconcile_pending_receipt(
+                "5209001", out_dir, journal, registry_path=registry,
+                expected_run=pending["run"], expected_source_sha=binding["sha"])
+            self.assertEqual(status, "promoted")
+            self.assertEqual(story_worker.read(journal)["state"], "installed")
+        changed = story_worker.read(registry)
+        changed["entries"][pending["sha"]]["boxes"][0]["speaker"] = "conflict"
+        story_worker.save(journal, pending)
+        prior = registry.read_bytes()
+        story_worker.save(registry, changed)
+        with self.assertRaisesRegex(ValueError, "conflicting PA-04"):
+            story_apply.reconcile_pending_receipt("5209001", out_dir, journal, registry_path=registry)
+        self.assertEqual(story_worker.read(journal), pending)
+        self.assertEqual(story_worker.read(registry), changed)
+        registry.write_bytes(prior)
+        story_apply.reconcile_pending_receipt("5209001", out_dir, journal, registry_path=registry)
+
+        with story_packet.opened(installed_path, ADV, "5209001") as reopened:
+            # Originally 4 dialogue boxes -> Box #1 (+1) and Box #4 (+1) split, Box #2 (choice#91 hazard) skipped -> 6 boxes total
+            self.assertEqual(len(reopened.doc.boxes), 6)
+            # NGUI color tag closed on Box #1 and reopened on its continuation box
+            self.assertTrue(reopened.doc.boxes[0].text.endswith("[-]"))
+            self.assertTrue(reopened.doc.boxes[1].text.startswith("[FF0000]"))
+            self.assertEqual(reopened.doc.boxes[1].speaker, "キャル")
+            # Box #2 (now index 2) stayed intact (4 lines, unsplit due to choice#91 hazard)
+            self.assertEqual(reopened.doc.boxes[2].speaker, "ヒヨリ")
+            self.assertIn("Hazard 4", reopened.doc.boxes[2].text)
+            # Box #3 (now index 3) is the separator box; Box #4 (now index 4 & 5) split cleanly into 3 + 2 lines
+            self.assertEqual(reopened.doc.boxes[3].speaker, "ペコリーヌ")
+            self.assertEqual(reopened.doc.boxes[4].speaker, "コッコロ")
+            self.assertEqual(reopened.doc.boxes[5].speaker, "コッコロ")
+            self.assertIn("K4", reopened.doc.boxes[5].text)
+
+            # Verify misora_artificial_boxes.json restores exact PA-04 continuation tags on reopen
+            restored_count = continuation_box.restore_artificial_box_tags(
+                registry, reopened.fingerprint.sha256, reopened.doc, is_bundle=True,
+            )
+            self.assertEqual(restored_count, 2)
+            self.assertTrue(continuation_box.is_artificial_box(reopened.doc, 1))
+            self.assertTrue(continuation_box.is_artificial_box(reopened.doc, 5))
+            self.assertFalse(continuation_box.is_artificial_box(reopened.doc, 0))
+            self.assertFalse(continuation_box.is_artificial_box(reopened.doc, 2))
+
+    def test_verify_holds_rejects_suspects_and_invalidates_on_manifest_change(self):
+        empty = _unity_bytes(("storydata_1000001", self.empty))
+        none = _unity_bytes()
+        bad = [b"", b"<html>403</html>", b"302 Location: /blocked", b"UnityFS\0broken",
+               _unity_bytes(("bad", b"\x00"))]
+        entries = {self.sid: (empty, empty), "1000002": (none, none), "1000003": (none, empty)}
+        entries.update({str(1000004 + i): (data, data) for i, data in enumerate(bad)})
+        self._populate(entries)
+        with redirect_stdout(StringIO()) as output, mock.patch.object(story_kyouka, "sync_story_bundles") as sync:
+            self.assertEqual(self._cli("--ids", ",".join(entries)), 1)
+            sync.assert_not_called()
+        self.assertIn("MD5 mismatch", output.getvalue())
+        self.assertIn("1000003", output.getvalue())
+        rows = story_worker.read(self.ledger)
+        self.assertEqual(set(rows), {"adv:1000001", "adv:1000002"})
+        self.assertEqual(rows["adv:1000002"]["reason"], "no_text_asset")
+        row = rows["adv:1000001"]
+        self.assertEqual(row["reason"], "no_translatable_lines")
+        self.assertEqual(row["sha256"], _sha256(empty))
+        self.assertEqual(row["size"], len(empty))
+        self.assertTrue(row["verified_at"])
+        self.lib.scan()
+        self.assertEqual(self.lib.eligible([self.sid, "1000002"]), [])
+        self.assertNotIn(self.sid, story_workflow._interactive._targets(self.lib)["backlog"])
+        with redirect_stdout(StringIO()) as menu:
+            story_workflow._show_runs([self.lib])
+        self.assertIn("Proven non-translatable: 2 skipped", menu.getvalue())
+        self._populate({self.sid: (empty, b"new version")})
+        self.assertEqual(self.lib.eligible([self.sid]), [self.sid])
+
+    def _download(self, payload, *, passed=True, reported_md5=None):
+        catalogue, files = self.helper._catalogue("123")
+        entry = catalogue["entries"][0]
+        entry.update(content_md5=reported_md5 or hashlib.md5(payload).hexdigest(), size_bytes=len(payload))
+        files[entry["name"]] = payload, files[entry["name"]][1]
+        self.enterContext(mock.patch.object(self.helper, "_catalogue", return_value=(catalogue, files)))
+        runner = self.helper._runner({"version": "123"}, [])
+
+        def invoke(*args, **kwargs):
+            proc = runner(*args, **kwargs)
+            data = json.loads(proc.stdout)
+            data["results"][0]["integrity_checks"]["passed"] = passed
+            proc.stdout = json.dumps(data).encode()
+            return proc
+        return self.enterContext(mock.patch.object(story_kyouka.subprocess, "run", side_effect=invoke))
+
+    def test_redownload_replaces_only_held_file_and_retries_current_dispatch(self):
+        payload = _unity_bytes(("storydata_1000002", self.empty), ("storydata_1000001", self.story))
+        self._populate({self.sid: (b"403", payload)})
+        other = self.lib.sources / "research.unity3d"
+        other.write_bytes(b"keep")
+        self.lib.interactive = True
+        run = self.lib.create([self.sid], no_db=True)
+        call = self._download(payload)
+        with mock.patch("builtins.input", return_value="1"), redirect_stdout(StringIO()) as output:
+            self.assertEqual(self.lib.send(run, "agent", no_db=True), 0)
+        self.assertIn("container or story parse failure: 1", output.getvalue())
+        self.assertEqual(call.call_count, 1)
+        self.assertEqual(self.lib.source(self.sid).read_bytes(), payload)
+        self.assertEqual(other.read_bytes(), b"keep")
+        self.assertEqual(self.lib.current(run)["bindings"][self.sid]["asset"], "storydata_1000001")
+        self.assertFalse(self.ledger.exists())
+

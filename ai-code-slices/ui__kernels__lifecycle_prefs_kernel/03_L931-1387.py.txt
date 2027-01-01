@@ -1,0 +1,457 @@
+def _save_user_prefs(
+    self,
+    silent: bool = False,
+    mtl_config_override: Optional[legacy.MTLConfig] = None,
+    mecab_config_override: Optional[legacy.MecabConfig] = None,
+    glossary_config_override: Optional[legacy.GlossaryConfig] = None,
+    adv_command_editing_override: Optional[bool] = None,
+    story_workflow_updates: Optional[Mapping[str, Any]] = None,
+) -> bool:
+    """Atomically persist current font, theme, path & MTL preferences to misora_config.json."""
+    tmp_path: Optional[legacy.Path] = None
+    try:
+        permission = adv_command_editing_override
+        if permission is None:
+            permission = vars(self).get("adv_command_editing") is True
+        if type(permission) is not bool:
+            return False
+        dbg_snapshot = self.logger.get_config_snapshot()
+        self.prefs["debug"] = dbg_snapshot
+
+        # The CLI owns this section and may have saved settings since the editor opened.
+        workflow = dict(getattr(self, "_story_workflow_config", {}) or {})
+        if legacy.CONFIG_PATH.is_file():
+            try:
+                current = legacy.json.loads(legacy.CONFIG_PATH.read_text(encoding="utf-8-sig"))
+                if isinstance(current, dict) and isinstance(current.get("story_workflow"), dict):
+                    workflow = dict(current["story_workflow"])
+            except (OSError, UnicodeError, legacy.json.JSONDecodeError):
+                pass
+        if story_workflow_updates is not None:
+            from core import story_config as _sc
+            workflow = _sc.normalize_workflow_config(workflow)
+            for wf_key, wf_val in story_workflow_updates.items():
+                if wf_key in ("word_wrap", "auto_insert_box", "no_db"):
+                    workflow[wf_key] = wf_val is True
+                    if wf_key == "auto_insert_box":
+                        self._ww_auto_insert_boxes = workflow[wf_key]
+                elif wf_key == "workers":
+                    workflow[wf_key] = _sc._parallel.validate_workers(int(wf_val), field="workers")
+                elif wf_key == "hybrid_agent_tokens":
+                    workflow[wf_key] = _sc.validate_agent_batch_tokens(int(wf_val), field=wf_key)
+                elif wf_key in _sc._TOKEN_BUDGET_KEYS:
+                    workflow[wf_key] = _sc.validate_batch_tokens(int(wf_val), field=wf_key)
+                elif wf_key == "kyouka_timeout_seconds":
+                    workflow[wf_key] = _sc.story_kyouka.validate_timeout(int(wf_val))
+                elif wf_val is None or not str(wf_val).strip():
+                    workflow.pop(wf_key, None)
+                else:
+                    text = str(wf_val).strip()
+                    if wf_key == "web_repo" and not _sc._WEB_REPO_SLUG.fullmatch(text):
+                        raise ValueError(f"Invalid web_repo slug (expected owner/repo): {text!r}")
+                    workflow[wf_key] = text
+        payload = {
+            "config_version": 4,
+            "adv_command_editing": permission,
+            "adv_default_edit_scope": getattr(self, "adv_default_edit_scope", "local"),
+            "setup_wizard_completed": bool(getattr(self, "_setup_wizard_completed", False)),
+            "dialogue_font_family": str(self.prefs["dialogue_font_family"]),
+            "dialogue_font_size": int(self.prefs["dialogue_font_size"]),
+            "raw_font_size": int(self.prefs["raw_font_size"]),
+            "ui_font_size": int(self.prefs["ui_font_size"]),
+            "theme": dict(self.theme),
+            "debug": dbg_snapshot,
+            # Path & dock state
+            "backup_folder": str(self.backup_folder) if self.backup_folder else "",
+            "project_folder": str(self.project_folder) if getattr(self, "project_folder", None) else (str(self.bepinex_project_folder) if getattr(self, "bepinex_project_folder", None) else ""),
+            "bepinex_project_folder": str(self.bepinex_project_folder) if getattr(self, "bepinex_project_folder", None) else (str(self.project_folder) if getattr(self, "project_folder", None) else ""),
+            "datamine_exe": str(self.datamine_exe) if self.datamine_exe else "",
+            "external_editor_path": str(self.external_editor_path) if self.external_editor_path else "",
+            "notepadpp_path": str(self.notepadpp_path) if self.notepadpp_path else "",
+            "last_opened_dir": str(self.last_opened_dir) if getattr(self, "last_opened_dir", None) else "",
+            "last_project_dir": str(self.last_project_dir) if getattr(self, "last_project_dir", None) else "",
+            "inject_destination_dir": str(self.inject_destination_dir) if getattr(self, "inject_destination_dir", None) else "",
+            "inject_mode": (
+                getattr(self, "inject_mode", "destination")
+                if getattr(self, "inject_mode", "destination") in ("destination", "in_place")
+                else "destination"
+            ),
+            "selected_search_folder": str(self.selected_search_folder) if getattr(self, "selected_search_folder", None) else "",
+            "saved_opened_files": [str(p) for p in getattr(self, "open_documents", {}).keys() if p.exists()],
+            "saved_active_file": str(self.current_file_path) if getattr(self, "current_file_path", None) and self.current_file_path.exists() else "",
+            "recent_files": [str(p) for p in getattr(self, "recent_files", [])[:15] if isinstance(p, legacy.Path) and p.exists()],
+            "left_dock_tab": self._left_dock_tab if hasattr(self, "_left_dock_tab") else "search",
+            "left_dock_width": self._left_dock_width if hasattr(self, "_left_dock_width") else 340,
+            "subtitle_tip_hidden": vars(self).get("_subtitle_tip_hidden", False),
+            "datamine_confirm_skip": self._datamine_confirm_skip if hasattr(self, "_datamine_confirm_skip") else False,
+            # Line numbers & rulers
+            "show_line_numbers": bool(self.var_show_line_numbers.get()) if hasattr(self, "var_show_line_numbers") else self.show_line_numbers,
+            "show_column_ruler": bool(self.var_show_column_ruler.get()) if hasattr(self, "var_show_column_ruler") else self.show_column_ruler,
+            # MTL translation configuration (Rule 17: DPAPI encrypted secrets on disk)
+            "mtl": (
+                mtl_config_override.to_dict(secure=True)
+                if mtl_config_override is not None
+                else (self.mtl_config.to_dict(secure=True) if hasattr(self, "mtl_config") else {})
+            ),
+            # Render-only MeCab furigana configuration (DEC-26; strictly isolated from "mtl")
+            "mecab": (
+                mecab_config_override.to_dict()
+                if mecab_config_override is not None
+                else (self.mecab_config.to_dict() if hasattr(self, "mecab_config") else legacy.MecabConfig().to_dict())
+            ),
+            # Canonical Glossary v4 configuration (strictly separate from MTL/MeCab/AI presets)
+            "glossary": (
+                glossary_config_override.to_dict()
+                if glossary_config_override is not None
+                else legacy.MisoraApp._get_glossary_config(self).to_dict()
+            ),
+            "story_workflow": workflow,
+            # PA-03 AI Prompt presets & Quick Launch URLs (strictly separate from MTLConfig.llm_system_prompt)
+            "ai_prompt_presets": legacy.copy.deepcopy(getattr(self, "_ai_prompt_presets", legacy.default_preset_store())),
+            "ai_quick_launch_urls": dict(getattr(self, "_ai_quick_launch_urls", legacy.DEFAULT_QUICK_LAUNCH_TARGETS)),
+            # Drag & Drop safety configuration
+            "dnd_batch_threshold": getattr(self, "dnd_batch_threshold", 10),
+            "dnd_size_threshold_mb": getattr(self, "dnd_size_threshold_mb", 25.0),
+            "dnd_filter_binary": getattr(self, "dnd_filter_binary", True),
+            # Window geometry & view toggles (Bug #2 / MAP-042)
+            "window_geometry": legacy._resolve_persistable_window_geometry(self),
+            "continuous_view": bool(self.var_continuous_view.get()) if hasattr(self, "var_continuous_view") else False,
+            "sync_xuat": bool(self.var_sync_xuat.get()) if hasattr(self, "var_sync_xuat") else True,
+            "show_edit_ribbon": bool(self.var_show_edit_ribbon.get()) if hasattr(self, "var_show_edit_ribbon") else getattr(self, "_saved_show_edit_ribbon", True),
+            "show_ngui_ribbon": bool(self.var_show_ngui_ribbon.get()) if hasattr(self, "var_show_ngui_ribbon") else getattr(self, "_saved_show_ngui_ribbon", False),
+            "xuat_cache_enabled": dict(getattr(self, "xuat_cache_enabled", {}) or {}),
+            "mtl_drawer_enabled_engines": dict(getattr(self, "_mtl_drawer_enabled_engines", {})),
+            "xuat_cleanup": {
+                "safety_backup_enabled": bool(
+                    self.var_xuat_safety_backup.get()
+                    if hasattr(self, "var_xuat_safety_backup")
+                    else getattr(self, "xuat_safety_backup_enabled", True)
+                ),
+                "archive_dir": str(self.xuat_archive_dir) if getattr(self, "xuat_archive_dir", None) else "",
+                "archive_ext": str(getattr(self, "xuat_archive_ext", legacy.DEFAULT_ARCHIVE_EXT) or legacy.DEFAULT_ARCHIVE_EXT),
+                "archive_strategy": (
+                    self.xuat_archive_strategy
+                    if getattr(self, "xuat_archive_strategy", "combined") in legacy.VALID_ARCHIVE_STRATEGIES
+                    else "combined"
+                ),
+            },
+        }
+        # In-memory serialization before file write ensures DPAPISecurityError never truncates config (BUG-33)
+        encoded_payload = legacy.json.dumps(payload, indent=2, ensure_ascii=False)
+        legacy.CONFIG_PATH.parent.mkdir(parents=True, exist_ok=True)
+        tmp_path = legacy.CONFIG_PATH.with_suffix(".json.tmp")
+        self._cleanup_config_tmp_file(tmp_path)
+        tmp_path.write_text(encoded_payload, encoding="utf-8")
+        legacy.os.replace(tmp_path, legacy.CONFIG_PATH)
+        self._story_workflow_config = dict(workflow)
+        if not silent:
+            self.logger.debug("UI / Theme / Config", f"Saved config to {legacy.CONFIG_PATH}")
+        return True
+    except legacy.DPAPISecurityError as sec_err:
+        self.logger.error("UI / Theme / Config", f"DPAPI security failure: {sec_err}. Preferences save aborted to prevent secret leakage.")
+        if not silent:
+            try:
+                if hasattr(self, "winfo_exists") and self.winfo_exists():
+                    self.show_toast("Security Error: Failed to encrypt credentials. Save aborted.", is_error=True)
+            except (legacy.tk.TclError, Exception):
+                pass
+        return False
+    except Exception as e:
+        self.logger.error("UI / Theme / Config", f"Failed to save config '{legacy.CONFIG_PATH}': {e}")
+        if not silent:
+            try:
+                if hasattr(self, "winfo_exists") and self.winfo_exists():
+                    self.show_toast(f"Failed to save preferences: {e}", is_error=True)
+            except (legacy.tk.TclError, Exception):
+                pass
+        return False
+    finally:
+        if tmp_path is not None:
+            self._cleanup_config_tmp_file(tmp_path)
+
+
+def get_cdn_folder(self) -> Optional[legacy.Path]:
+    """Return story_workflow.cdn_root, reading fresh disk config when available."""
+    workflow = getattr(self, "_story_workflow_config", None)
+    raw_cdn = workflow.get("cdn_root") if isinstance(workflow, dict) else ""
+    if legacy.CONFIG_PATH.is_file():
+        try:
+            disk = legacy.json.loads(legacy.CONFIG_PATH.read_text(encoding="utf-8-sig"))
+            if isinstance(disk, dict) and isinstance(disk.get("story_workflow"), dict):
+                self._story_workflow_config = dict(disk["story_workflow"])
+                raw_cdn = disk["story_workflow"].get("cdn_root", "")
+        except (OSError, UnicodeError, legacy.json.JSONDecodeError):
+            pass
+    if isinstance(raw_cdn, str) and raw_cdn.strip():
+        return legacy.Path(raw_cdn.strip())
+    return None
+
+
+def set_cdn_folder(self, folder: Optional[Union[str, legacy.Path]]) -> Tuple[bool, str]:
+    """Validate and atomically merge story_workflow.cdn_root into misora_config.json."""
+    res = legacy.validate_cdn_folder(folder)
+    if not res.ok:
+        return False, res.error
+    val = str(res.path) if res.path is not None else None
+    ok = self._save_user_prefs(silent=True, story_workflow_updates={"cdn_root": val})
+    if not ok:
+        return False, "Failed to save CDN folder to misora_config.json."
+    return True, res.status or "CDN folder cleared."
+
+
+def _maybe_open_first_run_wizard(self) -> bool:
+    """Open the First-Run Setup Wizard safely once startup reveal finishes."""
+    if (
+        not getattr(self, "_allow_first_run_wizard", False)
+        or not getattr(self, "_first_run_wizard_needed", False)
+        or getattr(self, "_destroyed", False)
+        or getattr(self, "_caller_withdrew", False)
+        or getattr(self, "_test_bypass_dialogs", False)
+    ):
+        return False
+    if not self.winfo_exists():
+        return False
+    try:
+        if self.grab_current() is not None:
+            return False
+    except Exception:
+        pass
+    self._first_run_wizard_needed = False
+    self.on_open_setup_wizard(first_run=True, from_options=False)
+    return True
+
+
+def on_open_setup_wizard(
+    self,
+    *,
+    first_run: bool = False,
+    from_options: bool = False,
+) -> Optional[legacy.SetupWizardResult]:
+    """Display the 2-step Setup Wizard and apply the returned SetupWizardResult."""
+    if getattr(self, "_destroyed", False) or not self.winfo_exists():
+        return None
+    raw_cfg = dict(getattr(self, "_loaded_raw_config", {}) or {})
+    if first_run:
+        raw_game = raw_cfg.get("project_folder") or raw_cfg.get("bepinex_project_folder")
+        init_game = legacy.Path(raw_game) if isinstance(raw_game, str) and raw_game.strip() else None
+    else:
+        init_game = getattr(self, "project_folder", None) or getattr(self, "bepinex_project_folder", None)
+    init_cdn = self.get_cdn_folder()
+    gloss_cfg = self._get_glossary_config()
+
+    dlg = legacy.FirstRunSetupWizard(
+        self,
+        initial_game_folder=init_game,
+        initial_cdn_folder=init_cdn,
+        initial_glossary_dir=gloss_cfg.glossary_dir,
+        initial_glossary_enabled=gloss_cfg.enabled,
+        repo_root=legacy.SCRIPT_DIR,
+        raw_config=raw_cfg,
+        first_run=first_run,
+    )
+    self.wait_window(dlg)
+    res = getattr(dlg, "result", None)
+    self._apply_setup_wizard_result(res, from_options=from_options)
+    return res
+
+
+def _apply_setup_wizard_result(
+    self,
+    res: Optional[legacy.SetupWizardResult],
+    *,
+    from_options: bool = False,
+) -> bool:
+    """Persist core folder selections returned by FirstRunSetupWizard."""
+    self._setup_wizard_completed = True
+    self._first_run_wizard_needed = False
+    if res is None or res.action == "skip":
+        self._save_user_prefs(silent=True)
+        return False
+
+    if res.game_folder is not None:
+        self._set_project_folder(res.game_folder)
+    else:
+        self.project_folder = None
+        self.bepinex_project_folder = None
+        self.xuat_search_roots = []
+        if getattr(self, "_ui_ready", False) and hasattr(self, "_refresh_xuat_index_async"):
+            self._refresh_xuat_index_async(show_progress=False)
+
+    if vars(self).get("_folder_path_scope") == "project":
+        self._sync_scope_widgets()
+
+    gloss_dir = str(res.glossary_dir or "").strip()
+    gloss_cand = legacy.GlossaryConfig(
+        enabled=bool(res.glossary_enabled and gloss_dir),
+        glossary_dir=gloss_dir,
+    )
+    if gloss_cand != self._get_glossary_config():
+        self._commit_glossary_config(gloss_cand, parent=self)
+
+    cdn_val = str(res.cdn_folder) if res.cdn_folder is not None else None
+    ok = self._save_user_prefs(
+        silent=True,
+        story_workflow_updates={"cdn_root": cdn_val},
+    )
+    self._loaded_raw_config["setup_wizard_completed"] = True
+    self._loaded_raw_config["project_folder"] = str(res.game_folder) if res.game_folder else ""
+
+    modal = getattr(self, "_options_modal", None)
+    if modal is not None and getattr(modal, "window", None) is not None:
+        try:
+            if modal.window.winfo_exists():
+                for sync_name in ("_sync_cdn_folder_row", "_sync_inject_dest_row", "refresh_glossary_status"):
+                    fn = getattr(modal, sync_name, None)
+                    if callable(fn):
+                        fn()
+        except Exception:
+            pass
+
+    if ok and hasattr(self, "show_toast"):
+        self.show_toast("Setup complete — core folders saved.")
+    if res.action == "more_settings" and not from_options and hasattr(self, "_open_options_dialog"):
+        self._open_options_dialog("appearance")
+    return ok
+
+
+def _detect_environment(self) -> None:
+    """Auto-detect Priconne mod/translation project roots (BepInEx, MelonLoader, XUAT) and Notepad++."""
+    candidates = [
+        legacy.Path(r"C:\[Gacha]\PriconneRe-TL\src\BepInEx\Translation\en"),
+        legacy.Path(r"C:\[Gacha]\PriconneRe-TL\src\BepInEx"),
+    ]
+    active_proj = getattr(self, "project_folder", None) or getattr(self, "bepinex_project_folder", None)
+    if active_proj and active_proj.exists():
+        candidates.insert(0, active_proj)
+
+    found_proj = None
+    for c in candidates:
+        if c.exists():
+            found_proj = c
+            break
+
+    # If user has not explicitly configured project_folder, adopt the detected mod root
+    if not getattr(self, "project_folder", None) and found_proj:
+        self._set_project_folder(found_proj)
+    elif getattr(self, "project_folder", None):
+        self._set_project_folder(self.project_folder)
+
+    # Auto-detect Notepad++ if not already set
+    if not self.notepadpp_path or not legacy.Path(self.notepadpp_path).exists():
+        for npp_dir in (legacy.os.environ.get("ProgramFiles", r"C:\Program Files"), legacy.os.environ.get("ProgramFiles(x86)", r"C:\Program Files (x86)")):
+            candidate = legacy.Path(npp_dir) / "Notepad++" / "notepad++.exe"
+            if candidate.is_file():
+                self.notepadpp_path = candidate
+                break
+
+
+def _on_debug_settings_changed(self) -> None:
+    cats = {cat: (True if cat == legacy.ALWAYS_ON_CATEGORY else bool(var.get())) for cat, var in self.var_log_categories.items()}
+    self.logger.configure(
+        level_name=self.var_log_level.get(),
+        log_to_file=bool(self.var_log_to_file.get()),
+        categories=cats,
+    )
+    self._save_user_prefs(silent=True)
+    self.logger.info(
+        "UI / Theme / Config",
+        f"Debug settings updated (level={self.var_log_level.get()}, log_to_file={self.var_log_to_file.get()})",
+    )
+
+
+def _on_clear_debug_log_file(self) -> None:
+    if self.logger.clear_log_file():
+        self.logger.info("UI / Theme / Config", f"Cleared debug log file: {legacy.DEBUG_LOG_PATH}")
+        self.show_toast("✓ Cleared debug log file")
+
+
+def _get_monitor_work_area(self, x: int, y: int) -> Tuple[int, int, int, int]:
+    """Return (work_left, work_top, work_right, work_bottom) for the monitor containing (x, y) (MAP-044)."""
+    try:
+        return legacy._get_work_area(int(x), int(y), fallback_widget=self)
+    except Exception:
+        try:
+            sw = int(self.winfo_screenwidth() or 1920)
+            sh = int(self.winfo_screenheight() or 1080)
+        except Exception:
+            sw, sh = 1920, 1080
+        return (0, 0, sw, sh)
+
+
+def _clear_card_registry(self) -> None:
+    """Destroy/prune stale card refs and reset virtualized pool bindings (S4 / S10)."""
+    for _b_idx, card_info in list(self._card_widgets.items()):
+        card = card_info.get("card")
+        try:
+            if card is not None and card.winfo_exists():
+                card.destroy()
+        except Exception:
+            pass
+    self._card_widgets.clear()
+    if hasattr(self, "_as_visible_cards"):
+        self._as_visible_cards.clear()
+    self._as_highlighted_idx = None
+    if hasattr(self, "_as_slots"):
+        self._as_slots.clear()
+    if hasattr(self, "_as_slot_offsets"):
+        self._as_slot_offsets.clear()
+    if hasattr(self, "_as_slot_heights"):
+        self._as_slot_heights.clear()
+    self._as_total_height = 0
+    self._as_scroll_y = 0.0
+    for card in getattr(self, "_as_card_pool", []):
+        card.bound_box_idx = None
+        card.bound_box_uid = None
+        try:
+            if card.win_id is not None and hasattr(self, "cont_canvas") and self.cont_canvas.winfo_exists():
+                self.cont_canvas.itemconfigure(card.win_id, state="hidden")
+            if card.txt_body.winfo_exists():
+                card.txt_body.config(state="normal")
+                card.txt_body.delete("1.0", legacy.tk.END)
+                card.txt_body.config(state="disabled")
+        except Exception:
+            pass
+    box0 = getattr(self, "_as_box0_card", None)
+    if box0 is not None:
+        try:
+            if box0.win_id is not None and hasattr(self, "cont_canvas") and self.cont_canvas.winfo_exists():
+                self.cont_canvas.itemconfigure(box0.win_id, state="hidden")
+            if box0.txt_summary.winfo_exists():
+                box0.txt_summary.config(state="normal")
+                box0.txt_summary.delete("1.0", legacy.tk.END)
+                box0.txt_summary.config(state="disabled")
+        except Exception:
+            pass
+    self._qe_session = None
+
+
+def _build_window_title(self) -> str:
+    """Build dynamic window title with dirty * prefix, filename, <=65-char Box 0 metadata (Q-12), and right-aligned version (WISH-11)."""
+    app_suffix = f"Misora: Story Editor v{legacy.__version__}"
+    if not self.current_file_path:
+        return app_suffix
+    dirty_marker = "*" if self.is_dirty else ""
+    file_name = self.current_file_path.name
+    parts = [f"{dirty_marker}{file_name}"]
+    doc = getattr(self, "current_doc", None)
+    if doc and callable(getattr(doc, "get_metadata", None)):
+        try:
+            meta = doc.get_metadata() or {}
+        except Exception:
+            meta = {}
+        ep_title = " ".join(str(meta.get("title", "") or "").split())
+        ep_sub = " ".join(str(meta.get("subtitle", "") or "").split())
+        if ep_title or ep_sub:
+            if ep_title and ep_sub:
+                meta_str = f"{ep_title} ({ep_sub})"
+            elif ep_title:
+                meta_str = ep_title
+            else:
+                meta_str = ep_sub
+            if len(meta_str) > 65:
+                meta_str = meta_str[:64] + "…"
+            parts.append(meta_str)
+    parts.append(app_suffix)
+    return " — ".join(parts)
+
+
