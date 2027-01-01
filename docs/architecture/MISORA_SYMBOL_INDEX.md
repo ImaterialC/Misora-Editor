@@ -4,7 +4,7 @@
 > **Navigation aid only:** declarations do not prove runtime reachability, call relationships, test coverage, safety, or dead code.
 > Domain grouping is heuristic, not semantic classification.
 
-- Indexed Source Revision: `8f558366a001239522eaa4a06686f6210f402729`
+- Indexed Source Revision: `abcfe9a74533898f3b720a6796e0976d859930e4`
 - Indexed Python files: 161
 - Parser: Python `ast` (stdlib); UTF-8 decoding is strict.
 
@@ -159,11 +159,11 @@
 | `ui/mixins/panels.py` | `3b201645d61ddd99c8a43e8167ca775fc7bc07f3abd6728ab387be01ce9d1b25` | 14 |
 | `ui/mixins/search_replace.py` | `fda00e8f4189420cc9a1d02b564bc2d9fcd4e549522cd590667355262f74b3a6` | 23 |
 | `ui/mixins/shell_integration.py` | `f75abfc7a674c7d33acb6b4d3655792ed812385e7e32a522553e46314c7ab12f` | 28 |
-| `ui/mixins/side_drawer.py` | `26a1e757e1cd27b2ecc273e5df0899a4d3ebc08d5655db1d3bfc13ce73dbad27` | 14 |
+| `ui/mixins/side_drawer.py` | `a8c93c9787a9ce0dc182d10fc1cb6c39371daf03a48f38cc63890756af5db550` | 14 |
 | `ui/mixins/speaker_autocomplete.py` | `a58d44fbe768a90df8fd80514166583ee738805bdaf39768cacf20c8b5a9472e` | 22 |
 | `ui/modal_grab.py` | `c6a36ebf433b2a24cf8027babeeb8444a459e65d2bf40eaec52199c072b192c5` | 1 |
 | `ui/mtl_drawer_helpers.py` | `cdadc725a5c371860c631501df0616b027b0b99046587bedf7d16810868accde` | 24 |
-| `ui/pa01_layout.py` | `51c37c014b39199ae1f17a86d2511790702d56cfc266a882e90dee6312d25794` | 34 |
+| `ui/pa01_layout.py` | `ff69a2ca3f53374e2f0fd419aa685d09370d4f5e1874adfc3b455404bc30f600` | 37 |
 | `ui/preview_ruby.py` | `1c613de481baf5a88a85f06731f11b5b76657d703df7a943d7e4df77e5249869` | 8 |
 | `ui/replace_prescan_dialog.py` | `241a985aa8c31157378a039319508858fc7eadc4a298b01bf21991fee489285e` | 5 |
 | `ui/ruby_layout.py` | `2861b7fb06265f6554e79349b9e2defb550d2e986e9c6d8efe3d9fa9b596aba6` | 8 |
@@ -3548,20 +3548,20 @@
 | UI / Tk | `ui/mixins/shell_integration.py` | 816 | method | `ShellIntegrationMixin.on_open_selected_search_folder` | `self` |
 | UI / Tk | `ui/mixins/shell_integration.py` | 823 | method | `ShellIntegrationMixin.on_open_paths_dialog` | `self` |
 | UI / Tk | `ui/mixins/shell_integration.py` | 1044 | method | `ShellIntegrationMixin.on_register_unity3d_association` | `self` |
-| UI / Tk | `ui/mixins/side_drawer.py` | 162 | class | `SideDrawerMixin` | `` |
-| UI / Tk | `ui/mixins/side_drawer.py` | 166 | method | `SideDrawerMixin._build_side_drawer` | `self` |
-| UI / Tk | `ui/mixins/side_drawer.py` | 211 | method | `SideDrawerMixin._build_glossary_tab` | `self, parent: tk.Frame` |
-| UI / Tk | `ui/mixins/side_drawer.py` | 292 | method | `SideDrawerMixin._open_side_drawer` | `self, tab: str='mtl'` |
-| UI / Tk | `ui/mixins/side_drawer.py` | 307 | method | `SideDrawerMixin._close_side_drawer` | `self` |
-| UI / Tk | `ui/mixins/side_drawer.py` | 321 | method | `SideDrawerMixin._toggle_side_drawer` | `self, tab: str='mtl'` |
-| UI / Tk | `ui/mixins/side_drawer.py` | 328 | method | `SideDrawerMixin._switch_side_drawer_tab` | `self, tab: str` |
-| UI / Tk | `ui/mixins/side_drawer.py` | 359 | method | `SideDrawerMixin._open_options_dialog` | `self, category: str='appearance'` |
-| UI / Tk | `ui/mixins/side_drawer.py` | 386 | method | `SideDrawerMixin._filter_glossary` | `self` |
-| UI / Tk | `ui/mixins/side_drawer.py` | 402 | method | `SideDrawerMixin._render_glossary_list` | `self` |
-| UI / Tk | `ui/mixins/side_drawer.py` | 426 | method | `SideDrawerMixin._on_glossary_click` | `self, event: tk.Event` |
-| UI / Tk | `ui/mixins/side_drawer.py` | 435 | method | `SideDrawerMixin._on_glossary_double_click` | `self, event: tk.Event` |
-| UI / Tk | `ui/mixins/side_drawer.py` | 440 | method | `SideDrawerMixin._insert_selected_glossary_tag` | `self` |
-| UI / Tk | `ui/mixins/side_drawer.py` | 457 | method | `SideDrawerMixin._toggle_side_drawer_pin` | `self` |
+| UI / Tk | `ui/mixins/side_drawer.py` | 169 | class | `SideDrawerMixin` | `` |
+| UI / Tk | `ui/mixins/side_drawer.py` | 173 | method | `SideDrawerMixin._build_side_drawer` | `self` |
+| UI / Tk | `ui/mixins/side_drawer.py` | 218 | method | `SideDrawerMixin._build_glossary_tab` | `self, parent: tk.Frame` |
+| UI / Tk | `ui/mixins/side_drawer.py` | 299 | method | `SideDrawerMixin._open_side_drawer` | `self, tab: str='mtl'` |
+| UI / Tk | `ui/mixins/side_drawer.py` | 315 | method | `SideDrawerMixin._close_side_drawer` | `self` |
+| UI / Tk | `ui/mixins/side_drawer.py` | 330 | method | `SideDrawerMixin._toggle_side_drawer` | `self, tab: str='mtl'` |
+| UI / Tk | `ui/mixins/side_drawer.py` | 337 | method | `SideDrawerMixin._switch_side_drawer_tab` | `self, tab: str` |
+| UI / Tk | `ui/mixins/side_drawer.py` | 368 | method | `SideDrawerMixin._open_options_dialog` | `self, category: str='appearance'` |
+| UI / Tk | `ui/mixins/side_drawer.py` | 395 | method | `SideDrawerMixin._filter_glossary` | `self` |
+| UI / Tk | `ui/mixins/side_drawer.py` | 411 | method | `SideDrawerMixin._render_glossary_list` | `self` |
+| UI / Tk | `ui/mixins/side_drawer.py` | 435 | method | `SideDrawerMixin._on_glossary_click` | `self, event: tk.Event` |
+| UI / Tk | `ui/mixins/side_drawer.py` | 444 | method | `SideDrawerMixin._on_glossary_double_click` | `self, event: tk.Event` |
+| UI / Tk | `ui/mixins/side_drawer.py` | 449 | method | `SideDrawerMixin._insert_selected_glossary_tag` | `self` |
+| UI / Tk | `ui/mixins/side_drawer.py` | 466 | method | `SideDrawerMixin._toggle_side_drawer_pin` | `self` |
 | UI / Tk | `ui/mixins/speaker_autocomplete.py` | 12 | class | `SpeakerAutocompleteMixin` | `` |
 | UI / Tk | `ui/mixins/speaker_autocomplete.py` | 13 | method | `SpeakerAutocompleteMixin._on_speaker_dropdown_clicked` | `self` |
 | UI / Tk | `ui/mixins/speaker_autocomplete.py` | 61 | method | `SpeakerAutocompleteMixin._jump_to_speaker` | `self, speaker_name: str` |
@@ -3609,40 +3609,43 @@
 | UI / Tk | `ui/mtl_drawer_helpers.py` | 329 | function | `reset_external` | `app, engine, card, box, src_hash, check_readiness` |
 | UI / Tk | `ui/mtl_drawer_helpers.py` | 347 | function | `_candidates` | `app` |
 | UI / Tk | `ui/mtl_drawer_helpers.py` | 357 | function | `schedule` | `app` |
-| UI / Tk | `ui/pa01_layout.py` | 23 | function | `set_tooltip_text` | `widget: Any, tip_text: str` |
-| UI / Tk | `ui/pa01_layout.py` | 41 | function | `box_action_state` | `app: Any` |
-| UI / Tk | `ui/pa01_layout.py` | 71 | function | `delete_artificial_action_state` | `app: Any` |
-| UI / Tk | `ui/pa01_layout.py` | 130 | function | `sync_box_actions` | `app: Any` |
-| UI / Tk | `ui/pa01_layout.py` | 264 | function | `_is_light_color_or_app` | `app: Any, bg_hex: Optional[str]=None` |
-| UI / Tk | `ui/pa01_layout.py` | 277 | function | `load_pa01_icon` | `app: Any, name: str, bg_hex: Optional[str]=None, size: Tuple[int, int]=(16, 16)` |
-| UI / Tk | `ui/pa01_layout.py` | 292 | function | `sync_dialogue_select_checkbox_icons` | `app: Any` |
-| UI / Tk | `ui/pa01_layout.py` | 336 | function | `sync_edit_ribbon_visibility` | `app: Any, *, save_prefs: bool=False` |
-| UI / Tk | `ui/pa01_layout.py` | 368 | function | `sync_select_box_placement` | `app: Any` |
-| UI / Tk | `ui/pa01_layout.py` | 408 | function | `format_box_counter_text` | `box_idx: int, total_boxes: int, is_box0: bool=False, compact: bool=False` |
-| UI / Tk | `ui/pa01_layout.py` | 422 | function | `sync_pa01_nav_capsule` | `app: Any, box_idx: Optional[int]=None, total_boxes: Optional[int]=None, is_box0: Optional[bool]=None` |
-| UI / Tk | `ui/pa01_layout.py` | 445 | function | `sync_pa01_footer_labels` | `app: Any, width: Optional[int]=None` |
-| UI / Tk | `ui/pa01_layout.py` | 474 | function | `apply_pa01_adaptive_controls` | `app: Any, width: Optional[int]=None` |
-| UI / Tk | `ui/pa01_layout.py` | 557 | function | `bind_editor_reflow` | `app: Any` |
-| UI / Tk | `ui/pa01_layout.py` | 619 | function | `arrange_inline_fields` | `app: Any` |
-| UI / Tk | `ui/pa01_layout.py` | 646 | function | `sync_pa01_header_grid` | `app: Any, width: Optional[int]=None` |
-| UI / Tk | `ui/pa01_layout.py` | 696 | function | `select_active_editor_text` | `app: Any` |
-| UI / Tk | `ui/pa01_layout.py` | 722 | function | `is_pa01_narrow_mode` | `app: Any` |
-| UI / Tk | `ui/pa01_layout.py` | 733 | function | `collapse_left_panel_if_narrow` | `app: Any` |
-| UI / Tk | `ui/pa01_layout.py` | 743 | function | `sync_right_rail_visibility` | `app: Any` |
-| UI / Tk | `ui/pa01_layout.py` | 767 | function | `apply_pa01_responsive_panels` | `app: Any, width: Optional[int]=None` |
-| UI / Tk | `ui/pa01_layout.py` | 806 | function | `update_voice_cue_badge` | `app: Any, voice_cue: Any, segment_count: int` |
-| UI / Tk | `ui/pa01_layout.py` | 845 | function | `get_pa01_box_cluster_palette` | `theme: Optional[Dict[str, str]]=None, is_light: Optional[bool]=None` |
-| UI / Tk | `ui/pa01_layout.py` | 874 | function | `sync_pa01_view_segments` | `app: Any` |
-| UI / Tk | `ui/pa01_layout.py` | 924 | function | `sync_pa01_preview_button` | `app: Any` |
-| UI / Tk | `ui/pa01_layout.py` | 973 | function | `get_pa01_select_state` | `app: Any` |
-| UI / Tk | `ui/pa01_layout.py` | 994 | function | `sync_pa01_box_select_toggle` | `app: Any` |
-| UI / Tk | `ui/pa01_layout.py` | 1035 | function | `toggle_pa01_box_selection` | `app: Any` |
-| UI / Tk | `ui/pa01_layout.py` | 1048 | class | `NavigationButton` | `` |
-| UI / Tk | `ui/pa01_layout.py` | 1051 | method | `NavigationButton.set_chevrons` | `self, normal, muted` |
-| UI / Tk | `ui/pa01_layout.py` | 1055 | method | `NavigationButton.configure` | `self, cnf=None, **kw` |
-| UI / Tk | `ui/pa01_layout.py` | 1063 | function | `sync_dock_tabs` | `app: Any` |
-| UI / Tk | `ui/pa01_layout.py` | 1080 | function | `refresh_pa01_theme_icons` | `app: Any` |
-| UI / Tk | `ui/pa01_layout.py` | 1239 | function | `measure_box0_summary_metrics` | `text: str, measure_fn: Any, ref_54d_w: int` |
+| UI / Tk | `ui/pa01_layout.py` | 27 | function | `set_tooltip_text` | `widget: Any, tip_text: str` |
+| UI / Tk | `ui/pa01_layout.py` | 45 | function | `box_action_state` | `app: Any` |
+| UI / Tk | `ui/pa01_layout.py` | 75 | function | `delete_artificial_action_state` | `app: Any` |
+| UI / Tk | `ui/pa01_layout.py` | 134 | function | `sync_box_actions` | `app: Any` |
+| UI / Tk | `ui/pa01_layout.py` | 268 | function | `_is_light_color_or_app` | `app: Any, bg_hex: Optional[str]=None` |
+| UI / Tk | `ui/pa01_layout.py` | 281 | function | `load_pa01_icon` | `app: Any, name: str, bg_hex: Optional[str]=None, size: Tuple[int, int]=(16, 16)` |
+| UI / Tk | `ui/pa01_layout.py` | 296 | function | `sync_dialogue_select_checkbox_icons` | `app: Any` |
+| UI / Tk | `ui/pa01_layout.py` | 340 | function | `sync_edit_ribbon_visibility` | `app: Any, *, save_prefs: bool=False` |
+| UI / Tk | `ui/pa01_layout.py` | 372 | function | `sync_select_box_placement` | `app: Any` |
+| UI / Tk | `ui/pa01_layout.py` | 412 | function | `format_box_counter_text` | `box_idx: int, total_boxes: int, is_box0: bool=False, compact: bool=False` |
+| UI / Tk | `ui/pa01_layout.py` | 426 | function | `sync_pa01_nav_capsule` | `app: Any, box_idx: Optional[int]=None, total_boxes: Optional[int]=None, is_box0: Optional[bool]=None` |
+| UI / Tk | `ui/pa01_layout.py` | 449 | function | `sync_pa01_footer_labels` | `app: Any, width: Optional[int]=None` |
+| UI / Tk | `ui/pa01_layout.py` | 478 | function | `apply_pa01_adaptive_controls` | `app: Any, width: Optional[int]=None` |
+| UI / Tk | `ui/pa01_layout.py` | 561 | function | `bind_editor_reflow` | `app: Any` |
+| UI / Tk | `ui/pa01_layout.py` | 623 | function | `arrange_inline_fields` | `app: Any` |
+| UI / Tk | `ui/pa01_layout.py` | 650 | function | `sync_pa01_header_grid` | `app: Any, width: Optional[int]=None` |
+| UI / Tk | `ui/pa01_layout.py` | 700 | function | `select_active_editor_text` | `app: Any` |
+| UI / Tk | `ui/pa01_layout.py` | 726 | function | `is_pa01_narrow_mode` | `app: Any` |
+| UI / Tk | `ui/pa01_layout.py` | 737 | function | `collapse_left_panel_if_narrow` | `app: Any` |
+| UI / Tk | `ui/pa01_layout.py` | 747 | function | `sync_right_rail_visibility` | `app: Any` |
+| UI / Tk | `ui/pa01_layout.py` | 771 | function | `drawer_pin_icon` | `app: Any` |
+| UI / Tk | `ui/pa01_layout.py` | 775 | function | `cancel_drawer_restore` | `app: Any` |
+| UI / Tk | `ui/pa01_layout.py` | 782 | function | `_drawer_width` | `app: Any` |
+| UI / Tk | `ui/pa01_layout.py` | 792 | function | `apply_pa01_responsive_panels` | `app: Any, width: Optional[int]=None` |
+| UI / Tk | `ui/pa01_layout.py` | 845 | function | `update_voice_cue_badge` | `app: Any, voice_cue: Any, segment_count: int` |
+| UI / Tk | `ui/pa01_layout.py` | 884 | function | `get_pa01_box_cluster_palette` | `theme: Optional[Dict[str, str]]=None, is_light: Optional[bool]=None` |
+| UI / Tk | `ui/pa01_layout.py` | 913 | function | `sync_pa01_view_segments` | `app: Any` |
+| UI / Tk | `ui/pa01_layout.py` | 963 | function | `sync_pa01_preview_button` | `app: Any` |
+| UI / Tk | `ui/pa01_layout.py` | 1012 | function | `get_pa01_select_state` | `app: Any` |
+| UI / Tk | `ui/pa01_layout.py` | 1033 | function | `sync_pa01_box_select_toggle` | `app: Any` |
+| UI / Tk | `ui/pa01_layout.py` | 1074 | function | `toggle_pa01_box_selection` | `app: Any` |
+| UI / Tk | `ui/pa01_layout.py` | 1087 | class | `NavigationButton` | `` |
+| UI / Tk | `ui/pa01_layout.py` | 1090 | method | `NavigationButton.set_chevrons` | `self, normal, muted` |
+| UI / Tk | `ui/pa01_layout.py` | 1094 | method | `NavigationButton.configure` | `self, cnf=None, **kw` |
+| UI / Tk | `ui/pa01_layout.py` | 1102 | function | `sync_dock_tabs` | `app: Any` |
+| UI / Tk | `ui/pa01_layout.py` | 1119 | function | `refresh_pa01_theme_icons` | `app: Any` |
+| UI / Tk | `ui/pa01_layout.py` | 1278 | function | `measure_box0_summary_metrics` | `text: str, measure_fn: Any, ref_54d_w: int` |
 | UI / Tk | `ui/preview_ruby.py` | 16 | class | `Style` | `` |
 | UI / Tk | `ui/preview_ruby.py` | 27 | class | `Run` | `` |
 | UI / Tk | `ui/preview_ruby.py` | 34 | class | `_GradientRun` | `` |
