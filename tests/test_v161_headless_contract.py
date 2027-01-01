@@ -268,6 +268,21 @@ class WaveOneConsumerGuards(unittest.TestCase):
         flush.assert_called_with(sync_from_widget=False)
         self.assertTrue(app._qe_session["dirty"])
 
+    def test_quick_edit_ignores_inactive_or_stale_previous_box(self):
+        from unittest.mock import Mock
+        from ui.kernels.adv_host_kernel import _flush_quick_edit_session
+
+        doc = SimpleNamespace(boxes=[SimpleNamespace(uid=1), SimpleNamespace(uid=2)])
+        widget = Mock()
+        app = SimpleNamespace(current_doc=doc, current_box_idx=1, txt_quick_edit=widget,
+                              _qe_seg_widgets=[widget], _qe_session={"doc": doc, "box_uid": 1, "dirty": False})
+        for tab, stale in (("raw", False), ("raw", True), ("quick_edit", True)):
+            app._bottom_tab, app._qe_stale = tab, stale
+            self.assertTrue(_flush_quick_edit_session(app, sync_from_widget=True))
+        widget.get.assert_not_called()
+        app._qe_stale = False
+        self.assertFalse(_flush_quick_edit_session(app, sync_from_widget=True))
+
     def test_field_defaults_stay_local(self):
         from core.adv_commands import BoxAdvState, SegmentAdvState, TEXT_SIZE, CHANGE_WINDOW, TEXT_SPACING_Y
 

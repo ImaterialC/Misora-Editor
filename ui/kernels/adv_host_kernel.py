@@ -723,6 +723,7 @@ def _flush_quick_edit_session(self, sync_from_widget: bool = True) -> bool:
     if (
         sync_from_widget
         and getattr(self, "_bottom_tab", "raw") == "quick_edit"
+        and not getattr(self, "_qe_stale", False)
         and self._qe_seg_widgets
         and hasattr(self, "txt_quick_edit")
         and self.txt_quick_edit.winfo_exists()

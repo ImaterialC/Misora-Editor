@@ -244,11 +244,14 @@ class WaveOneScriptIdentity(unittest.TestCase):
             with self.subTest(name=name):
                 legacy = StoryDocument.from_v2_text(f"{name}\n1\nOther\n\nprint\nA\nbody\nOther\n")
                 reopened = StoryDocument.from_v2_text(legacy.to_v2_text())
+                expected = StoryDocument([Record(cid, name, ["1"]), Record(6, "print", ["A", "body"])]).to_binary()
                 for doc in (legacy, reopened):
-                    with self.assertRaises(ValueError):
-                        doc.to_binary()
+                    self.assertEqual(doc.to_binary(), expected)
                     for assess in (assess_existing_adv_edit, assess_local_adv_override):
                         self.assertEqual(assess(doc, 0, 36).code, "dialect")
+                reopened.records[0].cmd_id = 36
+                with self.assertRaises(ValueError):
+                    reopened.to_binary()
                 data = StoryDocument([Record(cid, name, ["1"])]).to_binary()
                 binary = StoryDocument.from_binary(data)
                 explicit = binary.to_v2_text()

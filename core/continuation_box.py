@@ -124,12 +124,51 @@ def _atomic_structure(change):
     return guarded
 
 
-def _verified_roots(doc):
-    """An adjacent matching speaker is not evidence of parentage."""
+def _active_positions(doc):
     active = [r for r in doc.records if r.uid not in doc.removed_records]
     positions = {r.uid: i for i, r in enumerate(active)}
     if len(positions) != len(active):
         raise ValueError("Duplicate active record UID")
+    return active, positions
+
+
+def _staging_only(records):
+    return all(r.cmd_id not in DEFAULT_BREAKER_IDS and r.cmd_name not in DEFAULT_TEXT_CMDS
+               and r.cmd_id not in CONTINUATION_HAZARD_CMDS for r in records)
+
+
+def _continuation_lead(active, positions, parent, rec):
+    """Allow staging before the synthetic tap, never another boundary or dialogue."""
+    end = parent.segs[-1].record
+    start = positions.get(end.uid)
+    pos = positions.get(rec.uid)
+    if (start is None or pos is None or start + 2 > pos
+            or active[start] is not end or active[pos] is not rec):
+        return None
+    lead = active[pos - 1]
+    if lead.cmd_id != 10 or lead.args or not _staging_only(active[start + 1:pos - 1]):
+        return None
+    return lead
+
+
+def _verified_roots(doc):
+    """An adjacent matching speaker is not evidence of parentage."""
+    active, positions = _active_positions(doc)
+    detached = set()
+    next_box = {a.uid: b.uid for a, b in zip(doc.boxes, doc.boxes[1:])}
+    for i, record in enumerate(active):
+        parent_uid = getattr(record, "_pa04_parent_uid", None)
+        if parent_uid is not None and next_box.get(parent_uid) != record.uid:
+            detached.add(parent_uid)
+        owner = getattr(record, _PA04_OWNER_UID_ATTR, None)
+        if owner is None:
+            continue
+        # A transferred trailing tap can follow staging left by a deleted child.
+        pos = positions.get(owner)
+        if record.cmd_id != 10 or record.args or pos is None:
+            detached.add(owner)
+        elif i != pos - 1 and (i <= pos or not _staging_only(active[pos + 1:i])):
+            detached.add(owner)
     roots = {}
     for idx, box in enumerate(doc.boxes):
         if not any(is_continuation_record(s.record) for s in box.segs):
@@ -138,14 +177,12 @@ def _verified_roots(doc):
         if not idx or len(box.segs) != 1:
             continue
         rec = box.segs[0].record
-        pos = positions.get(rec.uid)
         parent = doc.boxes[idx - 1]
-        if (not pos or pos < 2 or active[pos] is not rec or idx - 1 not in roots
-                or active[pos - 2] is not parent.segs[-1].record
+        if (idx - 1 not in roots or rec.uid in detached
                 or getattr(rec, "_pa04_parent_uid", None) != parent.uid):
             continue
-        lead = active[pos - 1]
-        if lead.cmd_id == 10 and not lead.args and getattr(lead, _PA04_OWNER_UID_ATTR, None) == rec.uid:
+        lead = _continuation_lead(active, positions, parent, rec)
+        if lead is not None and getattr(lead, _PA04_OWNER_UID_ATTR, None) == rec.uid:
             roots[idx] = roots[idx - 1]
     return roots
 
@@ -259,6 +296,7 @@ def insert_continuation_box(
     #   player can read the continuation box before script termination) OR when the next
     #   unbroken active text record would otherwise merge with `new_rec`.
     first_active_after: Optional[Record] = None
+    next_breaker: Optional[Record] = None
     next_unbroken_text: Optional[Record] = None
     for rec in doc.records[anchor:]:
         if rec.uid in removed:
@@ -266,6 +304,7 @@ def insert_continuation_box(
         if first_active_after is None:
             first_active_after = rec
         if rec.cmd_id in DEFAULT_BREAKER_IDS:
+            next_breaker = rec
             break
         if rec.cmd_name in DEFAULT_TEXT_CMDS:
             next_unbroken_text = rec
@@ -292,14 +331,14 @@ def insert_continuation_box(
         setattr(trailing_breaker, _PA04_OWNER_UID_ATTR, new_rec.uid)
         insert_recs.append(trailing_breaker)
     elif (
-        first_active_after is not None
-        and first_active_after.cmd_id == 10
-        and not first_active_after.args
-        and getattr(first_active_after, _PA04_OWNER_UID_ATTR, None) is not None
+        next_breaker is not None
+        and next_breaker.cmd_id == 10
+        and not next_breaker.args
+        and getattr(next_breaker, _PA04_OWNER_UID_ATTR, None) is not None
     ):
-        owner = first_active_after._pa04_owner_uid
+        owner = next_breaker._pa04_owner_uid
         if owner == source_box.uid and is_continuation_record(first_rec):
-            first_active_after._pa04_owner_uid = new_rec.uid
+            next_breaker._pa04_owner_uid = new_rec.uid
         elif (target_idx in roots and doc.boxes[target_idx].uid == owner
               and is_artificial_box(doc, target_idx)):
             doc.boxes[target_idx].segs[0].record._pa04_parent_uid = new_rec.uid
@@ -363,8 +402,7 @@ def delete_artificial_box(
             rec._pa04_parent_uid = parent.uid
         if getattr(rec, _PA04_OWNER_UID_ATTR, None) != target.uid or i == pos - 1:
             continue
-        if i != pos + 1 or rec.cmd_id != 10 or rec.args:
-            raise ValueError("Detached continuation breaker")
+        # _verified_roots checked every owned tap. Only the trailing tap remains.
         if is_artificial_box(doc, box_idx - 1):
             rec._pa04_owner_uid = parent.uid
         else:
@@ -430,7 +468,8 @@ def build_artificial_box_descriptors(
         descriptors.append({
             "box_idx": b_idx,
             **({"parent_box_idx": b_idx - 1} if b_idx and
-               getattr(rec, "_pa04_parent_uid", None) == doc.boxes[b_idx - 1].uid else {}),
+               getattr(rec, "_pa04_parent_uid", None) == doc.boxes[b_idx - 1].uid
+               else {"parent_unverified": True}),
             "record_idx": rec_idx,
             "kind": kind,
             "speaker": speaker,
@@ -542,6 +581,7 @@ def restore_artificial_box_tags(
     seen_rec_indices: set[int] = set()
 
     parents = {}
+    legacy = set()
     for desc in raw_boxes:
         if not isinstance(desc, dict):
             return 0
@@ -590,6 +630,8 @@ def restore_artificial_box_tags(
             if type(parent_idx) is not int or not b_idx or parent_idx != b_idx - 1:
                 return 0
             parents[b_idx] = doc.boxes[parent_idx].uid
+        elif b_idx and "parent_unverified" not in desc:
+            legacy.add(b_idx)
         verified_box_records[b_idx] = rec
         seen_rec_indices.add(r_idx)
 
@@ -614,6 +656,22 @@ def restore_artificial_box_tags(
             return 0
         verified_breakers.append((br_rec, verified_box_records[owner_b_idx].uid))
         seen_breaker_indices.add(br_idx)
+
+    # Pre-1.6.10 descriptors have no parent field. Only infer the previous
+    # box from the exact registry's own leading tap and a compatible span.
+    if legacy:
+        active, positions = _active_positions(doc)
+        owners = {br.uid: uid for br, uid in verified_breakers}
+        for idx in sorted(legacy):
+            parent, box = doc.boxes[idx - 1:idx + 1]
+            if idx - 1 in verified_box_records and idx - 1 not in parents:
+                continue
+            if (parent.kind, parent.speaker) != (box.kind, box.speaker):
+                continue
+            rec = verified_box_records[idx]
+            lead = _continuation_lead(active, positions, parent, rec)
+            if lead is not None and owners.get(lead.uid) == rec.uid:
+                parents[idx] = parent.uid
 
     for idx, rec in verified_box_records.items():
         if idx in parents:
@@ -660,15 +718,17 @@ def merge_artificial_continuation_boxes(
     # Pre-compute root original ancestor for each artificial chain so targeting
     # either a parent box or any of its continuations merges the chain cleanly.
     root_of = _verified_roots(doc)
-    if len(root_of) != len(doc.boxes):
-        return 0, set()
+    # A broken link vetoes its own chain, including the parent that deletion
+    # would otherwise have to detach from the unverified child.
+    blocked = {root_of[i - 1] for i in range(1, len(doc.boxes))
+               if i not in root_of and i - 1 in root_of}
 
     targeted_roots: Optional[Set[int]] = None
     if target_box_indices is not None:
         targeted_roots = {
             root_of[i]
             for i in target_box_indices
-            if isinstance(i, int) and not isinstance(i, bool) and 0 <= i < len(doc.boxes)
+            if isinstance(i, int) and not isinstance(i, bool) and i in root_of
         }
 
     merged_count = 0
@@ -676,7 +736,7 @@ def merge_artificial_continuation_boxes(
     brk = doc.break_char or "\n"
 
     for idx in range(len(doc.boxes) - 1, 0, -1):
-        if not is_artificial_box(doc, idx):
+        if idx not in root_of or root_of[idx] in blocked or not is_artificial_box(doc, idx):
             continue
         if targeted_roots is not None and root_of.get(idx) not in targeted_roots:
             continue

@@ -10,7 +10,7 @@ Post-`v1.5.0`, code merges use compact three-part `+1` versions per `DEC-31`; do
 ## [1.6.10] — 2027-01-01
 
 - Fixed missing spaces between ADV dialogue segments such as “youagain”. Check Health detects affected boxes and Revert Auto Word Wrap repairs existing translations.
-- Version changes and manual releases now select Tier 2. CI warns on oversized guidance, compiles workflow scripts and prepares test directories on both runners.
+- Version changes and manual releases now select Tier 2. CI enforces byte limits for AGENTS.md (8,192) and PROJECT_STATE.md (15,360), compiles workflow scripts and prepares test directories on both runners.
 - Corrected MeCab, search, injection and dependency routing. The symbol index now covers nested core packages.
 - Release tools recognize historical and prerelease tags. Announcements retry rate limits at most twice. Build outputs are ignored while project INI files remain visible.
 

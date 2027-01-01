@@ -225,6 +225,21 @@ class TestStabW111BundleExternalFingerprint(unittest.TestCase):
             self.assertEqual(list(backups.iterdir()), [prior])
             self.assertEqual(prior.read_bytes(), b"prior")
 
+    def test_backup_collision_preserves_both_complete_copies(self):
+        path = self.tmp_dir / "a.unity3d"
+        path.write_bytes(b"source")
+        backups = self.tmp_dir / "backups"
+        backups.mkdir()
+        prior = backups / "a.bak_fixed.unity3d"
+        prior.write_bytes(b"prior")
+        with patch.object(bundle_io, "datetime") as clock, patch.object(os, "link", wraps=os.link) as link:
+            clock.now.return_value.strftime.return_value = "fixed"
+            if os.name == "nt":
+                link.side_effect = OSError("hard links unavailable")
+            bundle_io._backup_bundle(path, backups, bundle_io._destination(path))
+        self.assertEqual({p.name: p.read_bytes() for p in backups.iterdir()},
+                         {prior.name: b"prior", "a.bak_fixed_1.unity3d": b"source"})
+
     def test_late_creation_vetoes_replace(self):
         path = self.tmp_dir / "new.unity3d"
         stage = self.tmp_dir / "stage"

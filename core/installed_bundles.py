@@ -408,8 +408,12 @@ class Audit:
         if not items:
             return
         total = len(items)
-        pool = ThreadPoolExecutor(max_workers=self.workers)
-        aborted = False
+        # Keep submissions capped at workers. A single spare lets even a
+        # one-worker scan progress when a timed-out call cannot be cancelled.
+        capacity = self.workers + 1 if timeout_factory is not None else self.workers
+        pool = ThreadPoolExecutor(max_workers=capacity)
+        timed_out = False
+        wait_for_workers = False
         completed_count = 0
         next_idx = 0
         ready: dict[int, object] = {}
@@ -428,7 +432,6 @@ class Audit:
             _submit_more()
             while in_flight:
                 if self.cancelled:
-                    aborted = True
                     return
                 done, _ = wait(in_flight.keys(), timeout=0.05, return_when=FIRST_COMPLETED)
                 now = time.monotonic()
@@ -439,7 +442,7 @@ class Audit:
                 for fut, (idx, item, _started) in expired:
                     in_flight.pop(fut, None)
                     fut.cancel()
-                    aborted = True
+                    timed_out = True
                     err = TimeoutError(
                         f"PARSE_TIMEOUT: exceeded {self.item_timeout:.0f}s "
                         "(possible corrupt bundle or disk I/O stall)"
@@ -448,18 +451,13 @@ class Audit:
                         raise err
                     ready[idx] = timeout_factory(item, err)
                 if self.cancelled:
-                    aborted = True
                     return
                 for fut in done:
                     if fut in in_flight:
                         idx, _, _ = in_flight.pop(fut)
                         ready[idx] = fut.result()
-                if aborted and (in_flight or next_idx < total):
-                    # Never return an apparently complete scan after losing a worker.
-                    raise TimeoutError("PARSE_TIMEOUT: remaining bundle scan aborted")
                 while emit_idx in ready:
                     if self.cancelled:
-                        aborted = True
                         return
                     row = ready.pop(emit_idx)
                     emit_idx += 1
@@ -467,15 +465,11 @@ class Audit:
                     result = summary(row)
                     self.progress(f"{completed_count}/{total} {result.item.relative} {result.status}")
                     if self.cancelled:
-                        aborted = True
                         return
                     yield row
                 _submit_more()
-        except BaseException:
-            aborted = True
-            raise
+            wait_for_workers = not timed_out and not self.cancelled
         finally:
-            if aborted or self.cancelled:
-                for fut in in_flight:
-                    fut.cancel()
-            pool.shutdown(wait=not (aborted or self.cancelled), cancel_futures=True)
+            for fut in in_flight:
+                fut.cancel()
+            pool.shutdown(wait=wait_for_workers, cancel_futures=True)

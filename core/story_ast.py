@@ -1183,8 +1183,10 @@ class StoryDocument:
             if r.uid in self.removed_records:
                 continue
 
-            if r.ambiguous_v2:
-                raise ValueError(f"Specify a numeric ID before binary export of {r.cmd_name!r}")
+            # Old v2 exports used bare names for these canonical IDs. Preserve
+            # their bytes without clearing the dialect flag used by CAT ADV.
+            if r.ambiguous_v2 and _INV_CMD_MAP.get(r.cmd_name) != r.cmd_id:
+                raise ValueError("Unresolved v2 command identity")
             cid = r.cmd_id
 
             # Enforce narration: print with blank speaker must be serialized as tag (cmd 35)

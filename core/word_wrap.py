@@ -701,7 +701,7 @@ def wrap_text(
 
     separator = break_char or "\n"
     normalized = text.replace(separator, "\n") if separator != "\n" else text
-    raw_lines = normalized.replace("\r\n", "\n").replace("\r", "\n").replace("\\n", "\n").split("\n")
+    raw_lines = normalized.replace("\r\n", "\n").replace("\r", "\n").split("\n")
     original_lines = len(raw_lines)
     safe_w = max(1, int(safe_width))
     line_limit = max(1, int(max_lines))

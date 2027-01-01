@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import hashlib
+import json
 import tempfile
 import unittest
 from pathlib import Path
@@ -255,6 +256,19 @@ class WaveOneStructuralSafety(unittest.TestCase):
             cb.delete_artificial_box(doc, 1)
             self.assertEqual(list(map(id, original)), list(map(id, doc.records)))
 
+    def test_nested_children_keep_staging_and_return_terminal_tap(self):
+        from core import continuation_box as cb
+        from core.story_ast import Record, StoryDocument
+
+        doc = StoryDocument([Record(6, "print", ["A", "one"]), Record(125, "end", [])])
+        cb.insert_continuation_box(doc, 0)
+        doc.records.insert(1, Record(2, "bg", ["scene"]))
+        doc._rebuild_boxes()
+        cb.insert_continuation_box(doc, 0)
+        cb.delete_artificial_box(doc, 2)
+        cb.delete_artificial_box(doc, 1)
+        self.assertEqual([r.cmd_id for r in doc.records], [6, 2, 125])
+
     def test_wrong_parent_never_merges_or_deletes(self):
         from core import continuation_box as cb
         from core.story_ast import Record, StoryDocument
@@ -267,6 +281,38 @@ class WaveOneStructuralSafety(unittest.TestCase):
         with self.assertRaises(ValueError):
             cb.delete_artificial_box(doc, 1)
         self.assertEqual(doc.to_binary(), before)
+
+    def test_legacy_registry_recovers_only_independently_owned_chains(self):
+        from core import continuation_box as cb
+        from core.story_ast import Record, StoryDocument
+
+        doc = StoryDocument([Record(6, "print", ["A", "one"]), Record(6, "print", ["B", "two"])])
+        cb.insert_continuation_box(doc, 0)
+        cb.insert_continuation_box(doc, 2)
+        doc.boxes[1].segs[0].record.args[1] = "more"
+        doc.records.insert(1, Record(2, "bg", ["scene"]))
+        doc._rebuild_boxes()
+        raw = doc.to_binary()
+        sha = hashlib.sha256(raw).hexdigest()
+        with tempfile.TemporaryDirectory() as td:
+            registry = Path(td) / "misora_artificial_boxes.json"
+            cb.save_artificial_box_registry_entry(registry, sha, doc)
+            payload = json.loads(registry.read_text(encoding="utf-8"))
+            entry = payload["entries"][sha]
+            for desc in entry["boxes"]:
+                del desc["parent_box_idx"]
+            entry["synth_breakers"].pop()  # B lacks proof of ownership.
+            registry.write_text(json.dumps(payload), encoding="utf-8")
+            reopened = StoryDocument.from_binary(raw)
+            self.assertEqual(cb.restore_artificial_box_tags(registry, sha, reopened), 2)
+
+        merge = cb.merge_artificial_continuation_boxes
+        self.assertEqual(merge(reopened, target_box_indices={3}), (0, set()))
+        self.assertEqual(merge(reopened), (1, {reopened.boxes[0].uid}))
+        self.assertEqual(reopened.boxes[0].text, "one more")
+        self.assertEqual([r.cmd_id for r in reopened.records], [6, 2, 6, 10, 6])
+        with self.assertRaises(ValueError):
+            cb.delete_artificial_box(reopened, 2)
 
     def test_failed_rebuild_restores_live_aliases(self):
         from unittest.mock import patch
@@ -306,6 +352,9 @@ class WaveOneStructuralSafety(unittest.TestCase):
             text = wrap_text(text, len, 20, break_char="|").wrapped_text
             self.assertEqual(text, "one|two")
         self.assertEqual(unwrap_text(text, break_char="|").unwrapped_text, "one two")
+        literal = r"one\ntwo"
+        self.assertEqual(wrap_text(literal, len, 20).wrapped_text, literal)
+        self.assertEqual(wrap_text(literal, len, 20, break_char=r"\n").original_lines, 2)
 
     def test_strict_codec_aliases_and_full_width(self):
         import codecs

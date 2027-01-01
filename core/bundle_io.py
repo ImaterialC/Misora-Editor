@@ -183,12 +183,19 @@ def _backup_bundle(out_path: Path, backup_dir: Path, accepted: _Destination) -> 
             suffix = f"_{counter}" if counter else ""
             candidate = backup_dir / f"{out_path.stem}.bak_{stamp}{suffix}{out_path.suffix}"
             try:
-                os.link(stage, candidate)
+                # Windows rename refuses an existing destination, even on volumes
+                # without hard links. POSIX rename would overwrite it.
+                if os.name == "nt":
+                    os.rename(stage, candidate)
+                    stage = None
+                else:
+                    os.link(stage, candidate)
                 return
             except FileExistsError:
                 counter += 1
     finally:
-        stage.unlink(missing_ok=True)
+        if stage is not None:
+            stage.unlink(missing_ok=True)
 
 
 def _rollback_error(env: Any, save_error: Exception, rollback_error: Exception) -> BundleIOError:

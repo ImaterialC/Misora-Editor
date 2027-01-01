@@ -288,32 +288,45 @@ class StoryResilienceTests(unittest.TestCase):
             self.assertIn("invalid Unity bundle header", res2.message)
 
     def test_audit_parallel_timeout_does_not_deadlock(self):
+        from threading import Event
+
         with tempfile.TemporaryDirectory() as td:
             tl = Path(td) / "tl"
             res = tl / "src" / "BepInEx" / "Translation" / "en" / "RedirectedResources"
             res.mkdir(parents=True)
             work = Path(td) / "work"
             paths = story_config.WorkflowPaths(translation_root=tl, work_dir=work)
-            audit = installed_bundles.Audit(paths, progress=lambda *_: None, workers=2, item_timeout=0.15)
             items = [
                 installed_bundles.Candidate(res / f"storydata_100000{i}.unity3d", Path(f"storydata_100000{i}.unity3d"),
                                             ADV, f"100000{i}", False, None)
                 for i in (1, 2)
             ]
 
-            def slow_first(item):
-                if item.sid == "1000001":
-                    time.sleep(3.0)
-                return bundle_integrity.Health(item, "OK", "a" * 64, 1, "", None, "", ())
+            # With one worker the second item is still pending when the first expires.
+            for workers in (1, 2):
+                with self.subTest(workers=workers):
+                    audit = installed_bundles.Audit(paths, progress=lambda *_: None,
+                                                    workers=workers, item_timeout=0.15)
+                    release = Event()
 
-            t0 = time.monotonic()
-            out = list(audit.parallel(
-                items, slow_first,
-                timeout_factory=lambda item, exc: bundle_integrity.Health(item, "CORRUPT", "", 0, str(exc), None, "", ()),
-            ))
-            self.assertLess(time.monotonic() - t0, 1.0)
-            self.assertEqual([r.status for r in out], ["CORRUPT", "OK"])
-            self.assertIn("PARSE_TIMEOUT", out[0].reason)
+                    def slow_first(item, gate=release):
+                        if item.sid == "1000001":
+                            gate.wait(3.0)
+                        return bundle_integrity.Health(item, "OK", "a" * 64, 1, "", None, "", ())
+
+                    t0 = time.monotonic()
+                    try:
+                        out = list(audit.parallel(
+                            items, slow_first,
+                            timeout_factory=lambda item, exc: bundle_integrity.Health(
+                                item, "CORRUPT", "", 0, str(exc), None, "", ()),
+                        ))
+                    finally:
+                        release.set()
+                    self.assertLess(time.monotonic() - t0, 1.0)
+                    self.assertEqual([r.item for r in out], items)
+                    self.assertEqual([r.status for r in out], ["CORRUPT", "OK"])
+                    self.assertIn("PARSE_TIMEOUT", out[0].reason)
 
     def test_kyouka_streaming_popen_timeout_and_stdout_cap(self):
         with tempfile.TemporaryDirectory() as td:
