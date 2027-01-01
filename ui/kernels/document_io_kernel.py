@@ -1316,7 +1316,9 @@ def _reload_diverged_entry_from_disk(self, file_path: legacy.Path, entry: Dict[s
             if old_env is not None and old_env is not new_env:
                 legacy.dispose_unity_env(old_env)
 
-            self._invalidate_glossary_lifetime(entry.get("glossary_lifetime_id"))
+            # Cache pruning may already have retired this lifetime.
+            if old_lifetime := entry.get("glossary_lifetime_id"):
+                self._invalidate_glossary_lifetime(old_lifetime)
             entry["glossary_lifetime_id"] = self._new_doc_lifetime_id()
             entry["subtitle"] = sub
             entry["doc"] = new_doc
@@ -1428,7 +1430,9 @@ def _reload_diverged_entry_from_disk(self, file_path: legacy.Path, entry: Dict[s
             self._record_saved_checkpoint(file_path, None, decoded.text)
         entry["dirty"] = False
         entry["stale_disk_diverged"] = False
-        self._invalidate_glossary_lifetime(entry.get("glossary_lifetime_id"))
+        # Cache pruning may already have retired this lifetime.
+        if old_lifetime := entry.get("glossary_lifetime_id"):
+            self._invalidate_glossary_lifetime(old_lifetime)
         entry["glossary_lifetime_id"] = self._new_doc_lifetime_id()
         entry["locked_box_uids"] = set()
         entry["modified_box_uids"] = set()

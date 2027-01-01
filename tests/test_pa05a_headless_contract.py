@@ -188,7 +188,9 @@ class TestProvenance(unittest.TestCase):
         app.var_mtl_all_engine = SimpleNamespace(get=lambda:ENGINE)
         app.is_box_locked = lambda i:False
         app._modified_boxes = set()
-        for method in ("_flush_mtl_all_scratchpad","_flush_quick_edit_session","undo_journal",
+        app.undo_journal = misora.MasterUndoJournal()
+        app.undo_journal.set_active_file(str(app.current_file_path))
+        for method in ("_flush_mtl_all_scratchpad","_flush_quick_edit_session",
                        "_track_modified_box_uid","_dirty_state_changed","_mark_document_dirty",
                        "show_toast","_update_views"):
             setattr(app,method,Mock())
@@ -206,6 +208,7 @@ class TestProvenance(unittest.TestCase):
         doc.inject_box(16,"Yui","edited")
         self.assertFalse(valid(app,doc.boxes[16]))
         self.assertEqual(app._on_mtl_all_script_apply_all(),16)
+        self.assertEqual(app.undo_journal.get_undo_depth(app.current_file_path), 1)
         values = [b.clean_text for b in doc.boxes]
         self.assertEqual(values[6],"Air")
         self.assertEqual(values.count("Sky"),15)

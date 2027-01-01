@@ -586,27 +586,33 @@ def _document_edit_checkpoint(app: Any):
     entry_dirty = entry.get("dirty", missing) if entry is not None else missing
     try:
         yield
-    except Exception:
-        if lipsync:
-            doc.restore_state(prev_state)
-        else:
-            doc.records = prev_records
-            doc.removed_records = prev_removed
-            doc._rebuild_boxes()
-        app._original_jp_by_uid = prev_orig_jp
-        app._modified_box_uids = prev_mod_uids
-        app._locked_box_uids = prev_locked
-        app.current_box_idx = prev_box_idx
-        app.is_box0_active = prev_box0
-        app.is_dirty = prev_dirty
-        if entry is not None:
-            if entry_dirty is missing:
-                entry.pop("dirty", None)
+    except Exception as primary:
+        try:
+            if lipsync:
+                doc.restore_state(prev_state)
             else:
-                entry["dirty"] = entry_dirty
-        app._resync_box_indices_from_uids()
-        # Index-only modifications may not yet have been lifted to UIDs.
-        app._modified_boxes = prev_mod_boxes
+                doc.records = prev_records
+                doc.removed_records = prev_removed
+                doc._rebuild_boxes()
+            app._original_jp_by_uid = prev_orig_jp
+            app._modified_box_uids = prev_mod_uids
+            app._locked_box_uids = prev_locked
+            app.current_box_idx = prev_box_idx
+            app.is_box0_active = prev_box0
+            app.is_dirty = prev_dirty
+            if entry is not None:
+                if entry_dirty is missing:
+                    entry.pop("dirty", None)
+                else:
+                    entry["dirty"] = entry_dirty
+            resync = _safe_host_attr(app, "_resync_box_indices_from_uids")
+            if callable(resync):
+                resync()
+        except Exception as cleanup:
+            raise primary from cleanup
+        finally:
+            # Index-only modifications may not yet have been lifted to UIDs.
+            state["_modified_boxes"] = prev_mod_boxes
         raise
 
 

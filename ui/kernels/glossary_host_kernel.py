@@ -251,7 +251,8 @@ def _invalidate_doc_glossary_by_path(
         open_k = find_key(file_path) if callable(find_key) else None
         if open_k is not None and open_k in open_docs and isinstance(open_docs[open_k], dict):
             old_id = open_docs[open_k].get("glossary_lifetime_id")
-            self._invalidate_glossary_lifetime(old_id)
+            if old_id and not (is_cur and old_id == cur_active):
+                self._invalidate_glossary_lifetime(old_id)
             if reassign_active:
                 open_docs[open_k]["glossary_lifetime_id"] = new_id or self._new_doc_lifetime_id()
             else:
