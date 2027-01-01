@@ -62,11 +62,20 @@ def baseline(item, view, siblings=(), audit=None):
         if candidate.sha == item.global_sha:
             return candidate
     if audit and not audit.read_only:
-        record = receipt(audit, item, view.sha)
-        if record and record["before"] == item.global_sha:
+        seen = set()
+        current = view.sha
+        while current not in seen:
+            seen.add(current)
+            record = receipt(audit, item, current)
+            if not record:
+                break
             backup = config.checked(Path(record["backup"]))
-            if backup.parent == audit.backups:
-                return inspect_file(item, backup, expected=item.global_sha)
+            if backup.parent != audit.backups:
+                raise ValueError("Global backup outside configured directory")
+            current = record["before"]
+            prior = inspect_file(item, backup, expected=current)
+            if current == item.global_sha:
+                return prior
     path = reference_path(item)
     if path is None:
         raise ValueError(f"Set MISORA_GLOBAL_{item.family.group.upper()} to the extracted Global directory")

@@ -372,6 +372,7 @@ class Audit:
         self.resources = config.checked(resources or paths.translation_root / config._RESOURCES)
         self.read_only = self.resources.name.casefold() != "redirectedresources"
         app = config_path.parent if config_path else config._REPO_ROOT
+        self.config_path = config_path or app / "misora_config.json"
         self.registry = app / "misora_artificial_boxes.json"
         self.backups = config.checked(Path(backup_dir or config._REPO_ROOT / "backups").absolute())
         self.state = config.checked(paths.work_dir / ".local" if paths.work_dir else app)

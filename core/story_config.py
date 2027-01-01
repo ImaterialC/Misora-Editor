@@ -184,6 +184,18 @@ def save_workflow_config(
     else:
         wf = normalize_workflow_config(data.get("story_workflow"))
         for key, raw_val in updates.items():
+            if key == "verified_no_text":
+                if not isinstance(raw_val, dict) or not all(
+                    isinstance(k, str) and re.fullmatch(r"[0-9a-f]{64}", k)
+                    and isinstance(v, dict) and all(isinstance(v.get(h), str)
+                    and re.fullmatch(r"[0-9a-f]{64}", v[h]) for h in ("G", "L", "J", "manifest"))
+                    and all(v.get(h) for h in ("root", "family", "sid", "truth", "md5", "rules",
+                                                "created", "backup", "reason", "evidence"))
+                    for k, v in raw_val.items()
+                ):
+                    raise ValueError("Invalid verified_no_text evidence")
+                wf[key] = raw_val
+                continue
             if key == "hybrid_agent_tokens":
                 wf[key] = validate_agent_batch_tokens(raw_val, field=key)
                 continue
@@ -998,7 +1010,11 @@ def sync_cdn(lib, *, families=None, ids=None, version=None, check_only=False, up
             continue
         installed, _ = installed_all[family.name]
         counts = Counter()
-        check_rows = [(sid, item) for sid, item in rows.items() if selected is None or sid in selected]
+        from .repair_state import exclusions
+        reserved = exclusions(lib, family, report.truth_version,
+                              {k: v.content_md5 for k, v in rows.items()}, installed)
+        check_rows = [(sid, item) for sid, item in rows.items()
+                      if sid not in reserved and (selected is None or sid in selected)]
         cpu_workers = _parallel.default_cpu_workers(getattr(lib.paths, "workers", 0))
         with _progress.ProgressBar(len(check_rows), f"Checking local {family.name} CDN files") as bar:
             def _check_one(pair, *, _family=family, _cached=cached, _installed=installed):

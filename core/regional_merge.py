@@ -63,6 +63,34 @@ def _current(audit, row):
     return view, jp
 
 
+def can_compare(row):
+    return bool(row.sha and row.cdn_sha and not row.item.misnamed
+                and not row.item.catalog_error and not row.reason.startswith("PARSE_ERROR"))
+
+
+def compare_with_jp(audit, row):
+    """Read-only field comparison. No proposed replacements or draft construction."""
+    view, jp = _current(audit, row)
+    mapping = regional.align(row.item.family, view, jp)
+    matched = {slot.key for slot in mapping.values()}
+    lines = [str(row.item.relative), row.reason, *row.audio_unverified,
+             "Unmatched fields require review. Counts alone cannot prove omissions."]
+    if row.item.global_sha and not PREVIEW_ENABLED:
+        lines.append("Merge preview is opt-in (MISORA_MERGE_PREVIEW=1). Installation is disabled.")
+
+    def describe(slot):
+        return f"{slot.key} {slot.context} {', '.join(slot.cues)} {slot.text!r}"
+
+    for slot in view.slots:
+        target = mapping.get(slot.key)
+        lines.append(f"\nLocal  {describe(slot)}")
+        lines.append(f"JP     {describe(target)}" if target else "JP     No proven match")
+    for slot in jp.slots:
+        if slot.key not in matched:
+            lines.append(f"\nUnmatched JP  {describe(slot)}")
+    return "\n".join(lines)
+
+
 def _value(slot):
     return slot.text if slot.placeholder is None else slot.placeholder
 
@@ -122,7 +150,7 @@ def _map(family, label, source, jp, review, used_review, issues):
     return mapping
 
 
-def _select(target, entries, review, used, issues):
+def _select(target, entries, review, used, issues, repair=False):
     key, jp = target.key, _value(target)
     base = next((s for name, s in entries if name == "Global"), None)
     edits = {}
@@ -155,6 +183,9 @@ def _select(target, entries, review, used, issues):
             issues.append(f"{key}: conflicting edits or deletion. Choose {list(allowed)} or keep installed.")
         else:
             name, text = choice, allowed[choice]
+    if (repair and base and not deletion and not edits and not text.strip()
+            and target.placeholder is None and japanese(jp)):
+        name, text = "JP", jp
     if (not text.strip()) != (not jp.strip()) or _variables(text) != _variables(jp):
         issues.append(f"{key}: incompatible blank or variable placeholders")
     # Exact JP copies in partial files are missing work even when identical to Global.
@@ -170,10 +201,14 @@ def _select(target, entries, review, used, issues):
                 sources=[{"from": n, **_field(s)} for n, s in entries])
 
 
-def preview_merge(audit, row, review=None):
+def preview_merge(audit, row, review=None, *, verified=None):
     item = row.item
-    view, jp = _current(audit, row)
-    siblings, base = regional.variants(item, view, audit.registry, audit)
+    if verified is None:
+        view, jp = _current(audit, row)
+        siblings, base = regional.variants(item, view, audit.registry, audit)
+    else:
+        view, jp, base = verified
+        siblings = ()
     if not base:
         raise ValueError("A verified Global source is required")
     sources = {"Installed": view, **{f"Variant{i}": v for i, (_, v) in enumerate(siblings, 1)},
@@ -187,8 +222,9 @@ def preview_merge(audit, row, review=None):
                   hashes={k: v.sha for k, v in sources.items()},
                   registry=_content_signature(audit.registry), backups=str(audit.backups))
     inputs["banks"] = {}
-    audio = (voice_evidence.check(audit, item, jp.voices, full=True, evidence=inputs["banks"])
-             if item.family is ADV and jp.voices else ())
+    cues = jp.voices if verified is None else tuple(v for v in jp.voices if v not in view.voices)
+    audio = (voice_evidence.check(audit, item, cues, full=True, evidence=inputs["banks"])
+             if item.family is ADV and cues else ())
     inputs["audio"] = audio
     binding = worker.digest(worker.encode(inputs))
     decisions = _review(review, binding)
@@ -222,7 +258,7 @@ def preview_merge(audit, row, review=None):
         for key, original in regional.align(item.family, src, base).items():
             if mappings[label].get(key) != mappings["Global"].get(original.key):
                 issues.append(f"{label}/{key}: inconsistent destination for Global/{original.key}")
-    rows = [_select(t, donors[t.key], decisions, used, issues)
+    rows = [_select(t, donors[t.key], decisions, used, issues, verified is not None)
             for t in jp.slots]
     if any(value and key not in used[k] for k in ("mappings", "translations", "choices")
            for key, value in decisions[k].items()):
@@ -245,9 +281,13 @@ def _stage(audit, row, preview, directory):
     jp = audit.pristine(item)
     if jp.sha != row.cdn_sha:
         raise ValueError("JP source changed")
-    scratch = Path(directory) / item.canonical.name
-    write_bytes_atomic(scratch, read(item.source.path, jp.sha)[0], overwrite=False)
     expected = {r["key"]: r["output"] for r in worker.decode(preview.ledger)["rows"]}
+    return stage_values(audit, item, item.source.path, jp, expected, directory)
+
+
+def stage_values(audit, item, source, jp, expected, directory):
+    scratch = Path(directory) / item.canonical.name
+    write_bytes_atomic(scratch, read(source, jp.sha)[0], overwrite=False)
     with opened(scratch, item.family, item.sid) as loaded:
         if loaded.fingerprint.sha256 != jp.sha:
             raise ValueError("Staged source changed")
@@ -274,6 +314,7 @@ def _stage(audit, row, preview, directory):
     result = classify(item, staged, jp)
     comparison = regional.compare(audit, item, staged, jp, result)
     report = dict(summary=comparison.summary, details=comparison.details,
+                  audio_unverified=comparison.audio_unverified,
                   findings=[asdict(f) for f in result.findings], sha=staged.sha)
     return read(scratch, staged.sha)[0], report
 

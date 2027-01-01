@@ -225,7 +225,8 @@ def _inspect(audit, item, data, registry, deep, include_original=False):
         comparison = compare(audit, item, view, original, result)
         status = "REVIEW" if result.status == "CLEAN" and comparison.review else result.status
         result = replace(result, status=status, comparison=comparison,
-                         reason=" · ".join(filter(None, (comparison.summary, result.reason, *comparison.details))))
+                         reason=" · ".join(filter(None, (comparison.summary, result.reason,
+                                                         *comparison.details, *comparison.audio_unverified))))
     if proof and not original and not reason:
         result = replace(result, cdn_sha=proof["cdn_sha256"])
     clean = None

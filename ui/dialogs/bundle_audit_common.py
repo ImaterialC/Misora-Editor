@@ -20,13 +20,15 @@ from ui.kernels import bundle_tools_kernel as host
 from ui.theme_utils import _ensure_wcag_fg
 
 FAMILIES_UI = ("All", "ADV", "LipSync", "Movie")
-CLEAN = {"OK", "CLEAN", "CLEAN_CACHED"}
+CLEAN = integrity.CLEAN_STATUSES | {"CLEAN", "CLEAN_CACHED"}
+INFORMATIONAL = CLEAN | integrity.INFORMATIONAL
 PAGE = 200
 ACTIONS = {
+    "global_repair": "Global Auto Repair",
     "apply_merge": "Install reviewed merge",
     "undo_merge": "Undo reviewed merge",
     "rename": "Auto-Rename",
-    "repair": "Repair vs CDN",
+    "repair": "Auto Repair vs CDN",
     "revert_wrap": "Revert Auto-Wrap",
     "revert_wrap_all": "Revert All Auto-Wrap…",
     "restore": "Restore Backup",
@@ -46,7 +48,16 @@ def _execute(job, selection, row, option, cancel, progress):
         if inspector:
             rows = translations.inspect_translations(audit, deep=deep, include_original=True, **args)
             return tuple(rows), tuple(integrity.inspection_backups(audit, rows))
-        return tuple(integrity.check_integrity(audit, **args)), ()
+        rows = tuple(integrity.check_integrity(audit, **args))
+        if audit.read_only or cancel.is_set():
+            return rows, ()
+        from core.repair_session import Session
+        return rows, (), Session(audit, rows, args)
+    if job == "global_repair":
+        session, action, keys, via, publish = option
+        return session.run(audit, action, keys, via, publish), (), session
+    if job == "compare":
+        return regional_merge.compare_with_jp(audit, row)
     if job == "merge":
         review = regional_merge.load_review(option) if option else None
         return regional_merge.preview_merge(audit, row, review)
@@ -203,7 +214,9 @@ class BundleAuditDialog:
             button(options, "clear", "Clear Proven Cache…", self._clear, "right")
         summary = bar()
         self.filters = ("All", "Problems only", "Clean") + (("Cached",) if self.inspector else ())
-        self.filter = combo(summary, self.filters, 18, self._filter)
+        if not self.inspector:
+            self.filters = ("Problems only", "All", "Clean", "GLOBAL_OK", "REGIONAL_DIFFERENCE", "AUDIO_UNVERIFIED")
+        self.filter = combo(summary, self.filters, 23, self._filter)
         self.summary = ttk.Label(summary, width=1)
         self.summary.pack(side="left", fill="x", expand=True)
         button(summary, "next", "›", lambda: self._page(1), "right")
@@ -222,12 +235,20 @@ class BundleAuditDialog:
         button(bottom, "cross", self.cross_label, self._cross, "right")
         button(bottom, "open", self.open_label, self._open)
         for key in self.actions:
-            button(bottom, key, ACTIONS[key], lambda k=key: self._request(k))
+            if key != "repair":
+                button(bottom, key, ACTIONS[key], lambda k=key: self._request(k))
+        if not self.inspector:
+            repair = bar("bottom")
+            button(repair, "global_repair", "Global Auto Repair · Auto Story…", self._global_repair)
+            button(repair, "repair", "Container Repair (0)", lambda: self._request("repair"))
+            button(repair, "compare", "Compare with JP…", lambda: self._start("compare", self._row()), "right")
+            self.repair_hint = ttk.Label(repair, width=1)
+            self.repair_hint.pack(side="left", expand=True, fill="x")
         recover = bar("bottom")
         self.backups = ttk.Combobox(recover, state="disabled", width=23)
         self.backups.pack(side="left", padx=3)
         if regional_merge.PREVIEW_ENABLED:
-            button(recover, "merge", "Compare / Merge…", lambda: self._start("merge", self._row()))
+            button(recover, "merge", "Preview Merge with JP…", lambda: self._start("merge", self._row()))
         if regional_merge.INSTALL_ENABLED:
             button(recover, "undo_merge", "Undo Merge", self._undo_merge)
         button(recover, "restore", ACTIONS["restore"], lambda: self._request("restore"))
@@ -333,10 +354,11 @@ class BundleAuditDialog:
                          scope=(mode, self.folder, self.family.get(), linked))
 
     def invalidate(self, message, *, rename=None):
+        self.repair_session = None
         self.rows = ()
         self.backup_map.clear()
         self.filter.configure(values=self.filters)
-        self.filter.set("All")
+        self.filter.set(self.filters[0])
         self._filter()
         self.status.configure(text=message)
         if rename and self.linked_file == rename[0]:
@@ -346,10 +368,15 @@ class BundleAuditDialog:
     def _filter(self):
         option = self.filter.get()
         self.filtered = tuple(r for r in self.rows if
-                              option == "All" or (option == "Problems only" and r.status not in CLEAN)
+                              option == "All" or (option == "Problems only" and r.status not in INFORMATIONAL)
+                              or (option == "AUDIO_UNVERIFIED" and r.audio_unverified)
                               or (option == "Clean" and r.status in CLEAN)
                               or (option == "Cached" and r.status == "CLEAN_CACHED")
                               or r.status == option)
+        if not self.inspector:
+            installed = self.selection and self.selection.installed
+            self.repair_count = sum(r.can_repair for r in self.rows) if installed else 0
+            self.buttons["repair"].configure(text=f"Container Repair ({self.repair_count})")
         summary = self.counts(self.rows)
         self.summary.configure(text=summary if self.rows else "No results")
         self.page = 0
@@ -362,7 +389,7 @@ class BundleAuditDialog:
         self.tree.delete(*self.tree.get_children())
         start = self.page * PAGE
         for i, row in enumerate(self.filtered[start:start + PAGE], start):
-            tag = ("cached" if row.status == "CLEAN_CACHED" else "ok" if row.status in CLEAN
+            tag = ("cached" if row.status == "CLEAN_CACHED" else "ok" if row.status in INFORMATIONAL
                    else "err" if row.status in self.errors else "warn")
             self.tree.insert("", "end", iid=str(i), values=self.values(row), tags=(tag,))
         if self.filtered:
@@ -445,11 +472,27 @@ class BundleAuditDialog:
             if row and s and s.installed and row.sha and not row.item.duplicate and not row.item.misnamed:
                 if not row.protected and self._backups(row):
                     allowed.add("restore")
+            if row and s and s.installed and not self.inspector and regional_merge.can_compare(row):
+                allowed.add("compare")
             if row and s and s.installed and row.sha and row.item.global_sha and not row.item.misnamed:
-                if regional_merge.PREVIEW_ENABLED and row.cdn_sha:
+                if regional_merge.PREVIEW_ENABLED and regional_merge.can_compare(row):
                     allowed.add("merge")
                 if regional_merge.INSTALL_ENABLED and not row.item.duplicate:
                     allowed.add("undo_merge")
+        if not self.inspector:
+            if not self.rows:
+                hint = "Scan installed bundles to find repairable files."
+            elif not s or not s.installed:
+                hint = "External folders are read-only."
+            elif not self.repair_count:
+                hint = integrity.NO_AUTO_REPAIR
+            elif "repair" in allowed:
+                hint = "Repair only the selected container. Keep the aligned script."
+            else:
+                hint = "Select one REPAIRABLE result to repair it."
+            self.repair_hint.configure(text=hint)
+        if s and s.installed and getattr(self, "repair_session", None):
+            allowed.add("global_repair")
         if s and s.installed and any(getattr(r, "can_revert_wrap", False) for r in self.rows):
             allowed.add("revert_wrap_all")
         for k in ("close", "browse", "cross"):
@@ -461,7 +504,7 @@ class BundleAuditDialog:
         if (self.page + 1) * PAGE < len(self.filtered):
             allowed.add("next")
         cancellable_job = (
-            self.job in ("scan", "preview", "merge", "export_merge", "revert_wrap_all")
+            self.job in ("scan", "preview", "compare", "merge", "export_merge", "revert_wrap_all")
             or (self.job == "revert_wrap" and isinstance(self.pending, tuple))
         )
         if busy:
@@ -507,6 +550,92 @@ class BundleAuditDialog:
             "No — Keep pristine proofs.\nCancel — Keep both caches.", parent=self.window)
         if answer is not None:
             self._start("clear", option=answer)
+
+    def _global_repair(self):
+        from core import repair_session as repairs
+
+        session = self.repair_session
+        groups = session.groups()
+        dialog = tk.Toplevel(self.window)
+        dialog.title("Global Auto Repair · Pending Auto Story")
+        dialog.transient(self.window)
+        body = ttk.Frame(dialog, padding=14)
+        body.pack(fill="both", expand=True)
+        ttk.Label(body, text=session.summary, wraplength=600).pack(anchor="w")
+        links = ttk.Frame(body)
+        links.pack(fill="x", pady=6)
+
+        def open_report(path):
+            warning = session.open(path)
+            if warning:
+                messagebox.showwarning("Browser", warning, parent=dialog)
+
+        ttk.Button(links, text="Buka rekap", command=lambda: open_report(session.report)).pack(side="left")
+        ttk.Button(links, text="Open Technical Log", command=lambda: open_report(session.log)).pack(side="left")
+        names = list(groups)
+        action = ttk.Combobox(body, state="readonly", width=65,
+                              values=[f"{name} ({len(groups[name])})" for name in names])
+        action.pack(fill="x")
+        action.current(next((i for i, name in enumerate(names) if groups[name]), 0))
+        frame = ttk.Frame(body)
+        frame.pack(fill="both", expand=True, pady=6)
+        episodes = tk.Listbox(frame, selectmode="extended", exportselection=False, height=11)
+        scroll = ttk.Scrollbar(frame, command=episodes.yview)
+        scroll.pack(side="right", fill="y")
+        episodes.configure(yscrollcommand=scroll.set)
+        episodes.pack(fill="both", expand=True)
+        hint = ttk.Label(body, wraplength=600, justify="left")
+        hint.pack(anchor="w", pady=6)
+        bottom = ttk.Frame(body)
+        bottom.pack(fill="x")
+        method = ttk.Combobox(bottom, width=10, state="readonly", values=("agent", "zip", "hybrid", "web"))
+        method.current(0)
+
+        def selection():
+            name = names[action.current()]
+            return name, tuple(groups[name][i] for i in episodes.curselection())
+
+        def update(event=None):
+            name, keys = selection()
+            hint.configure(text=session.describe(name, keys))
+            submit.configure(state="normal" if keys else "disabled")
+
+        def populate(event=None):
+            name = names[action.current()]
+            episodes.delete(0, "end")
+            for key in groups[name]:
+                episodes.insert("end", f"{key}    ·    {len(session.parts(key))} segmen JP")
+            method.configure(state="readonly" if name == repairs.SEND else "disabled")
+            update()
+
+        def select_all():
+            episodes.selection_set(0, "end")
+            update()
+
+        def apply():
+            name, keys = selection()
+            via = method.get() if name == repairs.SEND else "agent"
+            text = session.describe(name, keys) + "\n\n" + ", ".join(keys[:12])
+            if len(keys) > 12:
+                text += f" … (+{len(keys)-12})"
+            if not messagebox.askyesno(name, text, parent=dialog, default="no"):
+                return
+            if via == "web" and not messagebox.askyesno(
+                    "Web", "Publikasikan pilihan ini ke Web?", parent=dialog, default="no"):
+                return
+            dialog.destroy()
+            rows = tuple(d.row for d in session.decisions if d.key in keys)
+            self._start("global_repair", rows, (session, name, keys, via, via == "web"))
+
+        ttk.Button(bottom, text="Pilih semua", command=select_all).pack(side="left")
+        method.pack(side="left", padx=4)
+        submit = ttk.Button(bottom, text="Lanjutkan…", command=apply)
+        submit.pack(side="right")
+        ttk.Button(bottom, text="Nanti", command=dialog.destroy).pack(side="right", padx=4)
+        action.bind("<<ComboboxSelected>>", populate)
+        episodes.bind("<<ListboxSelect>>", update)
+        populate()
+        dialog.grab_set()
 
     def _request(self, action):
         if self.job or self.buttons[action].instate(["disabled"]):
@@ -595,18 +724,22 @@ class BundleAuditDialog:
                                       f"{row.item.relative}?", parent=self.window):
             self._start("undo_merge", row)
 
-    def _review_merge(self, row, preview):
+    def _review_merge(self, row, preview=None, *, comparison=None):
         from tkinter.scrolledtext import ScrolledText
 
         dialog = tk.Toplevel(self.window)
-        dialog.title(f"Compare / Merge · {row.item.relative}")
+        dialog.title(f"Compare with JP · {row.item.relative}")
         dialog.transient(self.window)
         bar = ttk.Frame(dialog)
         bar.pack(side="bottom", fill="x", padx=8, pady=8)
         text = ScrolledText(dialog, width=105, height=30, wrap="word")
-        text.insert("1.0", preview.display())
+        text.insert("1.0", comparison if comparison is not None else preview.display())
         text.configure(state="disabled")
         text.pack(fill="both", expand=True)
+
+        if comparison is not None:
+            ttk.Button(bar, text="Close", command=dialog.destroy).pack(side="right")
+            return
 
         def submit(job, option):
             dialog.destroy()
@@ -653,7 +786,7 @@ class BundleAuditDialog:
             except (OSError, ValueError, RuntimeError, config.StoryError) as exc:
                 self.invalidate(str(exc))
                 return
-        if job in ACTIONS:
+        if job in ACTIONS and (job != "global_repair" or row):
             try:
                 if isinstance(row, tuple):
                     self.reservation = ("many", host.reserve_many(self.app, row, job))
@@ -668,6 +801,7 @@ class BundleAuditDialog:
         self._scan_gen += 1
         self._controls()
         self.status.configure(text={"scan": "Scanning…", "clear": "Clearing cache…",
+                                    "compare": "Comparing local and JP fields…",
                                     "merge": "Comparing installed variants with Global and JP…",
                                     "export_merge": "Verifying private draft…",
                                     "preview": "Matching XUAT and backup literals…",
@@ -727,7 +861,7 @@ class BundleAuditDialog:
             if self.closed:
                 return
         self._controls()
-        if self.cancel.is_set() and job in ("scan", "preview", "merge"):
+        if self.cancel.is_set() and job in ("scan", "preview", "compare", "merge"):
             self.status.configure(text="Cancelled. Partial results were discarded.")
             return
         if error:
@@ -735,16 +869,27 @@ class BundleAuditDialog:
             messagebox.showerror(ACTIONS.get(job, self.title), error, parent=self.window)
             return
         result, warnings = payload
-        if job == "scan":
-            self.rows, backups = result
+        if job in ("scan", "global_repair"):
+            self.rows, backups = result[:2]
+            self.repair_session = result[2] if len(result) > 2 else None
             self.backup_map = dict(backups)
-            problems = sorted({r.status for r in self.rows} - CLEAN)
+            problems = sorted({r.status for r in self.rows} - INFORMATIONAL)
             self.filter.configure(values=(*self.filters, *problems))
+            if not self.inspector and not problems:
+                self.filter.set("All")
             self._filter()
             message = "No matching bundles found." if not self.rows else "Select a bundle to review details."
+            if self.repair_session:
+                session = self.repair_session
+                message = session.summary
+                if session.message:
+                    messagebox.showinfo("Global Auto Repair", session.message, parent=self.window)
             self.status.configure(text=" · ".join(warnings) or message)
         elif job == "clear":
             self.invalidate("Cache cleared. Scan again to rebuild it.")
+        elif job == "compare":
+            self.status.configure(text="Read-only JP comparison.")
+            self._review_merge(row, comparison=result)
         elif job == "merge":
             self.status.configure(text=f"{len(result.blocked)} blockers · {len(result.remaining)} JP fields")
             self._review_merge(row, result)

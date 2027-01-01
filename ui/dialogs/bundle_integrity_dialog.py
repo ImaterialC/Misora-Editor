@@ -1,4 +1,5 @@
 """Installed bundle structure, identity and recovery actions."""
+from core import bundle_integrity as integrity, regional_merge
 from core.story_family import ADV
 from ui.dialogs.bundle_audit_common import BundleAuditDialog
 
@@ -21,7 +22,7 @@ class BundleIntegrityDialog(BundleAuditDialog):
             return allowed
         if row.status == "MISNAMED":
             allowed.add("rename")
-        if row.status == "REPAIRABLE" and row.cdn_sha:
+        if row.can_repair:
             allowed.add("repair")
         if (
             row.item.family is ADV
@@ -35,19 +36,11 @@ class BundleIntegrityDialog(BundleAuditDialog):
         return allowed
 
     def counts(self, rows):
-        bad = sum(r.status != "OK" for r in rows)
-        health = sum(r.status == "HEALTH_ISSUE" for r in rows)
-        offline = sum(r.cdn_missing for r in rows)
-        groups = {(r.item.family.name, r.item.sid) for r in rows}
-        parts = [f"{len(rows):,} paths in {len(groups):,} groups", f"{bad:,} for review",
-                 f"{sum(r.protected for r in rows):,} protected"]
-        if health:
-            parts.append(f"{health:,} health issue{'s' if health != 1 else ''}")
-        glued = sum(getattr(r, "glued_multiseg_boxes", 0) for r in rows)
-        if glued:
-            parts.append(f"{glued:,} boxes missing spaces")
-        parts.append(f"{offline:,} without CDN")
-        return "   ·   ".join(parts)
+        bad = sum(r.status not in integrity.INFORMATIONAL for r in rows)
+        regional = sum(r.status == "REGIONAL_DIFFERENCE" for r in rows)
+        audio = sum(bool(r.audio_unverified) for r in rows)
+        return (f"{len(rows):,} files · {bad:,} for review · {regional:,} regional differences"
+                f" · {audio:,} audio unverified")
 
     def values(self, row):
         status = f"{row.status} · {row.comparison.origin}" if row.comparison else row.status
@@ -55,6 +48,15 @@ class BundleIntegrityDialog(BundleAuditDialog):
                 f"{row.size:,}" if row.sha else "Unknown", len(row.backups))
 
     def details(self, row):
+        if row.status == "GLOBAL_OK":
+            yield "Matches the verified Global original. No repair needed."
+        elif row.status == "REGIONAL_DIFFERENCE":
+            yield "Verified Global original. Compare with JP to review regional differences."
+        elif row.status == "MISSING_CONTENT":
+            yield "An aligned field is empty. Compare with JP before restoring text."
+        if row.audio_unverified:
+            yield "AUDIO_UNVERIFIED · Separate from bundle integrity"
+            yield from row.audio_unverified
         if row.cdn_missing:
             yield f"Local checks only. CDN comparison unavailable. {row.cdn_warning}"
         if row.item.misnamed:
@@ -78,7 +80,9 @@ class BundleIntegrityDialog(BundleAuditDialog):
             yield (f"{finding.status} · {slot.key} · box {slot.box} · segment {slot.segment + 1} "
                    f"· {', '.join(slot.cues)} · {slot.text!r} · JP {finding.original!r}")
         if row.protected:
-            yield "Protected. Keep installed files or review the regional comparison."
+            if row.item.global_sha and row.cdn_sha and not regional_merge.PREVIEW_ENABLED:
+                yield "Preview Merge with JP is opt-in (MISORA_MERGE_PREVIEW=1)."
+            yield "Protected. Auto Repair cannot overwrite this file."
             return
         if row.item.duplicate:
             yield "Multiple files share this ID. Resolve the conflict manually before recovery."

@@ -87,6 +87,8 @@ def _batch_prompts(run, family, *, folder=None, zip_path=None, web_slug=None, we
     base += "\n"
     if family is MOVIE:
         base += "Movie subtitles: keep cues concise, preserve repetitions/vocalizations, never infer speakers.\n"
+    if family.name == "mixed":
+        base += REPAIR_RULES
     prompts = {}
     if folder:
         if segment_id:
@@ -116,13 +118,17 @@ def _batch_prompts(run, family, *, folder=None, zip_path=None, web_slug=None, we
     return prompts
 
 
-FAMILY_LABEL = {"adv": "ADV Story", "lipsync": "LipSyncOthers", "movie": "Movie Subtitle"}
+REPAIR_RULES = ("Translate only the IDs shown. Never add adjacent lines. For repair_family=movie only, "
+                "keep subtitles concise, preserve vocalizations and repetitions, never infer speakers.\n")
+FAMILY_LABEL = {"mixed": "Selected Story lines", "adv": "ADV Story", "lipsync": "LipSyncOthers", "movie": "Movie Subtitle"}
 
 
 def render_agents_md(run, family, *, via="agent", segments=None, agent_groups=None, slot_counts=None):
     header = f"# Translation only | {run} | {family.name} | {via}\n\n" + PROMPT + "\n"
     if family is MOVIE:
         header += "Movie subtitles: keep cues concise, preserve repetitions/vocalizations, never infer speakers.\n\n"
+    if family.name == "mixed":
+        header += REPAIR_RULES
     if via == "web":
         return (header + "No scripts or helpers. Commit only the requested results via ONE GitHub MCP "
                 "push_files call to branch main (do not open a PR or edit input files).\n\n" + DIRECT)

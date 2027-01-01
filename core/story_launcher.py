@@ -1721,7 +1721,9 @@ def _launcher(args, cfg, overrides, family):
             server.stop()
 
 
-def _report_installed(rows):
+def _report_installed(rows, *, summary=False):
+    from .bundle_integrity import INFORMATIONAL
+
     counts = Counter(r.status for r in rows)
     groups = {(r.item.family.name, r.item.sid) for r in rows}
     print("Installed", len(rows), "paths in", len(groups), "groups",
@@ -1731,11 +1733,18 @@ def _report_installed(rows):
         print("Origins", dict(origins), "protected", sum(r.protected for r in rows))
     affected = {}
     for row in rows:
+        if summary:
+            if row.status not in INFORMATIONAL:
+                label = f"{row.item.relative}  {row.status}"
+                affected[(label, "Inspect this file.")] = row
+            continue
         if getattr(row, "cdn_missing", False):
             print(row.item.relative, "cdn_missing", row.cdn_warning)
         if getattr(row, "jp_labels", 0):
             print(row.item.relative, "JP nameplates (info)", row.jp_labels)
-        if row.status in ("OK", "CLEAN", "CLEAN_CACHED"):
+        if row.status in INFORMATIONAL or row.status in ("CLEAN", "CLEAN_CACHED"):
+            if len(rows) == 1 and row.status == "REGIONAL_DIFFERENCE":
+                print(row.item.relative, row.reason)
             continue
         label = f"{row.item.relative}  {row.status}"
         affected[(label, "Review this file and its available recovery options.")] = row
@@ -1763,6 +1772,61 @@ def _report_installed(rows):
             print(" ", finding.status, slot.key, "box", slot.box, "segment", slot.segment,
                   "voice", slot.cues, "current", repr(slot.text[:160]), "JP", repr(finding.original[:160]))
     return affected
+
+
+def _pick_installed(message, options, affected, regional, audio):
+    """Browse informational results without rescanning or exposing recovery via audio."""
+    if regional:
+        options[(
+            f"Compare regional differences ({len(regional)})",
+            "Verified Global files with JP differences. No repair required.",
+        )] = "regional"
+    if audio:
+        options[(
+            f"Audio diagnostics ({len(audio)})",
+            "Audio evidence unavailable. View details without modifying bundles.",
+        )] = "audio"
+    groups = {"regional": regional, "audio": audio}
+    if len(affected) > 12:
+        groups["problems"] = tuple(affected.values())
+        options[(
+            f"Problems requiring review ({len(affected)})",
+            "Inspect a file and its recovery options.",
+        )] = "problems"
+    else:
+        options.update(affected)
+    while True:
+        picked = choose(message, options)
+        if not isinstance(picked, str) or picked not in groups:
+            return picked
+        group = groups[picked]
+        start = 0
+        while True:
+            page = {(str(r.item.relative), r.status): r for r in group[start:start + 50]}
+            if len(groups[picked]) > 50:
+                page[("Find by path or ID", "Leave blank to show all files.")] = "find"
+            if start:
+                page[("Previous page", "")] = "prev"
+            if start + 50 < len(group):
+                page[("Next page", "")] = "next"
+            row = choose(f"{picked.title()} · {start + 1}–{min(start + 50, len(group))} of {len(group)}", page)
+            if not row:
+                break
+            if row in ("prev", "next"):
+                start += 50 if row == "next" else -50
+            elif row == "find":
+                query = input("Path or ID > ").strip().casefold()
+                matches = [r for r in groups[picked] if query in str(r.item.relative).casefold()]
+                if matches:
+                    group, start = matches, 0
+                else:
+                    print("No matching files.")
+            elif picked == "audio":
+                print(row.item.relative, *row.audio_unverified, sep="\n  ")
+                input("Press Enter to return to audio diagnostics... ")
+            else:
+                print(row.item.relative, row.reason)
+                return row
 
 
 def _retranslate(audit, row, wrap, no_db, launch):
@@ -1801,17 +1865,25 @@ def _retranslate(audit, row, wrap, no_db, launch):
 
 def _installed_action(audit, row, wrap, no_db, launch):
     from datetime import datetime
-    from . import bundle_integrity as health
+    from . import bundle_integrity as health, regional_merge as merge
 
     integrity = isinstance(row, health.Health)
     actions = {}
+
+    def select(title):
+        while True:
+            action = choose(title, actions)
+            if action != "compare":
+                return action
+            print(merge.compare_with_jp(audit, row))
+
+    if integrity and merge.can_compare(row):
+        actions[("Compare with JP", "Read-only. View aligned and unmatched fields.")] = "compare"
     if getattr(row, "protected", False) and not row.sha:
         print(row.reason or "No stable bundle fingerprint. Scan again.")
         return
     if getattr(row, "protected", False):
-        from . import regional_merge as merge
-
-        if merge.PREVIEW_ENABLED and row.item.global_sha and row.cdn_sha and not row.item.misnamed:
+        if merge.PREVIEW_ENABLED and row.item.global_sha and merge.can_compare(row):
             actions[("Preview merge with JP", "Compare Global and all local variants.")] = "preview"
             actions[("Load review.json", "Review mappings and missing translations.")] = "load"
         if merge.INSTALL_ENABLED and not row.item.duplicate:
@@ -1819,7 +1891,10 @@ def _installed_action(audit, row, wrap, no_db, launch):
         if not row.cdn_sha:
             actions[("Sync CDN", "Retry this ID via Kyouka.")] = "sync"
         actions[("Keep installed", "Leave all variants untouched.")] = "keep"
-        action = choose("Protected bundle", actions)
+        title = "Protected bundle"
+        if row.item.global_sha and row.cdn_sha and not merge.PREVIEW_ENABLED:
+            title += "\n  --  Preview merge with JP · Opt-in only (MISORA_MERGE_PREVIEW=1)"
+        action = select(title)
         if action == "sync":
             return action
         if action == "undo" and input("Restore verified backup [y/N] > ").lower() == "y":
@@ -1875,8 +1950,8 @@ def _installed_action(audit, row, wrap, no_db, launch):
                     "Revert Auto Word Wrap (keep PA-04 boxes)",
                     "Unwrap soft breaks while keeping PA-04 continuation boxes and updating the registry.",
                 )] = "revert_wrap_keep"
-        if row.status == "REPAIRABLE":
-            actions[("Repair vs CDN", "Rebuild from the original while keeping the aligned script.")] = "repair"
+        if integrity and row.can_repair:
+            actions[("Auto Repair vs CDN", "Rebuild from the original while keeping the aligned script.")] = "repair"
         if integrity and row.status == "CORRUPT" and row.cdn_sha:
             actions[("Rebuild from pristine + XUAT", "Replace the whole script using the original and cached translations.")] = "fill"
         elif not integrity:
@@ -1889,7 +1964,7 @@ def _installed_action(audit, row, wrap, no_db, launch):
     actions[sync] = "sync"
     if not integrity:
         actions[check] = "check-integrity"
-    action = choose(str(row.item.relative), actions)
+    action = select(str(row.item.relative))
     if not action or action in ("check-integrity", "sync"):
         return action
     backup = None
@@ -2034,7 +2109,7 @@ def _run_batch_repair(audit, repairable) -> int:
 
 
 def installed_tools(args, cfg, paths, wrap, no_db, action, *, launcher=False):
-    from .bundle_integrity import Audit, auto_rename, check_integrity
+    from .bundle_integrity import NO_AUTO_REPAIR, Audit, auto_rename, check_integrity
     from .story_family import family_for
     from .translation_inspector import inspect_translations
 
@@ -2052,6 +2127,7 @@ def installed_tools(args, cfg, paths, wrap, no_db, action, *, launcher=False):
     revert_wrap = bool(getattr(args, "revert_wrap", False))
     keep_boxes = bool(getattr(args, "keep_boxes", False))
     flatten_all = bool(getattr(args, "flatten_all", False))
+    session = None
     repair_all = bool(getattr(args, "repair_all", False))
     yes_flag = bool(getattr(args, "yes", False))
     interactive = bool(launcher or getattr(args, "interactive", False))
@@ -2098,7 +2174,7 @@ def installed_tools(args, cfg, paths, wrap, no_db, action, *, launcher=False):
 
         if action == "check-integrity" and repair_all:
             misnamed = [r for r in rows if r.status == "MISNAMED" and not getattr(r, "protected", False)]
-            repairable = [r for r in rows if r.status == "REPAIRABLE" and r.cdn_sha and not getattr(r, "protected", False)]
+            repairable = [r for r in rows if r.can_repair]
             revertable = [r for r in rows if getattr(r, "can_revert_wrap", False)]
             if not (misnamed or repairable or revertable):
                 print("Repair-All: no misnamed, repairable, or auto-wrapped bundles found.")
@@ -2114,7 +2190,7 @@ def installed_tools(args, cfg, paths, wrap, no_db, action, *, launcher=False):
                 if _confirm_batch("Batch Repair-All Preview", preview, yes=yes_flag, interactive=interactive):
                     if misnamed and _run_batch_rename(audit, misnamed):
                         audit, rows = _rescan_integrity()
-                    repairable = [r for r in rows if r.status == "REPAIRABLE" and r.cdn_sha and not getattr(r, "protected", False)]
+                    repairable = [r for r in rows if r.can_repair]
                     if repairable and _run_batch_repair(audit, repairable):
                         audit, rows = _rescan_integrity()
                     revertable = [r for r in rows if getattr(r, "can_revert_wrap", False)]
@@ -2149,16 +2225,31 @@ def installed_tools(args, cfg, paths, wrap, no_db, action, *, launcher=False):
                     ):
                         audit, rows = _rescan_integrity()
 
-        affected = _report_installed(rows)
-        sync = clear = fix = revert_wrap = repair_all = False
-        if not interactive or not affected:
-            return int(bool(affected) and not launcher)
-
-        menu_options = {}
+        affected = _report_installed(rows, summary=action == "check-integrity")
         if action == "check-integrity":
-            revertable = [r for r in rows if getattr(r, "can_revert_wrap", False)]
-            misnamed = [r for r in rows if r.status == "MISNAMED" and not getattr(r, "protected", False)]
-            repairable = [r for r in rows if r.status == "REPAIRABLE" and r.cdn_sha and not getattr(r, "protected", False)]
+            from .repair_session import Session
+            if session is None:
+                session = Session(audit, rows, selection, auto=not getattr(args, "no_open", False))
+            else:
+                session.refresh(audit, rows)
+            print(session.summary, session.report, session.log, session.message, sep="\n")
+            session.message = ""
+        sync = clear = fix = revert_wrap = repair_all = False
+        menu_options = {}
+        message = "Recover or inspect one installed file"
+        regional, audio = [], []
+        if action == "check-integrity":
+            if session:
+                menu_options[("Global Auto Repair · Pending Auto Story", "Review groups, dispatch or undo.")] = "__global__"
+            regional = [r for r in rows if r.status == "REGIONAL_DIFFERENCE"]
+            audio = [r for r in rows if r.audio_unverified]
+            if audio:
+                print(f"AUDIO_UNVERIFIED={len(audio)} (separate from integrity status)")
+                if len(rows) == 1:
+                    print(*audio[0].audio_unverified, sep="\n")
+            revertable = [r for r in rows if r.can_revert_wrap]
+            misnamed = [r for r in rows if r.status == "MISNAMED" and not r.protected]
+            repairable = [r for r in rows if r.can_repair]
             if revertable:
                 menu_options[(
                     f"[BATCH] Revert Auto-Wrap for ALL {len(revertable)} health-issue ADV bundles",
@@ -2171,14 +2262,25 @@ def installed_tools(args, cfg, paths, wrap, no_db, action, *, launcher=False):
                 )] = ("__batch_rename__", misnamed)
             if repairable:
                 menu_options[(
-                    f"[BATCH] Repair vs CDN ALL {len(repairable)} repairable bundles",
+                    f"[BATCH] Container Repair vs CDN ({len(repairable)})",
                     "Rebuild mismatched containers from CDN while preserving aligned scripts.",
                 )] = ("__batch_repair__", repairable)
-        menu_options.update(affected)
+            elif interactive and (affected or regional or audio):
+                message += f"\n  --  Container Repair (0) · Disabled. {NO_AUTO_REPAIR}"
+            if not interactive or not (affected or regional or audio):
+                print(f"Container Repair ({len(repairable)})", "" if repairable else NO_AUTO_REPAIR)
+        if not interactive or not (affected or regional or audio or menu_options):
+            return int(bool(affected) and not launcher)
 
-        picked = choose("Recover or inspect one installed file", menu_options)
+        if action == "check-integrity":
+            picked = _pick_installed(message, menu_options, affected, regional, audio)
+        else:
+            picked = choose(message, affected)
         if not picked:
             return 0
+        if picked == "__global__":
+            session.cli(audit, choose)
+            continue
         if isinstance(picked, tuple) and len(picked) == 2 and isinstance(picked[0], str) and picked[0].startswith("__batch_"):
             kind, targets = picked
             label = {

@@ -315,7 +315,11 @@ def _cached_adv_tables(glossary, active_entries):
 
 
 def build(loaded, glossary, resolution, evidence=None, *, auto_resolve_labels=True,
-          dedup_labels=True, auto_resolve_punct=True, copy_snapshot=True):
+          dedup_labels=True, auto_resolve_punct=True, copy_snapshot=True, selected=None):
+    if selected is not None:
+        auto_resolve_labels = dedup_labels = auto_resolve_punct = False
+        allowed = set(selected)
+        records = {(i, arg) for i, arg, _ in allowed}
     assignment = Assignment(glossary, resolution, copy_snapshot=copy_snapshot)
     binding = identity(loaded)
     proofs = {}
@@ -348,6 +352,8 @@ def build(loaded, glossary, resolution, evidence=None, *, auto_resolve_labels=Tr
     dedup_label_count = 0
     seen_labels: dict[tuple[int | None, str], dict] = {}
     for rows, arg, box, segment, role, raw in raw_fields:
+        if selected is not None and (rows[0], arg or 0) not in records:
+            continue
         who = loaded.doc.records[rows[0]].args[0] if role == "dialogue" else None
         if role == "label" and dedup_labels and (arg, raw) in seen_labels:
             seen_labels[(arg, raw)]["rows"].extend(rows)
@@ -359,6 +365,8 @@ def build(loaded, glossary, resolution, evidence=None, *, auto_resolve_labels=Tr
             raise ValueError("break inside protected content")
         ids, auto, decisions = {}, {}, {}
         for offset in range(0, len(parts), 2):
+            if selected is not None and (rows[0], arg or 0, offset) not in allowed:
+                continue
             text = parts[offset]
             if not text.strip():
                 continue
@@ -414,6 +422,13 @@ def build(loaded, glossary, resolution, evidence=None, *, auto_resolve_labels=Tr
         raise ValueError("no translatable lines")
     state = assignment.dump_state()
     packet = narrative_packet(assignment, addresses, state)
+    if selected is not None:
+        actual = [(f["rows"][0], f["arg"] or 0, int(offset))
+                  for f in addresses for offset in f["ids"]]
+        if len(actual) != len(allowed) or set(actual) != allowed or any(len(f["rows"]) != 1 for f in addresses):
+            raise ValueError("Incomplete or ambiguous repair packet")
+        packet.pop("meta", None)
+        packet.pop("arc_overview", None)
     binding.update(state=state_digest(state), packet=digest(encode(packet)),
                    addresses=digest(encode(addresses)))
     if auto_resolved_count or dedup_label_count:

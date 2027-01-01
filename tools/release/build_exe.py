@@ -25,7 +25,7 @@ def build() -> None:
     files = [
         "__init__.py", "LICENSE", "core/glossary_v4/LICENSE", "core/boot_guard.py",
         "core/mtl_plugins/atlas_worker.py", "core/story_worker.py",
-        "assets/misora.ico", "assets/Service.gif", "assets/banner.jpg",
+        "assets/misora.ico", "assets/Service.gif", "assets/banner.jpg", "assets/global_reference.json",
     ]
     for rel in git("ls-files", "-z", "--", "assets/icons", "assets/Splash_*.jpg").split("\0"):
         if rel and Path(rel).suffix.lower() in {".png", ".jpg"}:

@@ -78,25 +78,29 @@ def _bank(root, name, entries, full):
         return _cue_names(data)
 
 
-def check(audit, item, voices, *, full=False, evidence=None):
+def check(audit, item, voices, *, full=False, evidence=None, unverified=None):
+    """Scan can separate unavailable evidence. Merge must still receive every warning."""
+    warnings = []
+    unknown = warnings if unverified is None else unverified
     if not item.source or not item.source.version or not audit.paths.cdn_root:
-        return ("Audio unverified: no pinned JP version",)
+        unknown.append("Audio unverified: no pinned JP version")
+        return tuple(warnings)
     root = audit.paths.cdn_root
     groups = defaultdict(set)
-    warnings = []
     for voice in voices:
         match = re.fullmatch(r"(vo_adv_[0-9]+)_[0-9]+", voice)
         if match:
             groups[match[1]].add(voice)
         else:
-            warnings.append(f"Unresolved voice alias {voice}")
+            unknown.append(f"Unresolved voice alias {voice}")
     try:
         if not str(item.source.version).isdigit():
             raise ValueError("Unknown audio TruthVersion")
         manifest = config.checked(root / "manifests" / str(item.source.version) / "soundmanifest")
         entries, identity = _manifest(manifest, stamp(manifest))
     except (OSError, ValueError, config.StoryError) as exc:
-        return (*warnings, f"Audio unverified: {exc}")
+        unknown.append(f"Audio unverified: {exc}")
+        return tuple(warnings)
     if evidence is not None:
         evidence.update(path=str(manifest), stamp=identity)
     for bank, cues in groups.items():
@@ -108,5 +112,5 @@ def check(audit, item, voices, *, full=False, evidence=None):
                 if names is not None and cues - names:
                     warnings.append(f"Absent from {bank} CueName table: " + ", ".join(sorted(cues - names)))
             except (OSError, ValueError, struct.error, config.StoryError) as exc:
-                warnings.append(f"Audio unverified ({name}): {exc}")
+                unknown.append(f"Audio unverified ({name}): {exc}")
     return tuple(warnings)

@@ -20,6 +20,10 @@ from .story_family import ADV, MOVIE, installed_identity
 from .story_files import ensure_safe_directory, publish_file_atomic, write_bytes_atomic
 from .translation_inspector import Inspection, Ledger, classify, japanese
 
+CLEAN_STATUSES = frozenset({"OK", "GLOBAL_OK"})
+INFORMATIONAL = CLEAN_STATUSES | {"REGIONAL_DIFFERENCE"}
+NO_AUTO_REPAIR = "No safe CDN container repairs. Protected files are excluded."
+
 
 @dataclass(frozen=True)
 class Backup:
@@ -50,6 +54,15 @@ class Health:
     protected: bool = False
     comparison: regional_integrity.Comparison | None = None
     findings: tuple = ()
+
+    @property
+    def audio_unverified(self):
+        return self.comparison.audio_unverified if self.comparison else ()
+
+    @property
+    def can_repair(self):
+        return bool(self.status == "REPAIRABLE" and self.sha and self.cdn_sha
+                    and not self.protected and not self.item.duplicate and not self.item.misnamed)
 
     @property
     def cdn_missing(self):
@@ -317,7 +330,7 @@ def check_integrity(audit: Audit, **selection):
         if view:
             inspection = classify(item, view, original)
             comparison = regional_integrity.compare(audit, item, view, original, inspection)
-            protected |= bool(not original or view.warnings or set(drift) - {"others"})
+            protected |= bool(not original or original.warnings or view.warnings or set(drift) - {"others"})
         elif not original or not invalid_container:
             protected = True
         if item.duplicate:
@@ -328,10 +341,14 @@ def check_integrity(audit: Audit, **selection):
             status = "CONTENT_WARNING" if protected else "CORRUPT"
         elif item.misnamed:
             status = "MISNAMED"
-        elif protected:
-            status = "REVIEW" if comparison.review or not original else "OK"
-        elif drift:
+        elif drift and not protected:
             status = "REPAIRABLE"
+        elif (original and not original.warnings and not view.warnings
+              and any(f.status == "MISSING_EMPTY" for f in inspection.findings)):
+            status = "MISSING_CONTENT"
+            reason = "Empty local field aligned to non-empty JP text." + (f" {reason}" if reason else "")
+        elif protected and (comparison.review or (drift and sha != item.global_sha)):
+            status = "REVIEW"
         else:
             status = "OK"
         if item.family is ADV and view and not view.hazards and not (set(drift) - {"others"}):
@@ -351,10 +368,14 @@ def check_integrity(audit: Audit, **selection):
         if comparison:
             if protected:
                 reason = reason.replace("CDN mismatch:", "JP differences:")
-            if status == "OK" and comparison.review:
-                status = "REVIEW"
+            if status == "OK":
+                if comparison.review:
+                    status = "REVIEW"
+                elif sha == item.global_sha:
+                    status = "REGIONAL_DIFFERENCE" if comparison.regional_difference else "GLOBAL_OK"
             reason = " · ".join(filter(None, (comparison.summary, reason, *comparison.details)))
-        backups = () if status == "OK" or protected else tuple(_verified(audit, item, index, original, sha))
+        backups = () if status in INFORMATIONAL or protected else tuple(
+            _verified(audit, item, index, original, sha))
         return Health(
             item,
             status,
@@ -643,12 +664,12 @@ def _rebuild(audit, result, original, scratch, fill, preview=None):
 def recover(audit, result, *, backup=None, fill=False, preview=None):
     """Publish one verified replacement. Returns a rollback path and remaining findings."""
     item = result.item
-    if item.duplicate or item.misnamed or result.status in ("NEEDS_INTEGRITY_CHECK", "OK",
-                                                            "CLEAN", "CLEAN_CACHED"):
+    if (item.duplicate or item.misnamed or result.status in INFORMATIONAL
+            or result.status in ("NEEDS_INTEGRITY_CHECK", "CLEAN", "CLEAN_CACHED")):
         raise ValueError("Resolve naming/identity issues first, then select an affected file")
     if backup and fill:
         raise ValueError("Choose one recovery method")
-    if not backup and not fill and result.status != "REPAIRABLE":
+    if not backup and not fill and not getattr(result, "can_repair", False):
         raise ValueError("Repair requires a readable and structurally aligned translation")
     with config.lock(ensure_safe_directory(audit.state)):
         raw = _guard(audit, result)

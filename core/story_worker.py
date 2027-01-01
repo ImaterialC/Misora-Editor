@@ -797,6 +797,8 @@ def _save_seen(results: Path, seen: dict, *, segment: str | None = None) -> None
 def _print_window(sid, family, packet, keys, previous, token, counts, first, state, *,
                   seen=None, retry_ctx=None):
     _emit("batch", token, sid, family, len(keys), counts)
+    if packet.get("repair_family") == "movie":
+        _emit("rule", "Concise subtitles. Preserve repetitions and vocalizations. Never infer speakers.")
     if first:
         _emit("rule", BATCH_RULE)
     opening = not state.get("last") or state["last"].get("batch") == "seed"
@@ -1226,7 +1228,7 @@ def run_worker(root, payload=None, *, first=True, full_context=False, segment=No
                     valid[k] = candidate
                     del permanent_isolated[k]
             box_siblings = {}
-            if retryable:
+            if retryable and not packet.get("repair_family"):
                 pkt_lines = packet["lines"]
                 failed_by_box = {}
                 for fk in retryable:
@@ -1272,11 +1274,11 @@ def run_worker(root, payload=None, *, first=True, full_context=False, segment=No
     if current:
         sid, packet, path, state, slots, token, is_retry = current
         order = list(packet["lines"])
-        retry_ctx = _build_retry_ctx(packet, state, slots) if is_retry else None
-        prior = [k for k in order[:order.index(slots[0])] if k in state["t"]][-3:] if not retry_ctx else []
+        retry_ctx = _build_retry_ctx(packet, state, slots) if is_retry and not packet.get("repair_family") else None
+        prior = [k for k in order[:order.index(slots[0])] if k in state["t"]][-3:] if not retry_ctx and not packet.get("repair_family") else []
         previous = [[_speaker_label(packet, packet["lines"][k]),
                      MASK.sub(lambda m: packet["tokens"][m[0]], state["t"][k])] for k in prior]
-        _print_window(sid, job["family"], packet, slots, previous, token, counts,
+        _print_window(sid, packet.get("repair_family", job["family"]), packet, slots, previous, token, counts,
                       first and payload is None, state, seen=None if full_context else seen,
                       retry_ctx=retry_ctx)
         if not full_context:

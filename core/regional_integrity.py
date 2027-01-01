@@ -86,12 +86,16 @@ class Comparison:
     summary: str
     details: tuple[str, ...]
     review: bool
+    regional_difference: bool = False
+    audio_unverified: tuple[str, ...] = ()
 
 
 def compare(audit, item, view, jp, inspection):
     from . import voice_evidence
 
     notes = list(view.warnings)
+    audio = []
+    regional_difference = False
     exact = item.global_sha == view.sha
     same_jp = jp and jp.sha == view.sha
     origin = "Global + JP" if exact and same_jp else "Global" if exact else "JP" if same_jp else "Unknown"
@@ -151,6 +155,8 @@ def compare(audit, item, view, jp, inspection):
         notes.extend(f"JP: {w}" for w in jp.warnings)
         review |= bool(jp.warnings)
         missing, extra = _delta(view.voices, jp.voices)
+        regional_difference = bool(view.differences(jp) or units(view) != units(jp)
+                                   or view.voices != jp.voices)
         if units(view) != units(jp):
             notes.append(f"Net JP unit difference: {units(jp)-units(view):+d}")
         for side, v in (("Local", view), ("JP", jp)):
@@ -166,14 +172,15 @@ def compare(audit, item, view, jp, inspection):
                         if s.role == "dialogue" and s.cues]
             if view.voices == jp.voices and bindings(view) != bindings(jp):
                 notes.append("Cue-to-segment bindings differ")
-                review = True
+                regional_difference = True
+                review |= not exact
         if missing:
             notes.append("Unmatched JP cues: " + ", ".join(missing))
         if extra:
             notes.append("Local-only cues: " + ", ".join(extra))
         if not missing and not extra and view.voices != jp.voices:
             notes.append("Cue order differs")
-        if units(view) != units(jp) or view.voices != jp.voices:
+        if not exact and (units(view) != units(jp) or view.voices != jp.voices):
             review = True
         if view.layout != jp.layout:
             mapping = align(item.family, view, jp)
@@ -183,7 +190,7 @@ def compare(audit, item, view, jp, inspection):
             if unknown or local:
                 notes.append(f"Unresolved fields (not proven omissions) JP {len(unknown)}, "
                              f"local {len(local)}. Compare before merging.")
-                review = True
+                review |= not exact
         if siblings:
             union = Counter(view.voices)
             for path, sibling in siblings:
@@ -194,11 +201,11 @@ def compare(audit, item, view, jp, inspection):
             notes.append(f"Unmatched JP cues across variants: {sum((Counter(jp.voices)-union).values())}. "
                          "Active variant unknown.")
         if item.family is ADV and jp.voices:
-            evidence = voice_evidence.check(audit, item, jp.voices)
+            evidence = voice_evidence.check(audit, item, jp.voices, unverified=audio)
             if evidence:
                 notes.extend(evidence)
                 review = True
-            else:
+            elif not audio:
                 notes.append("JP CueName and ACB digest checked. AWB size only. Playback unverified.")
     def counts(v):
         if not v:
@@ -208,4 +215,4 @@ def compare(audit, item, view, jp, inspection):
             return f"{units(v)} boxes ({v.physical} physical, {lines} PRINT), {len(v.voices)} VO"
         return f"{len(v.slots)} rows ({len(v.inactive)} disabled separately), {len(v.voices)} VO"
     summary = f"{origin} · Local {counts(view)} · Global {counts(base)} · JP {counts(jp)}"
-    return Comparison(origin, summary, tuple(notes), review)
+    return Comparison(origin, summary, tuple(notes), review, regional_difference, tuple(audio))

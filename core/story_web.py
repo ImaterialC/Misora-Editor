@@ -928,6 +928,64 @@ def _select_transport(lib, record=None) -> tuple[str, str]:
     return "api", slug
 
 
+def repair_board(lib):
+    transport, slug = _select_transport(lib)
+    if transport == "local_git":
+        _, slug = lib.web(write=False)
+    return slug
+
+
+def repair_publication(lib, run, slug):
+    """Read one pinned remote run. Return paths relative to its run directory."""
+    transport, configured = _select_transport(lib)
+    if transport == "local_git":
+        repo, configured = lib.web(write=False)
+    if not RUN.fullmatch(run) or configured.casefold() != slug.casefold():
+        raise ValueError("Web board or repair run changed")
+    blobs = {}
+    if transport == "api":
+        board = GitHubBoard(slug)
+        head = board.head_sha()
+        tree = board.misora_run_trees(head).get(run)
+        if tree is None:
+            # Unlike best-effort result collection, an unreadable ref list must
+            # never be taken as evidence that a job was not published.
+            if board.request(f"/git/matching-refs/heads/misora/{run}/") != []:
+                raise ValueError("Worker refs exist without a Web assignment")
+            return head, None
+        rows, truncated = board._tree_rows(tree, recursive=True)
+        if truncated or not rows:
+            raise ValueError("Incomplete Web assignment tree")
+        for row in rows:
+            if row["type"] == "tree":
+                continue
+            if row["type"] != "blob" or row["mode"] not in ("100644", "100755"):
+                raise ValueError("Unsafe Web assignment entry")
+            blobs[row["path"]] = row["sha"]
+        return head, blobs
+
+    auth = None
+    if transport == "managed_git":
+        repo = _managed_cache_dir(lib.state, slug)
+        _ensure_managed_bare_repo(repo, _managed_remote_url(slug))
+        auth = _git_extra_auth_args()
+    main, workers, refs = _fetch_web_refs(repo, run, auth_args=auth)
+    head = refs[main]
+    root = f"{_WEB_PREFIX}/{run}"
+    listing = _git_bytes(repo, "ls-tree", "-r", "-z", head, "--", root, timeout=60)
+    if not listing:
+        if any(ref.startswith(workers) for ref in refs):
+            raise ValueError("Worker refs exist without a Web assignment")
+        return head, None
+    for entry in listing.rstrip(b"\0").split(b"\0"):
+        meta, path = entry.decode().split("\t", 1)
+        mode, kind, oid = meta.split()
+        if kind != "blob" or mode not in ("100644", "100755") or not path.startswith(root + "/"):
+            raise ValueError("Unsafe Web assignment entry")
+        blobs[path[len(root) + 1:]] = oid
+    return head, blobs
+
+
 def _plan_web_shards(targets: dict, packets: dict) -> dict[str | None, str]:
     """Assign shard folders s01..sK when a run exceeds SHARD_MAX_EPISODES or SHARD_MAX_FILES."""
     shard_map: dict[str | None, str] = {}
@@ -963,6 +1021,10 @@ def _publish_packets(lib, record, packets, *, remote_url_override: str | None = 
     else:
         board = GitHubBoard(slug_hint)
         slug = board.slug
+
+    if (record.get("web_publish_state") == "publishing"
+            and record["web_slug"].casefold() != slug.casefold()):
+        raise ValueError("Web board changed after reservation")
 
     # Reuse existing exchange prefix when resuming a partial API/Git publish.
     existing_base = record.get("exchange")

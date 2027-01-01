@@ -469,9 +469,12 @@ class Library:
                 bar_ctx.__exit__(None, None, None)
         self.new.intersection_update(self.manifest)
         self.changed.intersection_update(self.manifest)
-        self.new -= self.installed.keys() | self.busy.keys() | self.proven
+        from .repair_state import exclusions
+        self.repair_reservations = exclusions(self, self.family, self.manifest_version,
+                                              self.manifest, self.installed.keys() | self.empty.keys())
+        self.new -= self.installed.keys() | self.busy.keys() | self.proven | self.repair_reservations.keys()
         self.available = set()
-        candidates = sorted(self.manifest.keys() - self.proven)
+        candidates = sorted(self.manifest.keys() - self.proven - self.repair_reservations.keys())
         cdn_files = _safe_dir_files(self.sources)
         avail_ctx = (_progress.ProgressBar(len(candidates), f"Checking {self.family.name} CDN sources")
                      if show_progress and len(candidates) > 200 else None)
@@ -582,6 +585,8 @@ class Library:
                     "entries": self.manifest, "new": sorted(self.new), "changed": sorted(self.changed)})
 
     def status(self, sid):
+        if sid in getattr(self, "repair_reservations", {}):
+            return self.repair_reservations[sid]
         if self.busy.get(sid) in _RECEIPT_ALERTS:
             return self.busy[sid]
         if sid in self.installed:
@@ -900,6 +905,10 @@ class Library:
 
     def prepare(self, run, *, dispatch=False, no_db=False):
         record = self.current(run)
+        reserved = getattr(self, "repair_reservations", {})
+        overlap = reserved.keys() & record.get("manifest", {}).keys()
+        if overlap:
+            raise ValueError(f"Global repair reservation for {sorted(overlap)}")
         if not record["active"] and record["phase"] != "completed":
             raise ValueError("cancelled queue")
         glossary = self._load_run_glossary(record, dispatch=dispatch)
