@@ -261,12 +261,14 @@ def _git_push_with_progress(
     label: str,
     extra_args: list[str] | None = None,
     timeout: int = 300,
+    expected_head_sha: str | None = None,
 ) -> subprocess.CompletedProcess:
     """Run ``git push --progress`` streaming Git's live object/MB progress onto stderr."""
     env = os.environ.copy()
     env["GIT_TERMINAL_PROMPT"] = "0"
     env["GCM_INTERACTIVE"] = "never"
-    cmd = ["git", *(extra_args or ()), "-C", str(repo), "push", "--progress", "origin", refspec]
+    lease = [f"--force-with-lease=refs/heads/main:{expected_head_sha}"] if expected_head_sha else []
+    cmd = ["git", *(extra_args or ()), "-C", str(repo), "push", "--progress", *lease, "origin", refspec]
     captured: list[str] = []
     with _progress.Spinner(label, auto_tick=True, cancel_hint=True) as sp:
         proc = subprocess.Popen(
@@ -419,9 +421,11 @@ class GitHubBoard:
 
     def request(self, endpoint: str = "", *, query=None, method: str = "GET", data=None):
         url = self._api + endpoint + ("?" + urlencode(query) if query else "")
+        if endpoint == "/graphql":
+            url = "https://api.github.com/graphql"
         payload = None if data is None else worker.encode(data)
         timeout = 60 if method in ("POST", "PATCH", "PUT") else 20
-        for attempt in range(3):
+        for attempt in range(2 if endpoint == "/graphql" else 0, 3):
             req = Request(url, data=payload, method=method)
             req.add_header("Authorization", "Bearer " + self._token)
             req.add_header("Accept", "application/vnd.github+json")
@@ -610,72 +614,68 @@ class GitHubBoard:
                 if 0 < size <= worker.LIMIT:
                     out[f"{lead}{name}"] = (row["sha"], size)
 
-    def list_misora_runs(self, ref_sha: str | None = None) -> tuple[str, ...]:
-        """List RUN-formatted subdirectories directly under ``Misora/`` on main."""
-        sha = ref_sha or self.head_sha("main")
-        root_tree_sha = self.commit_tree_sha(sha)
-        misora_sha = self._resolve_subtree(root_tree_sha, [_WEB_PREFIX])
-        if misora_sha is None:
-            return ()
-        rows, _ = self._tree_rows(misora_sha, recursive=False)
-        return tuple(sorted(
-            row["path"] for row in rows
-            if row.get("type") == "tree" and RUN.fullmatch(row.get("path", ""))
-        ))
+    def misora_run_trees(self, head: str) -> dict[str, str]:
+        rows, truncated = self._tree_rows(self.commit_tree_sha(head))
+        if truncated:
+            raise ValueError("Incomplete GitHub root tree")
+        folder = next((r for r in rows if r["path"] == _WEB_PREFIX and r["type"] == "tree"), None)
+        if not folder:
+            return {}
+        rows, truncated = self._tree_rows(folder["sha"])
+        if truncated:
+            raise ValueError("Incomplete GitHub run tree")
+        trees = {r["path"]: r["sha"] for r in rows if r["type"] == "tree" and RUN.fullmatch(r["path"])}
+        if any(not _GIT_SHA_RE.fullmatch(sha) for sha in trees.values()):
+            raise ValueError("Invalid GitHub run tree")
+        return trees
 
-    def delete_misora_runs(self, run_ids: tuple[str, ...], *, message: str) -> tuple[str | None, tuple[str, ...]]:
-        """Atomically delete validated ``Misora/<run_id>`` subtrees from main via Git Trees API."""
-        targets = {r for r in run_ids if RUN.fullmatch(r)}
+    def list_misora_runs(self, ref_sha: str | None = None) -> tuple[str, ...]:
+        return tuple(sorted(self.misora_run_trees(ref_sha or self.head_sha())))
+
+    def delete_misora_runs(self, run_ids: tuple[str, ...], *, message: str,
+                           expected_head_sha: str | None = None) -> tuple[str | None, tuple[str, ...]]:
+        # REST PATCH force=false only enforces fast-forward. A rewind can still
+        # satisfy it, so use GitHub's conditional commit for the final write.
+        head = self.head_sha()
+        if expected_head_sha is not None and head != expected_head_sha:
+            raise ValueError("Remote main changed. Preview again.")
+        trees = self.misora_run_trees(head)
+        targets = tuple(sorted(set(run_ids) & trees.keys()))
+        if expected_head_sha is not None and set(targets) != set(run_ids):
+            raise ValueError("Remote run selection changed")
         if not targets:
             return None, ()
-        for attempt in range(3):
-            head = self.head_sha("main")
-            root_tree_sha = self.commit_tree_sha(head)
-            root_rows, _ = self._tree_rows(root_tree_sha, recursive=False)
-            misora_row = next((r for r in root_rows if r.get("path") == _WEB_PREFIX and r.get("type") == "tree"), None)
-            if misora_row is None:
-                return None, ()
-            misora_rows, _ = self._tree_rows(misora_row["sha"], recursive=False)
-            removed = tuple(sorted(
-                r["path"] for r in misora_rows
-                if r.get("type") == "tree" and r.get("path") in targets
-            ))
-            if not removed:
-                return None, ()
-            kept_misora = [
-                {"path": r["path"], "mode": r["mode"], "type": r["type"], "sha": r["sha"]}
-                for r in misora_rows
-                if not (r.get("type") == "tree" and r.get("path") in targets)
-            ]
-            new_root_entries = []
-            for r in root_rows:
-                if r.get("path") == _WEB_PREFIX and r.get("type") == "tree":
-                    if kept_misora:
-                        new_misora = self.request("/git/trees", method="POST", data={"tree": kept_misora})
-                        new_root_entries.append({
-                            "path": _WEB_PREFIX, "mode": "040000", "type": "tree", "sha": new_misora["sha"],
-                        })
-                else:
-                    new_root_entries.append({
-                        "path": r["path"], "mode": r["mode"], "type": r["type"], "sha": r["sha"],
-                    })
-            new_root = self.request("/git/trees", method="POST", data={"tree": new_root_entries})
-            commit = self.request("/git/commits", method="POST", data={
-                "message": message,
-                "tree": new_root["sha"],
-                "parents": [head],
-            })
-            try:
-                self.request("/git/refs/heads/main", method="PATCH", data={
-                    "sha": commit["sha"],
-                    "force": False,
-                })
-                return commit["sha"], removed
-            except _GitHubAPIError as exc:
-                if exc.status in (409, 422) and attempt < 2:
+        deletes = []
+        for run in targets:
+            rows, truncated = self._tree_rows(trees[run], recursive=True)
+            if truncated or not rows:
+                raise ValueError("Cannot enumerate complete remote run")
+            for row in rows:
+                if row["type"] == "tree":
                     continue
-                raise
-        raise ValueError("GitHub API ref update failed after 3 attempts due to concurrent head changes")
+                rel = row["path"]
+                if (row["type"] != "blob" or "\\" in rel
+                        or any(part in ("", ".", "..") for part in rel.split("/"))):
+                    raise ValueError("Unsafe remote run entry")
+                deletes.append({"path": f"{_WEB_PREFIX}/{run}/{rel}"})
+        result = self.request("/graphql", method="POST", data={
+            "query": ("mutation($input:CreateCommitOnBranchInput!){"
+                      "createCommitOnBranch(input:$input){commit{oid}}}"),
+            "variables": {"input": {
+                "branch": {"repositoryNameWithOwner": self.slug, "refName": "main"},
+                "expectedHeadOid": head, "message": {"headline": message},
+                "fileChanges": {"deletions": deletes},
+            }},
+        })
+        if result.get("errors"):
+            raise ValueError("GitHub refused conditional reset. Preview again.")
+        try:
+            commit = result["data"]["createCommitOnBranch"]["commit"]["oid"]
+            if not _GIT_SHA_RE.fullmatch(commit):
+                raise ValueError("Invalid GitHub reset commit")
+        except (KeyError, TypeError) as exc:
+            raise ValueError("Unconfirmed GitHub reset. Preview again.") from exc
+        return commit, targets
 
     def list_tree_blobs(self, ref_sha: str, prefix: str) -> dict[str, tuple[str, int]]:
         """Walk only the targeted subtree under ``prefix`` — never calls root ``?recursive=1``."""
@@ -1221,7 +1221,7 @@ def _web_results(lib, run, names, *, blocked=None, remote_url_override: str | No
     main_sha = board.head_sha("main")
     main_blobs = board.list_tree_blobs(main_sha, prefix)
     branch_refs = board.worker_branch_refs(run)
-    hit_jobs: list[tuple[str, list[tuple[str, tuple[str, int]]], str]] = []
+    hit_jobs = []
     for unit, (folder, _) in folders.items():
         br_key = unit or "b01"
         br_blobs = (board.list_tree_blobs(branch_refs[br_key], folder + "/results")
@@ -1230,16 +1230,10 @@ def _web_results(lib, run, names, *, blocked=None, remote_url_override: str | No
             res_dir = folder + "/results"
             stem = name[:-5] if name.endswith(".json") else name
             cand_paths = (f"{res_dir}/{stem}.txt", f"{res_dir}/{stem}.json")
-            found = []
-            source = "main"
             for bmap, src in ((br_blobs, f"misora/{run}/{br_key}"), (main_blobs, "main")):
                 hits = [(p, bmap[p]) for p in cand_paths if p in bmap]
                 if hits:
-                    found = hits
-                    source = src
-                    break
-            if found:
-                hit_jobs.append((name, found, source))
+                    hit_jobs.append((name, hits, src))
 
     def _fetch_one(job):
         name, found, source = job
@@ -1267,41 +1261,58 @@ def _web_results(lib, run, names, *, blocked=None, remote_url_override: str | No
                 for res in pool.map(_fetch_one, hit_jobs):
                     bar.advance(1, detail=res[0])
                     fetched.append(res)
+    results = {}
+    comparisons = {}
     for name, data, source, err in fetched:
-        if err is not None:
-            print(name, "web hold", err)
+        results.setdefault(name, {})[source] = (data, err)
+    for name, hits in results.items():
+        try:
+            valid = {src: raw for src, (raw, err) in hits.items() if err is None}
+            if not valid:
+                raise ValueError(" | ".join(err for _, err in hits.values()))
+            source = next(iter(valid))
+            if len(valid) == 2 and not _same_reply(valid[source], valid["main"]):
+                branch = branch_refs[source.rsplit("/", 1)[1]]
+                if branch not in comparisons:
+                    try:
+                        comparison = board.request(f"/compare/{main_sha}...{branch}")
+                    except (OSError, ValueError):
+                        comparison = None
+                    comparisons[branch] = comparison.get("status") if isinstance(comparison, dict) else None
+                status = comparisons[branch]
+                if status in ("behind", "identical"):
+                    source = "main"
+                elif status != "ahead":
+                    raise ValueError("conflicting web results: unknown or diverged ancestry")
+            yield name, valid[source], source
+        except (OSError, ValueError) as exc:
+            print(name, "web hold", exc)
             if blocked is not None:
-                blocked[names[name]] = err
-            continue
-        yield name, data, source
+                blocked[names[name]] = str(exc)
 
 
-def _git_list_misora_runs(cache_dir: Path, base_ref: str) -> tuple[str, ...]:
-    proc = _git_process(
-        cache_dir, "ls-tree", "-d", "--name-only", base_ref, f"{_WEB_PREFIX}/",
-        timeout=30, allowed=(0, 128),
-    )
-    if proc.returncode != 0:
-        return ()
-    out = []
-    lead = f"{_WEB_PREFIX}/"
-    for line in proc.stdout.decode("utf-8", "replace").splitlines():
-        name = line[len(lead):] if line.startswith(lead) else line
-        name = name.strip("/")
+def _git_run_trees(cache_dir: Path, base: str) -> dict[str, str]:
+    rows = _git_process(cache_dir, "ls-tree", "-d", base, f"{_WEB_PREFIX}/").stdout
+    trees = {}
+    for line in rows.decode("utf-8").splitlines():
+        meta, path = line.split("\t", 1)
+        name = path.removeprefix(f"{_WEB_PREFIX}/")
         if RUN.fullmatch(name):
-            out.append(name)
-    return tuple(sorted(set(out)))
+            trees[name] = meta.split()[2]
+    return trees
 
 
-def list_remote_misora_runs(
-    slug: str | None,
-    *,
-    state_dir: Path | None = None,
-    remote_url: str | None = None,
-) -> tuple[str, ...]:
+def list_remote_misora_runs(slug: str | None, *, state_dir: Path | None = None,
+                            remote_url: str | None = None) -> tuple[str, ...]:
+    _, trees = inspect_remote_misora_runs(slug, state_dir=state_dir, remote_url=remote_url)
+    return tuple(sorted(trees))
+
+
+def inspect_remote_misora_runs(slug: str | None, *, state_dir: Path | None = None,
+                               remote_url: str | None = None) -> tuple[str | None, dict[str, str]]:
     """List RUN-formatted folders under ``Misora/`` on ``origin/main`` (read-only)."""
     if not slug or not _WEB_REPO_SLUG.fullmatch(slug.strip()):
-        return ()
+        return None, {}
     slug = slug.strip()
     if has_git_cli():
         url = remote_url or _managed_remote_url(slug)
@@ -1322,13 +1333,16 @@ def list_remote_misora_runs(
             if fetch_proc.returncode != 0:
                 detail = _redact_auth((fetch_proc.stderr or fetch_proc.stdout).decode("utf-8", "replace").strip())
                 if "couldn't find remote ref" in detail.lower():
-                    return ()
+                    return None, {}
                 raise ValueError(f"git fetch failed for {slug}: {detail}")
-            return _git_list_misora_runs(cache_dir, "refs/remotes/origin/main")
+            head = _git_process(cache_dir, "rev-parse", "--verify", "refs/remotes/origin/main").stdout.decode().strip()
+            return head, _git_run_trees(cache_dir, head)
         finally:
             if tmp_ctx is not None:
                 tmp_ctx.cleanup()
-    return GitHubBoard(slug).list_misora_runs()
+    board = GitHubBoard(slug)
+    head = board.head_sha()
+    return head, board.misora_run_trees(head)
 
 
 def prune_remote_misora_runs(
@@ -1336,6 +1350,7 @@ def prune_remote_misora_runs(
     *,
     runs: tuple[str, ...] | None = None,
     all_runs: bool = False,
+    expected_head_sha: str | None = None,
     state_dir: Path | None = None,
     remote_url: str | None = None,
 ) -> tuple[str | None, tuple[str, ...]]:
@@ -1355,7 +1370,7 @@ def prune_remote_misora_runs(
         if not targets:
             return None, ()
         msg = "Reset Story remote runs: " + (", ".join(targets[:4]) + ("..." if len(targets) > 4 else ""))
-        return board.delete_misora_runs(targets, message=msg)
+        return board.delete_misora_runs(targets, message=msg, expected_head_sha=expected_head_sha)
 
     url = remote_url or _managed_remote_url(slug)
     auth_args = _git_extra_auth_args()
@@ -1377,15 +1392,19 @@ def prune_remote_misora_runs(
             )
             if fetch_proc.returncode != 0:
                 detail = _redact_auth((fetch_proc.stderr or fetch_proc.stdout).decode("utf-8", "replace").strip())
-                if "couldn't find remote ref" in detail.lower():
+                if expected_head_sha is None and "couldn't find remote ref" in detail.lower():
                     return None, ()
                 raise ValueError(f"git fetch failed for {slug}: {detail}")
             rev = _git_process(cache_dir, "rev-parse", "--verify", "refs/remotes/origin/main",
                                timeout=15, allowed=(0, 128))
             if rev.returncode != 0:
-                return None, ()
+                raise ValueError("Cannot resolve remote main")
             base = rev.stdout.decode("utf-8", "replace").strip()
-            existing = set(_git_list_misora_runs(cache_dir, base))
+            if expected_head_sha is not None and base != expected_head_sha:
+                raise ValueError("Remote main changed. Preview again.")
+            existing = set(_git_run_trees(cache_dir, base))
+            if expected_head_sha is not None and not existing.issuperset(requested):
+                raise ValueError("Remote run selection changed")
             targets = tuple(sorted(existing if all_runs else (existing & set(requested))))
             if not targets:
                 return None, ()
@@ -1435,14 +1454,14 @@ def prune_remote_misora_runs(
                 f"{commit}:refs/heads/main",
                 label=f"Cleaning {len(targets)} old run(s) on GitHub ({slug})",
                 extra_args=auth_args,
-                timeout=180,
+                timeout=180, expected_head_sha=base,
             )
             if push_res.returncode == 0:
                 return commit, targets
             detail = _redact_auth((push_res.stderr or push_res.stdout).decode("utf-8", "replace").strip())
             last_err = detail or f"exit code {push_res.returncode}"
             if any(tok in last_err.lower() for tok in ("non-fast-forward", "fetch first", "[rejected]", "cannot lock ref")):
-                if attempt < 3:
+                if expected_head_sha is None and attempt < 3:
                     continue
             raise ValueError(f"git push failed for {slug}: {last_err}")
         raise ValueError(f"git push failed after 3 attempts due to concurrent main updates: {last_err}")

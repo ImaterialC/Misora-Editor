@@ -61,6 +61,8 @@ def parallel_map(
     thread_name_prefix: str = "misora-story",
 ) -> list[R]:
     """Run ``fn`` across ``items`` on a bounded ThreadPoolExecutor preserving input order."""
+    if cancel_event is not None and cancel_event.is_set():
+        raise KeyboardInterrupt
     seq = list(items)
     total = len(seq)
     if total == 0:
@@ -106,7 +108,7 @@ def parallel_map(
         nonlocal next_idx
         while next_idx < total and len(in_flight) < workers:
             if cancel_event is not None and cancel_event.is_set():
-                return
+                raise KeyboardInterrupt
             item = seq[next_idx]
             fut = pool.submit(fn, item)
             in_flight[fut] = (next_idx, item, time.monotonic())
@@ -144,6 +146,8 @@ def parallel_map(
                     if on_progress is not None:
                         on_progress(completed, total, item)
             _submit_more()
+        if completed < total:
+            raise KeyboardInterrupt
         return results
     except KeyboardInterrupt:
         aborted = True
@@ -171,6 +175,8 @@ def parallel_process_map(
     cancel_event: Any = None,
 ) -> list[R]:
     """Run CPU-bound tasks across real CPU cores via ProcessPoolExecutor with safe ThreadPool fallback."""
+    if cancel_event is not None and cancel_event.is_set():
+        raise KeyboardInterrupt
     seq = list(items)
     total = len(seq)
     if total == 0:
@@ -222,7 +228,7 @@ def parallel_process_map(
         nonlocal next_idx
         while next_idx < total and len(in_flight) < max_in_flight:
             if cancel_event is not None and cancel_event.is_set():
-                return
+                raise KeyboardInterrupt
             item = seq[next_idx]
             fut = pool.submit(worker_fn, item)
             in_flight[fut] = (next_idx, item, time.monotonic())
@@ -260,6 +266,8 @@ def parallel_process_map(
                     if on_progress is not None:
                         on_progress(completed, total, item)
             _submit_more()
+        if completed < total:
+            raise KeyboardInterrupt
         return results
     except KeyboardInterrupt:
         aborted = True

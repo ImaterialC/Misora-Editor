@@ -147,8 +147,8 @@ def verify(lib, ids, *, redownload=False):
                     if original:
                         if _target(lib, sid) != original:
                             raise _Suspect("CDN file changed during recovery")
-                        path, _ = original
-                        write_bytes_atomic(path, raw)
+                        path, prior = original
+                        write_bytes_atomic(path, raw, expected_dest_sha256=prior.sha256, must_exist=True)
                         if story_bundle._read_bundle_bytes_with_fingerprint(path)[1].sha256 != fp.sha256:
                             raise _Suspect("CDN replacement changed")
                 except _Suspect as exc:

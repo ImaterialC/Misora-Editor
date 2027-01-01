@@ -30,7 +30,7 @@ from .subtitle_io import open_bundle_subtitle
 
 BREAK = re.compile(r"(\\n|" + BREAK_RE.pattern + ")")
 META = {0: "title", 32: "subtitle", 1: "summary"}
-_PURE_PUNCT_RE = re.compile(r"^[…・ー―─\-!?！？。、♪☆♡★～〜\s()（）「」『』.,:;]+$")
+_PURE_PUNCT_RE = re.compile(r"^[…・―─\-!?！？。、♪☆♡★～〜\s()（）「」『』.,:;]+$")
 _PUNCT_MAP = str.maketrans({
     "！": "!",
     "？": "?",
@@ -291,13 +291,13 @@ def narrative_packet(assignment, addresses, state, *, include_box: bool = True):
     return packet
 
 
-_ADV_TABLES_CACHE: "OrderedDict[tuple[str, int], tuple[set[str], tuple[dict, dict]]]" = OrderedDict()
+_ADV_TABLES_CACHE: "OrderedDict[tuple[str, tuple[str, ...]], tuple[set[str], tuple[dict, dict]]]" = OrderedDict()
 _ADV_TABLES_LOCK = threading.Lock()
 
 
 def _cached_adv_tables(glossary, active_entries):
     protected_contexts = glossary.rules.get("guardrails", {}).get("protected_contexts", ())
-    key = (glossary.digest, len(active_entries))
+    key = (glossary.digest, tuple(e["id"] for e in active_entries))
     with _ADV_TABLES_LOCK:
         hit = _ADV_TABLES_CACHE.get(key)
         if hit is not None:

@@ -1,6 +1,7 @@
 """Shared path guards and atomic file publication for story tools."""
 from __future__ import annotations
 
+import hashlib
 import os
 from pathlib import Path
 import secrets
@@ -11,7 +12,7 @@ from typing import Any, List, Optional, Tuple, Union
 _FILE_ATTRIBUTE_REPARSE_POINT: int = 0x0400
 _WINDOWS_RESERVED_NAMES = frozenset(
     {
-        "CON",
+        "CON", "CONIN$", "CONOUT$", "CLOCK$",
         "PRN",
         "AUX",
         "NUL",
@@ -221,6 +222,7 @@ def publish_file_atomic(
     *,
     overwrite: bool = False,
     forbidden_samefile_path: Optional[Path] = None,
+    expected_dest_sha256: Optional[str] = None, must_exist: Optional[bool] = None,
 ) -> None:
     """Atomically publish `staged_path` (same filesystem) to `dest_path`.
 
@@ -230,6 +232,14 @@ def publish_file_atomic(
       not aliased/hardlinked to `forbidden_samefile_path`) and uses bounded-retry `os.replace()`.
     """
     assert_no_reparse_in_path(dest_path.parent, must_exist=True)
+    if expected_dest_sha256 is not None:
+        if must_exist is False:
+            raise StoryValidationError("Conflicting destination expectations")
+        must_exist = True
+    if must_exist is False:
+        overwrite = False
+    if must_exist and not overwrite:
+        raise StoryValidationError("Cannot require an existing destination for exclusive creation")
     if not overwrite:
         if os.name == "nt":
             try:
@@ -267,6 +277,8 @@ def publish_file_atomic(
     except OSError as exc:
         raise StoryIOError(f"Cannot inspect destination '{dest_path}': {exc}") from exc
 
+    if pre_st is None and must_exist:
+        raise StoryIOError(f"Expected destination disappeared: {dest_path}")
     if pre_st is not None:
         if is_reparse_or_symlink(pre_st):
             raise StoryValidationError(f"Refusing to overwrite symlink/reparse destination: '{dest_path}'")
@@ -299,6 +311,12 @@ def publish_file_atomic(
                         raise StoryIOError(
                             f"Destination '{dest_path}' changed concurrently before atomic replace."
                         )
+                if expected_dest_sha256 is not None and (
+                    cur_st.st_nlink != 1 or hashlib.sha256(dest_path.read_bytes()).hexdigest() != expected_dest_sha256
+                ):
+                    raise StoryIOError(f"Destination preimage changed: {dest_path}")
+            elif must_exist:
+                raise StoryIOError(f"Expected destination disappeared: {dest_path}")
             os.replace(staged_path, dest_path)
             fsync_directory_best_effort(dest_path.parent)
             return
@@ -312,7 +330,8 @@ def publish_file_atomic(
             time.sleep(0.05 * (2 ** attempt))
 
 
-def write_bytes_atomic(dest_path: Path, data: bytes, *, overwrite: bool = True) -> None:
+def write_bytes_atomic(dest_path: Path, data: bytes, *, overwrite: bool = True,
+                       expected_dest_sha256: Optional[str] = None, must_exist: Optional[bool] = None) -> None:
     """Write raw bytes to a same-directory temp file, fsync, and publish atomically."""
     ensure_safe_directory(dest_path.parent)
     assert_no_reparse_in_path(dest_path, must_exist=False)
@@ -325,7 +344,8 @@ def write_bytes_atomic(dest_path: Path, data: bytes, *, overwrite: bool = True) 
                 os.fsync(fh.fileno())
             except OSError:
                 pass
-        publish_file_atomic(tmp_path, dest_path, overwrite=overwrite)
+        publish_file_atomic(tmp_path, dest_path, overwrite=overwrite,
+                            expected_dest_sha256=expected_dest_sha256, must_exist=must_exist)
     finally:
         if tmp_path.exists():
             try:

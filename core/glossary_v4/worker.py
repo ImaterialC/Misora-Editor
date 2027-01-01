@@ -62,8 +62,10 @@ def _protected_spans_match(spans_re, source: str, restored: str) -> bool:
             stack.append((tag[0], m.end()))
     if stack:
         return False
+    if dst_ruby.count("[rub:]") > src_ruby.count("[rub:]"):
+        return False
     for m in _RUBY_OPEN_READING_RE.finditer(restored):
-        if not m.group(1).strip():
+        if not m.group(1).strip() and m[0] != "[rub:]":
             return False
     return True
 _ENGINE_CACHE: "OrderedDict[tuple[str, str], tuple[GlossaryPlaceholderEngine, dict, dict, dict]]" = OrderedDict()

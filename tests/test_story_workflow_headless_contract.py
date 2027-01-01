@@ -139,9 +139,22 @@ def _git(cwd: Path, *args: str) -> str:
 class StoryFilesAndBundleSafetyTests(unittest.TestCase):
     def test_relative_path_rejects_traversal_and_reserved_names(self) -> None:
         self.assertEqual(story_files.validate_safe_relative_path("Auto/Misora"), "Auto/Misora")
-        for bad in ("", "../x", "a/../b", "/abs", "a\\", "C:x", "CON", "a/NUL.txt", "a "):
+        for bad in ("", "../x", "a/../b", "/abs", "a\\", "C:x", "CON", "CONIN$", "conout$.txt", "CLOCK$", "a/NUL.txt", "a "):
             with self.subTest(bad=bad), self.assertRaises(story_files.StoryValidationError):
                 story_files.validate_safe_relative_path(bad)
+
+    def test_atomic_preimage_refuses_replacement_disappearance_and_new_collision(self):
+        with tempfile.TemporaryDirectory() as td:
+            target = Path(td) / "bundle"
+            target.write_bytes(b"other")
+            for expected in ({"expected_dest_sha256": _sha256(b"prior")}, {"must_exist": False}):
+                with self.assertRaises(story_files.StoryError):
+                    story_files.write_bytes_atomic(target, b"new", **expected)
+                self.assertEqual(target.read_bytes(), b"other")
+            target.unlink()
+            with self.assertRaises(story_files.StoryError):
+                story_files.write_bytes_atomic(target, b"new", must_exist=True)
+            self.assertFalse(target.exists())
 
     def test_reparse_guard_rejects_symlink_or_reparse_attribute(self) -> None:
         with tempfile.TemporaryDirectory() as td:
@@ -1100,6 +1113,27 @@ class StoryHoldRecoveryTests(unittest.TestCase):
                 with story_packet.opened(source, ADV, "5209000"):
                     self.fail("ambiguous selection")
 
+    def test_multichunk_rollback_restores_live_aliases(self):
+        from core import continuation_box
+
+        doc = _make_doc([(6, ["A", "original"])])
+        record, box = doc.records[0], doc.boxes[0]
+        args = record.args
+        insert = continuation_box.insert_continuation_box
+
+        def fail_second(doc, index):
+            if index:
+                raise ValueError("second chunk")
+            return insert(doc, index)
+
+        with mock.patch.object(continuation_box, "insert_continuation_box", side_effect=fail_second):
+            with self.assertRaisesRegex(ValueError, "second chunk"):
+                story_apply._split_box(doc, 0, ["one", "two", "three"])
+        self.assertEqual(doc.records, [record])
+        self.assertIs(doc.boxes[0], box)
+        self.assertIs(record.args, args)
+        self.assertEqual(args, ["A", "original"])
+
     def test_auto_insert_box_pa04_split_roundtrip_registry_and_hazard_skip(self):
         from core import continuation_box
 
@@ -1148,6 +1182,28 @@ class StoryHoldRecoveryTests(unittest.TestCase):
         installed_path = out_dir / "storydata_5209001.unity3d"
         self.assertTrue(installed_path.is_file())
         self.assertTrue(registry.is_file())
+
+        pending = story_worker.read(journal) | {"state": "pending"}
+        self.assertEqual(len(pending["pa04"]["boxes"]), 2)
+        registry.unlink()
+        for _ in range(2):  # crash before merge, then after merge but before final receipt
+            story_worker.save(journal, pending)
+            status, _ = story_apply.reconcile_pending_receipt(
+                "5209001", out_dir, journal, registry_path=registry,
+                expected_run=pending["run"], expected_source_sha=binding["sha"])
+            self.assertEqual(status, "promoted")
+            self.assertEqual(story_worker.read(journal)["state"], "installed")
+        changed = story_worker.read(registry)
+        changed["entries"][pending["sha"]]["boxes"][0]["speaker"] = "conflict"
+        story_worker.save(journal, pending)
+        prior = registry.read_bytes()
+        story_worker.save(registry, changed)
+        with self.assertRaisesRegex(ValueError, "conflicting PA-04"):
+            story_apply.reconcile_pending_receipt("5209001", out_dir, journal, registry_path=registry)
+        self.assertEqual(story_worker.read(journal), pending)
+        self.assertEqual(story_worker.read(registry), changed)
+        registry.write_bytes(prior)
+        story_apply.reconcile_pending_receipt("5209001", out_dir, journal, registry_path=registry)
 
         with story_packet.opened(installed_path, ADV, "5209001") as reopened:
             # Originally 4 dialogue boxes -> Box #1 (+1) and Box #4 (+1) split, Box #2 (choice#91 hazard) skipped -> 6 boxes total
@@ -1814,6 +1870,9 @@ class StoryReceiptDurabilityTests(unittest.TestCase):
 
             story_worker.save(journal, {"sha": _sha256(payload), "file": ADV.filename(sid), "state": "installed"})
             self.assertEqual(story_apply.inspect_receipt(sid, output, journal)[0], "installed")
+            with self.assertRaises(ValueError):
+                story_apply.undo(sid, output, journal, expected_run=run)
+            self.assertEqual(dest.read_bytes(), payload)
 
             story_worker.save(journal, self._receipt(sid, ADV, payload, state="pending", run=run))
             original = story_apply.assert_no_reparse_in_path
@@ -2015,8 +2074,10 @@ class StoryResetTests(unittest.TestCase):
         orphan = self.output / "old/1000002.unity3d"
         orphan.parent.mkdir()
         orphan.touch()
+        hidden = self.output / ".manual.unity3d"
+        hidden.touch()
         plan = story_reset.preview_reset(self.paths, "installed")
-        self.assertEqual(set(plan.paths), {orphan, *(dest for dest, _ in entries)})
+        self.assertEqual(set(plan.paths), {orphan.parent, orphan, *(dest for dest, _ in entries)})
         self.assertEqual(story_worker.read(entries[1][1])["state"], "pending")
         with mock.patch.object(story_apply, "undo", wraps=story_apply.undo) as undo:
             story_reset.execute_reset(self.paths, plan)
@@ -2024,8 +2085,26 @@ class StoryResetTests(unittest.TestCase):
         for dest, journal in entries:
             self.assertFalse(dest.exists())
             self.assertEqual(story_worker.read(journal)["state"], "undone")
-        self.assertFalse(orphan.exists())
+        self.assertTrue(hidden.exists())
+        self.assertFalse(orphan.parent.exists())
         self.assertFalse(story_reset.preview_reset(self.paths, "installed").paths)
+
+    def test_reset_binds_remote_head_tree_and_empty_selection_before_local_undo(self):
+        dest, journal = self._install(self.first)
+        paths = replace(self.paths, web_repo="owner/repo")
+        with (mock.patch.object(story_reset.story_web, "inspect_remote_misora_runs") as inspect,
+              mock.patch.object(story_reset.story_web, "prune_remote_misora_runs") as prune):
+            inspect.return_value = ("a" * 40, {self.first: "b" * 40})
+            plan = story_reset.preview_reset(paths, "all")
+            for head, tree in (("c", "b"), ("a", "d")):
+                inspect.return_value = (head * 40, {self.first: tree * 40})
+                with self.assertRaisesRegex(ValueError, "targets changed"):
+                    story_reset.execute_reset(paths, plan)
+                self.assertTrue(dest.exists() and journal.exists())
+            inspect.return_value = ("e" * 40, {})
+            story_reset.execute_reset(paths, story_reset.preview_reset(paths, "all"))
+            prune.assert_not_called()
+            self.assertFalse(dest.exists())
 
     def test_edited_install_never_falls_through_to_unreceipted_cleanup(self):
         edited, journal = self._install(self.first)
@@ -2518,6 +2597,14 @@ class StoryPhase2WorkflowTests(unittest.TestCase):
         from core.glossary_v4.masking import PROTECTED_SPAN_RE
         from core.glossary_v4.worker import _protected_spans_match
 
+        for src, dst in (("[rub:]職業[/rub]", "[rub:]Class[/rub]"),
+                         ("参照 https://example.com/ミラ", "See https://example.com/ミラ")):
+            self.assertIsNone(story_worker.check_line(src, dst))
+            self.assertTrue(_protected_spans_match(PROTECTED_SPAN_RE, src, dst))
+        src, dst = "[rub:ジョブ]職業[/rub]", "[rub:]Class[/rub]"
+        self.assertEqual(story_worker.check_line(src, dst), "tags/variables")
+        self.assertFalse(_protected_spans_match(PROTECTED_SPAN_RE, src, dst))
+
         # Pure gasp/pause and token+particle fragments must pass Gate-1.
         self.assertIsNone(story_worker.check_line("……っ！", "...!"))
         self.assertIsNone(story_worker.check_line("っ！！", "!!"))
@@ -2547,6 +2634,27 @@ class StoryPhase2WorkflowTests(unittest.TestCase):
         self.assertFalse(_protected_spans_match(PROTECTED_SPAN_RE, "職業", "[rub:Job]Class[/rub]"))
         self.assertEqual(story_worker.check_line("[rub:ジョブ]職業[/rub]", "[rub:謎]Class[/rub]"), "tags/variables")
         self.assertEqual(story_worker.check_line("[rub:ジョブ]職業[/rub]", "[rub:Job]Class"), "tags/variables")
+
+    def test_api_collect_compares_both_replies_and_blocks_divergence(self):
+        from core import story_web
+
+        run = "20261230-aaaaaaaaaa"
+        prefix = f"Misora/{run}/0123456789"
+        lib = mock.Mock()
+        lib.current.return_value = {"exchange": prefix, "bindings": {"1000001": {}}}
+        with (mock.patch.object(story_web, "_select_transport", return_value=("api", "owner/repo")),
+              mock.patch.object(story_web, "GitHubBoard") as factory):
+            board = factory.return_value
+            board.head_sha.return_value = "a" * 40
+            board.worker_branch_refs.return_value = {"b01": "b" * 40}
+            board.list_tree_blobs.side_effect = lambda ref, _: {f"{prefix}/results/x.json": (ref, 99)}
+            board.read_blob.side_effect = lambda sha, _: story_worker.encode({"version": 4, "lines": {"1": sha}})
+            for status, want in (("behind", "main"), ("ahead", f"misora/{run}/b01"), ("diverged", None)):
+                board.request.return_value = {"status": status}
+                blocked = {}
+                hits = list(story_web._web_results(lib, run, {"x.json": "1000001"}, blocked=blocked))
+                self.assertEqual([h[2] for h in hits], [want] if want else [])
+                self.assertEqual(bool(blocked), want is None)
 
     def test_remote_misora_prune_and_reset_all_integration(self) -> None:
         from core import story_web
@@ -2581,6 +2689,9 @@ class StoryPhase2WorkflowTests(unittest.TestCase):
             found = story_web.list_remote_misora_runs("owner/repo", remote_url=str(remote))
             self.assertEqual(found, ("20261230-aaaaaaaaaa", "20261230-bbbbbbbbbb"))
 
+            head, trees = story_web.inspect_remote_misora_runs("owner/repo", remote_url=str(remote))
+            self.assertEqual(head, git(work, "rev-parse", "HEAD"))
+            self.assertEqual(tuple(sorted(trees)), found)
             sha1, removed1 = story_web.prune_remote_misora_runs(
                 "owner/repo", runs=("20261230-aaaaaaaaaa",), remote_url=str(remote),
             )
@@ -2591,6 +2702,9 @@ class StoryPhase2WorkflowTests(unittest.TestCase):
                 ("20261230-bbbbbbbbbb",),
             )
 
+            with self.assertRaisesRegex(ValueError, "Remote main changed"):
+                story_web.prune_remote_misora_runs(
+                    "owner/repo", runs=found[1:], remote_url=str(remote), expected_head_sha=head)
             sha2, removed2 = story_web.prune_remote_misora_runs(
                 "owner/repo", all_runs=True, remote_url=str(remote),
             )

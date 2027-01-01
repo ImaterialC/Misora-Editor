@@ -1304,7 +1304,7 @@ def _classify_dry_run_error(exc_text: str) -> str:
 
 def _collect_dry_run(lib, run, glossary, record, names, archives, automatic, archive):
     """Read-only inspection across local, ZIP, and Web returns without writing or installing."""
-    candidates: dict[str, tuple[str, bytes, bool]] = {}
+    candidates: dict[str, list[tuple[str, bytes, bool]]] = {}
     blocked: dict[str, str] = {}
     for sid, binding in record["bindings"].items():
         if not binding or "hold" in binding or sid in lib.installed:
@@ -1312,7 +1312,7 @@ def _collect_dry_run(lib, run, glossary, record, names, archives, automatic, arc
         path = lib._reply(run, sid)
         if path.exists():
             try:
-                candidates[sid] = ("local", path.read_bytes(), False)
+                candidates[sid] = [("local", path.read_bytes(), False)]
             except OSError as exc:
                 blocked[sid] = str(exc)
 
@@ -1326,21 +1326,20 @@ def _collect_dry_run(lib, run, glossary, record, names, archives, automatic, arc
             continue
         for name, (data, checkpoint) in inputs.items():
             sid = names[name]
-            if sid not in candidates:
-                candidates[sid] = (f"zip:{path.name}", data, checkpoint)
+            candidates.setdefault(sid, []).append((f"zip:{path.name}", data, checkpoint))
 
     if record.get("exchange") and (record.get("via") == "hybrid" or archive is None):
         try:
             for name, data, ref in lib._web_results(run, names, blocked=blocked):
                 sid = names[name]
-                if sid not in candidates:
-                    candidates[sid] = (f"web:{ref}", data, False)
+                candidates.setdefault(sid, []).append((f"web:{ref}", data, False))
         except (ValueError, OSError, StoryError) as exc:
             if record.get("via") != "hybrid":
                 raise
             print("Web unavailable during dry-run, continuing local inspection:", exc)
 
     buckets: dict[str, list[tuple[str, str]]] = {
+        "conflict": [],
         "already_installed": [],
         "clean": [],
         "format_error": [],
@@ -1358,38 +1357,52 @@ def _collect_dry_run(lib, run, glossary, record, names, archives, automatic, arc
         if not binding or "hold" in binding:
             buckets["held"].append((sid, (binding or {}).get("hold", "extraction hold")))
             continue
+        if sid in blocked:
+            reason = blocked[sid]
+            kind = "conflict" if "conflict" in reason.lower() else _classify_dry_run_error(reason)
+            buckets[kind].append((sid, reason))
+            continue
         if sid not in candidates:
-            if sid in blocked:
-                kind = _classify_dry_run_error(blocked[sid])
-                buckets[kind].append((sid, blocked[sid]))
-            else:
-                buckets["missing"].append((sid, ""))
+            buckets["missing"].append((sid, ""))
             continue
-        source_label, data, is_ckpt = candidates[sid]
-        if is_ckpt:
-            buckets["audit_qc_failed"].append((sid, f"{source_label}: partial checkpoint with isolations"))
-            continue
-        try:
-            answer = worker.decode_episode_reply(data)
-        except (ValueError, UnicodeError) as exc:
-            buckets["format_error"].append((sid, f"{source_label}: {exc}"))
-            continue
-        if "hold" in answer and not data.removeprefix(b"\xef\xbb\xbf").lstrip().startswith(b"{"):
-            buckets["held"].append((sid, f"{source_label}: {len(answer['hold'])} held slot(s)"))
-            continue
-        try:
-            _, _, report = lib.review(run, sid, glossary, answer)
+        # Import order matters. A defective return may be superseded, a completed one may not.
+        completed = None
+        flag_cnt = 0
+        for label, data, checkpoint in candidates[sid]:
+            if completed is not None:
+                try:
+                    if not checkpoint and _same_reply(completed, data):
+                        continue
+                except ValueError:
+                    pass
+                kind, note = "conflict", f"{note} vs {label}"
+                break
+            if checkpoint:
+                kind, note = "audit_qc_failed", f"{label}: partial checkpoint with isolations"
+                continue
+            try:
+                answer = worker.decode_episode_reply(data)
+            except ValueError as exc:
+                kind, note = "format_error", f"{label}: {exc}"
+                continue
+            if "hold" in answer and not data.removeprefix(b"\xef\xbb\xbf").lstrip().startswith(b"{"):
+                kind, note = "held", f"{label}: {len(answer['hold'])} held slot(s)"
+                continue
+            try:
+                _, _, report = lib.review(run, sid, glossary, answer)
+            except ValueError as exc:
+                kind, note = _classify_dry_run_error(str(exc)), f"{label}: {exc}"
+                continue
+            completed = data
             flag_cnt = sum(len(v) for v in report.get("flags", {}).values())
+            kind, note = "clean", label + (f" ({flag_cnt} flags)" if flag_cnt else "")
+        buckets[kind].append((sid, note))
+        if kind == "clean":
             total_flags += flag_cnt
-            note = f"{source_label}" + (f" ({flag_cnt} flags)" if flag_cnt else "")
-            buckets["clean"].append((sid, note))
-        except ValueError as exc:
-            msg = str(exc)
-            kind = _classify_dry_run_error(msg)
-            buckets[kind].append((sid, f"{source_label}: {msg}"))
 
     summary = [
         f"clean {len(buckets['clean'])}",
+        f"conflict {len(buckets['conflict'])}",
         f"already_installed {len(buckets['already_installed'])}",
         f"shift_detected {len(buckets['shift_detected'])}",
         f"format_error {len(buckets['format_error'])}",
@@ -1399,7 +1412,7 @@ def _collect_dry_run(lib, run, glossary, record, names, archives, automatic, arc
         f"review_flags {total_flags}",
     ]
     print(f"[DRY-RUN] {run} | " + " | ".join(summary))
-    for label in ("shift_detected", "format_error", "audit_qc_failed", "held"):
+    for label in ("conflict", "shift_detected", "format_error", "audit_qc_failed", "held"):
         rows = buckets[label]
         if not rows:
             continue
@@ -1414,7 +1427,7 @@ def _collect_dry_run(lib, run, glossary, record, names, archives, automatic, arc
         print(f"  clean ready ({len(buckets['clean'])}): {preview}{more}")
     print("Dry run complete. No files were installed or modified.")
     unresolved = (
-        len(buckets["shift_detected"]) + len(buckets["format_error"])
+        len(buckets["conflict"]) + len(buckets["shift_detected"]) + len(buckets["format_error"])
         + len(buckets["audit_qc_failed"]) + len(buckets["held"]) + len(buckets["missing"])
     )
     return 0 if unresolved == 0 else 2

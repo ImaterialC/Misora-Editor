@@ -115,7 +115,9 @@ def validate_output_subdir(raw: str) -> str:
             "output_subdir must be a non-empty subfolder inside RedirectedResources/ "
             "(flat root '.' is disallowed so Misora output stays below Manual/Global)"
         )
-    clean = validate_safe_relative_path(normalized, field_name="output_subdir")
+    if normalized.startswith("/") or ":" in normalized:
+        raise ValueError("output_subdir must be a relative folder")
+    clean = validate_safe_relative_path(re.sub(r"/+", "/", normalized), field_name="output_subdir")
     for seg in clean.split("/"):
         if seg.startswith("."):
             raise ValueError(f"output_subdir cannot contain dot-prefixed segment: {seg!r}")

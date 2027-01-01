@@ -1,5 +1,7 @@
 """Local-only installation transactions. No code or paths from returned jobs."""
+import json
 import os
+import time
 import re
 import shutil
 import stat
@@ -18,9 +20,10 @@ from .story_files import (
     ensure_safe_directory,
     fsync_directory_best_effort,
     publish_file_atomic,
+    write_bytes_atomic,
 )
 from .story_packet import identity, opened
-from .story_worker import digest, read, save
+from .story_worker import digest, read, save, unique
 from .subtitle_doc import capture_subtitle_snapshot
 from .subtitle_io import save_bundle_subtitle
 
@@ -131,29 +134,27 @@ def apply_auto_insert_boxes(doc, modified_uids=None, *, max_lines: int = 3) -> i
 
     inserted_total = 0
     for box_idx, chunks in sorted(candidates, key=lambda pair: pair[0], reverse=True):
-        # Capture per-box rollback snapshot so any unexpected PA-04 guard error skips cleanly.
-        orig_records = list(doc.records)
-        orig_removed = set(doc.removed_records)
-        src_rec = doc.boxes[box_idx].segs[0].record
-        orig_args = list(src_rec.args)
         try:
-            text_arg_idx = 1 if src_rec.cmd_name == "print" else 0
-            src_rec.args[text_arg_idx] = chunks[0].replace("\n", doc.break_char)
-            prev_idx = box_idx
-            for chunk in chunks[1:]:
-                new_idx = continuation_box.insert_continuation_box(doc, prev_idx)
-                new_rec = doc.boxes[new_idx].segs[0].record
-                new_arg_idx = 1 if new_rec.cmd_name == "print" else 0
-                new_rec.args[new_arg_idx] = chunk.replace("\n", doc.break_char)
-                prev_idx = new_idx
-            doc._rebuild_boxes()
-            inserted_total += len(chunks) - 1
+            _split_box(doc, box_idx, chunks)
         except (ValueError, IndexError, RuntimeError):
-            src_rec.args[:] = orig_args
-            doc.records = orig_records
-            doc.removed_records = orig_removed
-            doc._rebuild_boxes()
+            continue
+        inserted_total += len(chunks) - 1
     return inserted_total
+
+
+@continuation_box._atomic_structure
+def _split_box(doc, box_idx, chunks):
+    src_rec = doc.boxes[box_idx].segs[0].record
+    text_arg_idx = 1 if src_rec.cmd_name == "print" else 0
+    src_rec.args[text_arg_idx] = chunks[0].replace("\n", doc.break_char)
+    prev_idx = box_idx
+    for chunk in chunks[1:]:
+        new_idx = continuation_box.insert_continuation_box(doc, prev_idx)
+        new_rec = doc.boxes[new_idx].segs[0].record
+        new_arg_idx = 1 if new_rec.cmd_name == "print" else 0
+        new_rec.args[new_arg_idx] = chunk.replace("\n", doc.break_char)
+        prev_idx = new_idx
+    doc._rebuild_boxes()
 
 
 def patch_rows(loaded, family, addresses, restored):
@@ -216,6 +217,7 @@ def rebuild(source, scratch, binding, addresses, restored, wrap, *, sid=None,
             diagnostics = None
             layout = [(b.kind, len(b.segs)) for b in doc.boxes]
             modified_uids = inject(doc, addresses, restored, wrap)
+            artificial_rec_indices = synth_breaker_indices = frozenset()
             inserted_boxes = 0
             if auto_insert_box:
                 inserted_boxes = apply_auto_insert_boxes(doc, modified_uids, max_lines=3)
@@ -290,24 +292,97 @@ def install(sid, source, output, binding, addresses, restored, wrap, journal, oc
                    "sid": str(sid), "source_sha": binding["sha"]}
         if run_id is not None:
             receipt["run"] = str(run_id)
-        save(journal, receipt)
-        try:
-            publish_file_atomic(scratch, dest, overwrite=False)
-        except StoryValidationError as exc:
-            if isinstance(exc.__cause__, FileExistsError):
-                save(journal, receipt | {"state": "blocked"})
-            raise
-        if not _matches_output(assert_no_reparse_in_path(dest, must_exist=True), receipt):
-            raise ValueError("installation changed")
         if continuation_doc is not None:
-            reg_path = assert_no_reparse_in_path(
-                Path(registry_path) if registry_path is not None else default_artificial_box_registry(),
-                must_exist=False,
-            )
-            continuation_box.save_artificial_box_registry_entry(
-                reg_path, final_sha, continuation_doc, source_path=str(dest), is_bundle=True,
-            )
-        save(journal, receipt | {"state": "installed"})
+            boxes, breakers = continuation_box.build_artificial_box_descriptors(continuation_doc, is_bundle=True)
+            receipt["pa04"] = {"boxes": boxes, "synth_breakers": breakers}
+        publish_install(scratch, dest, journal, receipt, registry_path=registry_path)
+
+
+def publish_install(scratch, dest, journal, receipt, *, registry_path=None):
+    """Both publishers run under the workflow lock. Never replace unresolved intent."""
+    sid = receipt["sid"]
+    run, source = receipt.get("run"), receipt["source_sha"]
+    if _receipt_destination(sid, dest.parent, receipt, run, source) != dest:
+        raise ValueError("unexpected installation destination")
+    status, _ = reconcile_pending_receipt(sid, dest.parent, journal, expected_run=run,
+                                          expected_source_sha=source, registry_path=registry_path)
+    if status not in ("missing", "cleared_unpublished"):
+        raise ValueError(f"existing installation receipt: {status}")
+    save(journal, receipt)
+    try:
+        publish_file_atomic(scratch, dest, overwrite=False)
+    except StoryValidationError as exc:
+        if isinstance(exc.__cause__, FileExistsError):
+            save(journal, receipt | {"state": "blocked"})
+        raise
+    _finish_install(dest, journal, receipt, registry_path)
+
+
+def _finish_install(dest, journal, receipt, registry_path):
+    if not _matches_output(assert_no_reparse_in_path(dest, must_exist=True), receipt):
+        raise ValueError("installation changed")
+    if "pa04" in receipt:
+        path = assert_no_reparse_in_path(Path(registry_path or default_artificial_box_registry()))
+        _merge_pa04(path, dest, receipt["sha"], receipt["pa04"])
+        if not _matches_output(dest, receipt):
+            raise ValueError("installation changed during registry update")
+    save(journal, receipt | {"state": "installed"})
+
+
+def _merge_pa04(path, dest, sha, intent):
+    # Desktop's tolerant loader would turn a corrupt registry into an empty one.
+    schema = continuation_box.ARTIFICIAL_BOX_REGISTRY_SCHEMA
+    try:
+        raw = path.read_bytes()
+    except FileNotFoundError:
+        raw = None
+    data = (json.loads(raw, object_pairs_hook=unique) if raw is not None
+            else {"schema_version": schema, "entries": {}})
+    if (not isinstance(data, dict) or data.get("schema_version") != schema
+            or not isinstance(data.get("entries"), dict)):
+        raise ValueError("invalid PA-04 registry")
+    entries = data["entries"]
+    if sha not in entries:
+        entries[sha] = dict(intent, is_bundle=True, source_path=str(dest), updated_at=time.time())
+        ensure_safe_directory(path.parent)
+        write_bytes_atomic(path, (json.dumps(data, ensure_ascii=False, indent=2) + "\n").encode(),
+                           expected_dest_sha256=digest(raw) if raw is not None else None,
+                           must_exist=raw is not None)
+    verified = json.loads(path.read_bytes(), object_pairs_hook=unique)
+    entry = verified["entries"][sha]
+    if (not isinstance(entry, dict) or entry.get("is_bundle") is not True
+            or any(entry.get(k) != v for k, v in intent.items())):
+        raise ValueError("conflicting PA-04 registry entry")
+
+
+def _validate_pa04(intent):
+    def index(value):
+        return type(value) is int and value >= 0
+
+    if (not isinstance(intent, dict) or set(intent) != {"boxes", "synth_breakers"}
+            or not isinstance(intent["boxes"], list) or not intent["boxes"]
+            or not isinstance(intent["synth_breakers"], list)):
+        raise ValueError("invalid PA-04 intent")
+    boxes, records = set(), set()
+    for box in intent["boxes"]:
+        if (not isinstance(box, dict) or set(box) != {
+                "box_idx", "parent_box_idx", "record_idx", "kind", "speaker", "text_sha256", "extra_args"}
+                or not index(box["box_idx"]) or box["box_idx"] in boxes
+                or not index(box["parent_box_idx"]) or box["parent_box_idx"] != box["box_idx"] - 1
+                or not index(box["record_idx"]) or box["record_idx"] in records
+                or box["kind"] not in ("print", "tag") or not isinstance(box["speaker"], str)
+                or not isinstance(box["text_sha256"], str) or not _SHA.fullmatch(box["text_sha256"])
+                or not isinstance(box["extra_args"], list)
+                or not all(isinstance(a, str) for a in box["extra_args"])):
+            raise ValueError("invalid PA-04 box")
+        boxes.add(box["box_idx"])
+        records.add(box["record_idx"])
+    for item in intent["synth_breakers"]:
+        if (not isinstance(item, dict) or set(item) != {"record_idx", "owner_box_idx"}
+                or not index(item["record_idx"]) or item["record_idx"] in records
+                or not index(item["owner_box_idx"]) or item["owner_box_idx"] not in boxes):
+            raise ValueError("invalid PA-04 breaker")
+        records.add(item["record_idx"])
 
 
 _SHA = re.compile(r"[0-9a-fA-F]{64}")
@@ -319,12 +394,18 @@ def _receipt_destination(sid, output, receipt, expected_run, expected_source_sha
                          require_provenance: bool = False):
     leaf = family_for(sid).filename(sid)
     if (not isinstance(receipt, dict)
-            or set(receipt) not in (_LEGACY_KEYS, _BOUND_KEYS, _BOUND_KEYS | {"run"})
+            or set(receipt) not in (_LEGACY_KEYS, _BOUND_KEYS, _BOUND_KEYS | {"run"},
+                                    _BOUND_KEYS | {"pa04"}, _BOUND_KEYS | {"run", "pa04"})
             or receipt["file"] != leaf or not isinstance(receipt["sha"], str)
             or not _SHA.fullmatch(receipt["sha"])
             or receipt["state"] not in ("pending", "installed", "undone", "blocked", "undo_pending")):
         raise ValueError("invalid receipt or output filename")
-    if require_provenance and ("sid" not in receipt or (expected_run is not None and "run" not in receipt)):
+    if "pa04" in receipt:
+        if family_for(sid) is not ADV:
+            raise ValueError("unexpected PA-04 intent")
+        _validate_pa04(receipt["pa04"])
+    scoped = require_provenance or expected_run is not None or expected_source_sha is not None
+    if scoped and ("sid" not in receipt or (expected_run is not None and "run" not in receipt)):
         raise ValueError("missing receipt provenance")
     if "sid" in receipt:
         source = receipt["source_sha"]
@@ -387,11 +468,11 @@ def inspect_receipt(sid, output, journal, *, expected_run=None, expected_source_
 
 
 def reconcile_pending_receipt(sid, output, journal, *, expected_run=None, expected_source_sha=None,
-                              for_undo=False):
+                              for_undo=False, registry_path=None):
     """Recover interrupted publish or undo under the caller's workflow lock."""
     status, dest, _, receipt = _inspect(sid, output, journal, expected_run, expected_source_sha)
     if status == "recoverable_promote" or (status == "recoverable_undo" and not for_undo):
-        save(journal, receipt | {"state": "installed"})
+        _finish_install(dest, journal, receipt, registry_path)
         return "promoted", dest
     if status == "recoverable_undo":
         dest.unlink()

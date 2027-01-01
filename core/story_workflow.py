@@ -1339,18 +1339,10 @@ class Library:
                         journal = self.receipt(run, sid)
                         receipt = {"sha": scratch_sha, "file": dest.name, "state": "pending",
                                    "sid": str(sid), "source_sha": binding["sha"], "run": str(run)}
-                        worker.save(journal, receipt)
-                        try:
-                            story_apply.publish_file_atomic(scratch, dest, overwrite=False)
-                        except story_apply.StoryValidationError as exc:
-                            if isinstance(exc.__cause__, FileExistsError):
-                                worker.save(journal, receipt | {"state": "blocked"})
-                            raise
-                        if not story_apply._matches_output(assert_no_reparse_in_path(dest, must_exist=True), receipt):
-                            raise ValueError("installation changed")
                         if temp_reg_str:
-                            _merge_temp_pa04_registry(Path(temp_reg_str), scratch_sha)
-                        worker.save(journal, receipt | {"state": "installed"})
+                            entry = worker.read(Path(temp_reg_str))["entries"][scratch_sha]
+                            receipt["pa04"] = {key: entry[key] for key in ("boxes", "synth_breakers")}
+                        story_apply.publish_install(scratch, dest, journal, receipt)
                         self._resolve_case(sid, run)
                         counts["installed"] += 1
                     except Exception as exc:  # noqa: BLE001
@@ -1554,30 +1546,6 @@ class Library:
         if action == "clear":
             _prune_backups(self.jobs / run, keep=0)
         return int(bool(failed))
-
-
-def _merge_temp_pa04_registry(temp_reg: Path, file_sha: str) -> None:
-    """Merge a worker-generated PA-04 registry entry into the main misora_artificial_boxes.json."""
-    from . import continuation_box
-    if not temp_reg.is_file():
-        return
-    src = continuation_box._load_registry_payload(temp_reg)
-    entry = src.get("entries", {}).get(file_sha)
-    if not isinstance(entry, dict):
-        return
-    reg_path = assert_no_reparse_in_path(story_apply.default_artificial_box_registry(), must_exist=False)
-    dst = continuation_box._load_registry_payload(reg_path)
-    entries = dst["entries"]
-    entries[file_sha] = entry
-    if len(entries) > continuation_box.MAX_ARTIFICIAL_BOX_REGISTRY_ENTRIES:
-        ordered = sorted(
-            entries.items(),
-            key=lambda kv: float(kv[1].get("updated_at", 0.0)) if isinstance(kv[1], dict) else 0.0,
-        )
-        for old_key, _ in ordered[:len(ordered) - continuation_box.MAX_ARTIFICIAL_BOX_REGISTRY_ENTRIES]:
-            entries.pop(old_key, None)
-    reg_path.parent.mkdir(parents=True, exist_ok=True)
-    write_bytes_atomic(reg_path, (json.dumps(dst, indent=2, ensure_ascii=False) + "\n").encode("utf-8"), overwrite=True)
 
 
 def sum_counts(groups):

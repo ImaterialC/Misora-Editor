@@ -5,6 +5,7 @@ Pure Python standard library only (Rule 22: no tkinter, no UnityPy, no remote sc
 from __future__ import annotations
 
 import json
+import re
 import os
 import secrets
 import subprocess
@@ -96,12 +97,10 @@ def render_unified(views, *, active_run: str | None = None, live_config: dict[st
         "active_run": active_run or (runs[0]["run"] if runs else None),
         "checked_at": datetime.now().strftime("%Y-%m-%d %H:%M:%S"),
     }
-    return (
-        _UNIFIED_PAGE
-        .replace("@CSP@", csp)
-        .replace("@NONCE@", nonce)
-        .replace("@SNAPSHOT@", _json_script_payload(payload))
-        .replace("@LIVE_CONFIG@", _json_script_payload(live))
+    values = {"CSP": csp, "NONCE": nonce, "SNAPSHOT": _json_script_payload(payload),
+              "LIVE_CONFIG": _json_script_payload(live)}
+    return re.sub(
+        r"@(CSP|NONCE|SNAPSHOT|LIVE_CONFIG)@", lambda match: values[match[1]], _UNIFIED_PAGE
     )
 
 
@@ -311,6 +310,9 @@ _UNIFIED_PAGE = """<!doctype html>
 <meta http-equiv="Content-Security-Policy" content="@CSP@">
 <title>Misora Story | Unified Translation Dashboard</title>
 <style nonce="@NONCE@">
+.controls.flush{margin:0}
+#autoWrap{cursor:pointer}
+#chkAuto{width:auto}
 *{box-sizing:border-box}
 body{background:#f2f5fb;color:#172644;margin:0;font:15px/1.5 system-ui,sans-serif}
 main{width:min(1240px,95%);margin:3vh auto}
@@ -361,10 +363,10 @@ th,footer,output,code,.meta{color:#465879;font-size:13.5px}output{display:block}
 <header>
   <div class="live-bar">
     <small>Misora &nbsp;/&nbsp; Unified Story Translation Dashboard</small>
-    <div class="controls" style="margin:0">
+    <div class="controls flush">
       <span id="liveStatus">Offline snapshot</span>
       <button id="btnCheck" type="button" class="hidden">Check Batch Health</button>
-      <label id="autoWrap" class="hidden" style="cursor:pointer"><input id="chkAuto" type="checkbox" style="width:auto"> Auto-refresh (15s)</label>
+      <label id="autoWrap" class="hidden"><input id="chkAuto" type="checkbox"> Auto-refresh (15s)</label>
     </div>
   </div>
   <div id="tabs" class="tabs" role="tablist" aria-label="Active runs"></div>
@@ -380,9 +382,9 @@ th,footer,output,code,.meta{color:#465879;font-size:13.5px}output{display:block}
 <section id="dispatch" hidden>
   <div class="heading">
     <h2 id="batchCount"></h2>
-    <div class="controls" style="margin:0">
+    <div class="controls flush">
       <input id="batchSearch" type="search" aria-label="Search batches or segments" placeholder="Filter b01, w03, episode ID...">
-      <div id="batchFilters" class="controls" style="margin:0" role="group" aria-label="Filter batches"></div>
+      <div id="batchFilters" class="controls flush" role="group" aria-label="Filter batches"></div>
       <button id="btnToggleAll" type="button" class="hidden">Expand All Segments</button>
     </div>
   </div>
@@ -419,7 +421,7 @@ function getUiState(runId,batchCount){
     runUiState.set(runId,{
       batchFilter:"All",batchPage:0,batchSearch:"",
       selectedStatus:"All",epPage:0,epSearch:"",
-      allExpanded:batchCount<=6,expandedBatches:new Set()
+      allExpanded:batchCount<=6,expandedBatches:new Set(),collapsedBatches:new Set()
     });
   }
   return runUiState.get(runId);
@@ -628,8 +630,14 @@ function renderActiveRun(){
             }
           }
           const det=add(card,"details");
-          det.open=ui.expandedBatches.has(b.id)||(ui.allExpanded&&!done);
-          det.ontoggle=()=>{if(det.open)ui.expandedBatches.add(b.id);else ui.expandedBatches.delete(b.id);};
+          det.open=ui.expandedBatches.has(b.id)||(ui.allExpanded&&!done&&!ui.collapsedBatches.has(b.id));
+          let lastOpen=det.open;
+          det.ontoggle=()=>{
+            if(!det.isConnected||det.open===lastOpen)return;
+            lastOpen=det.open;
+            (det.open?ui.expandedBatches:ui.collapsedBatches).add(b.id);
+            (det.open?ui.collapsedBatches:ui.expandedBatches).delete(b.id);
+          };
           segDetailsNodes.push({det,bid:b.id});
           add(det,"summary","Nested Web AI / ZIP / GitHub MCP Segments ("+segs.length+")");
           const sGrid=add(det,"div","","seg-grid");
@@ -664,7 +672,7 @@ function renderActiveRun(){
       }
       toggleAllBtn.onclick=()=>{
         ui.allExpanded=!ui.allExpanded;
-        ui.expandedBatches.clear();
+        ui.expandedBatches.clear();ui.collapsedBatches.clear();
         for(const {det,bid} of segDetailsNodes){
           det.open=ui.allExpanded;
           if(ui.allExpanded)ui.expandedBatches.add(bid);
@@ -777,7 +785,7 @@ async function checkHealth(){
       staleNotice=nextRuns.length
         ? "Run "+prevRun+" was reset or removed. Switched to active run "+nextRuns[0].run+"."
         : "Run "+prevRun+" was reset or removed. No active runs remain — start a new run in story.bat.";
-    }else if(staleNotice && staleNotice.startsWith("Live session ended")){
+    }else if(prevRun || staleNotice.startsWith("Live session ended")){
       staleNotice="";
     }
     state.runs=nextRuns;state.checked_at=fresh.checked_at||"";
