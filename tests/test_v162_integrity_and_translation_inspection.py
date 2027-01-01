@@ -25,6 +25,7 @@ Pure stdlib: mocks UnityPy bundle I/O so ubuntu-latest CI passes without UnityPy
 from __future__ import annotations
 
 import ast
+import copy
 import hashlib
 import json
 import sys
@@ -39,15 +40,16 @@ if str(REPO_ROOT) not in sys.path:
     sys.path.insert(0, str(REPO_ROOT))
 
 from core import bundle_integrity as integrity
-from core import inject_workflow
+from core import inject_workflow, needs_inter_segment_space, unwrap_text
 from core import installed_bundles as installed
 from core import story_config as config
 from core import story_worker as worker
 from core import story_workflow
 from core import translation_inspector as inspector
-from core.story_ast import Record, StoryDocument
+from core.story_ast import Record, StoryDocument, game_to_xuat
+from core.undo_journal import BoxEditDelta
 from core.story_family import ADV, LIPSYNC, MOVIE, canonical_install_filename, installed_identity
-from ui.kernels import bundle_tools_kernel
+from ui.kernels import bundle_tools_kernel, word_wrap_kernel
 
 
 def _sha(data: bytes) -> str:
@@ -193,6 +195,148 @@ class TestKyoukaAutoRenameAndInjectPlan(unittest.TestCase):
 
 
 class TestBundleIntegrityTool1(unittest.TestCase):
+    def test_adv_segment_edges(self):
+        for pair in (("you", "again"), ("[FF0000]you[-]", "[00FF00]again[-]"),
+                     ("Hello!", "Let's go!"), ("…", "Next")):
+            self.assertTrue(needs_inter_segment_space(*pair), pair)
+        for pair in (("", "again"), ("you [-]", "again"), ("you", "[FF0000] again"),
+                     ("Don", "'t"), ("Kishi", "-san"), ("Wait", "..."), ("今年", "も"),
+                     ("you\\n[-]", "again"), ("you", "♪"), ("you", "\u3000again")):
+            self.assertFalse(needs_inter_segment_space(*pair), pair)
+        for sep in (" ", "\n", "\\n", "\r", "\t", "<NL>"):
+            self.assertFalse(needs_inter_segment_space("you" + sep, "again", break_char="<NL>"))
+            self.assertFalse(needs_inter_segment_space("you", sep + "again", break_char="<NL>"))
+
+    def test_revert_visible_separator_normalization(self):
+        from core.word_wrap import repair_adv_separator
+
+        for pair, expected in (
+            (("you ", " again"), ("you ", "again")),
+            (("you", "   again"), ("you", " again")),
+            (("[FF0000]you  [-]", " again"), ("[FF0000]you [-]", "again")),
+            (("some", "thing"), ("some ", "thing")),
+            (("you  today", "{playername}"), ("you  today ", "{playername}")),
+        ):
+            self.assertEqual(repair_adv_separator(*pair), expected)
+            self.assertEqual(repair_adv_separator(*expected), expected)
+        for pair in (("you ", "again"), ("you", " again"), ("you\t", " again"),
+                     ("you\u00a0 ", " again"), ("今年  ", "も"), ("you\\n ", " again"),
+                     ("you<NL> ", " again"), ("Don", "'t")):
+            self.assertEqual(repair_adv_separator(*pair, break_char="<NL>"), pair)
+        split = ("some", "thing")
+        self.assertEqual(repair_adv_separator(*split, original=split), split)
+        doc = StoryDocument([Record(6, "print", ["A", t]) for t in ("you ", " again")])
+        view = _make_view("source", tuple(installed._adv(doc)[1]))
+        self.assertEqual(integrity._adv_health_metrics(view, None)[-1], 1)
+        self.assertEqual(integrity._adv_health_metrics(view, _make_view("cdn", ()))[-1], 0)
+        self.assertEqual([r.args[1] for r in doc.records], ["you ", " again"])
+
+    def test_revert_glued_only_counts_boxes_and_repairs_each_boundary(self):
+        doc = StoryDocument([Record(6, "print", ["A", t]) for t in ("you", "again", "today")] +
+                            [Record(10, "touch", []), Record(6, "print", ["A", "keep\nbreak"])])
+        self._check_installed_revert(doc, [["A", "you "], ["A", "again "], ["A", "today"]], 2)
+
+    def test_installed_revert_repairs_across_se_and_stops_at_touch(self):
+        doc = StoryDocument([Record(6, "print", ["All Three", "We're counting on you"]),
+                             Record(8, "se", ["se"]),
+                             Record(6, "print", ["All Three", "again this year too♪"]),
+                             Record(10, "touch", []), Record(6, "print", ["All Three", "Next"])])
+        self._check_installed_revert(doc, [["All Three", "We're counting on you "], ["se"],
+                                           ["All Three", "again this year too♪"]], 1)
+
+    def _check_installed_revert(self, doc, expected, count):
+        tail = [(r.uid, r.cmd_id, list(r.args)) for r in doc.records[3:]]
+        view = _make_view("source", tuple(installed._adv(doc)[1]))
+        metrics = integrity._adv_health_metrics(view, None)
+        self.assertEqual(metrics[-1], 1)
+        self.assertEqual(integrity._adv_health_metrics(view, view)[-1], 0)
+        with tempfile.TemporaryDirectory() as tmp:
+            env = _make_audit_layout(Path(tmp))
+            raw = _make_fake_bundle_bytes("glued")
+            path, sha = _write_bytes(env.resources / "storydata_0000021.unity3d", raw)
+            item = installed.Candidate(path, Path(path.name), ADV, "0000021", False, None)
+            health = integrity.Health(item, "HEALTH_ISSUE", sha, len(raw),
+                                      integrity._health_issue_reason(*metrics), None, "", glued_multiseg_boxes=1)
+            self.assertTrue(health.has_health_issues and health.can_revert_wrap)
+            self.assertEqual(health.reason, "Glued multi-seg (1)")
+            staged = _make_fake_bundle_bytes("fixed")
+            with (mock.patch.object(env.audit, "candidates", return_value=[item]),
+                  mock.patch.object(integrity, "opened") as opened,
+                  mock.patch.object(integrity.bundle_io, "save_bundle_story") as save,
+                  mock.patch.object(integrity, "inspect_file", return_value=_make_view(_sha(staged), ()))):
+                opened.return_value.__enter__.return_value = SimpleNamespace(
+                    fingerprint=SimpleNamespace(sha256=sha), doc=doc, env=None, text_asset_obj=None)
+                save.side_effect = lambda env, obj, doc, dest, **kw: dest.write_bytes(staged)
+                backup, result = integrity.revert_autowrap(env.audit, health, merge_continuations=False)
+            self.assertEqual(result["fixed_glued_boundaries"], count)
+            self.assertEqual(result["fixed_glued_boxes"], 1)
+            self.assertEqual([r.args for r in doc.records[:3]], expected)
+            self.assertEqual([(r.uid, r.cmd_id, r.args) for r in doc.records[3:]], tail)
+            with (mock.patch.object(env.audit, "candidates", return_value=[item]),
+                  mock.patch.object(integrity, "opened") as reopened,
+                  mock.patch.object(integrity.bundle_io, "save_bundle_story") as second_save,
+                  mock.patch.object(integrity, "_backup") as second_backup):
+                health = integrity.Health(item, "OK", _sha(staged), len(staged), "", None, "")
+                reopened.return_value.__enter__.return_value = SimpleNamespace(
+                    fingerprint=SimpleNamespace(sha256=health.sha), doc=doc)
+                with self.assertRaisesRegex(ValueError, "Nothing written"):
+                    integrity.revert_autowrap(env.audit, health, merge_continuations=False)
+                second_save.assert_not_called()
+                second_backup.assert_not_called()
+            self.assertEqual(backup.read_bytes(), raw)
+            self.assertEqual(path.read_bytes(), staged)
+
+    def test_live_adv_revert_preserves_commands_and_undo(self):
+        from contextlib import nullcontext
+        from ui.kernels import undo_kernel
+
+        for left, right in (("We're counting on you", "again this year too♪"),
+                            ("We're counting on you ", " again this year too♪")):
+            doc = StoryDocument([Record(6, "print", ["All Three", left]), Record(8, "se", ["se"]),
+                                 Record(6, "print", ["All Three", right]), Record(10, "touch", []),
+                                 Record(6, "print", ["All Three", "Next"])])
+            original = doc.to_binary()
+            uids = [r.uid for r in doc.records]
+            app = mock.MagicMock(current_doc=doc, current_box_idx=0, current_file_path="test",
+                                 _modified_boxes=set(), _modified_box_uids=set(), _selected_boxes=set(),
+                                 _original_jp_by_uid={}, _locked_box_uids=set(), is_box0_active=False)
+            app.is_box_locked.return_value = False
+            host = SimpleNamespace(copy=copy, _get_box_uid=lambda box: box.segs[0].record.uid,
+                                   unwrap_text=unwrap_text, game_to_xuat=game_to_xuat, BoxEditDelta=BoxEditDelta,
+                                   Path=Path, _document_edit_checkpoint=lambda app: nullcontext())
+            with mock.patch.object(word_wrap_kernel, "host", host), mock.patch.object(undo_kernel, "host", host):
+                for expected in (1, 0):
+                    stats = word_wrap_kernel.revert_auto_word_wrap(app, merge_continuations=False)
+                    self.assertEqual(stats["fixed_glued_boundaries"], expected)
+                app.undo_journal.record.assert_called_once()
+                delta = app.undo_journal.record.call_args.args[0]
+                repaired = doc.to_binary()
+                self.assertEqual([r.uid for r in doc.records], uids)
+                self.assertEqual([r.args for r in StoryDocument.from_binary(repaired).records], [
+                    ["All Three", "We're counting on you "], ["se"], ["All Three", "again this year too♪"],
+                    [], ["All Three", "Next"]])
+                for reverse, wire in ((True, original), (False, repaired)):
+                    self.assertTrue(undo_kernel._apply_box_edit_delta(app, delta, reverse, False))
+                    self.assertEqual(doc.to_binary(), wire)
+
+    def test_revert_ui_records_one_segment_aware_delta(self):
+        doc = StoryDocument([Record(6, "print", ["A", t]) for t in ("you\n", "again")])
+        app = mock.MagicMock(current_doc=doc, current_box_idx=0, current_file_path="test",
+                             _modified_boxes=set(), _modified_box_uids=set(), _selected_boxes=set(),
+                             _original_jp_by_uid={}, _locked_box_uids=set(), is_box0_active=False)
+        app.is_box_locked.return_value = False
+        host = SimpleNamespace(copy=copy, _get_box_uid=lambda box: box.segs[0].record.uid,
+                               unwrap_text=unwrap_text, game_to_xuat=game_to_xuat, BoxEditDelta=BoxEditDelta)
+        with mock.patch.object(word_wrap_kernel, "host", host):
+            stats = word_wrap_kernel.revert_auto_word_wrap(
+                app, merge_continuations=False, preserve_blank_paragraphs=False)
+        self.assertEqual(stats["unwrapped"], 1)
+        app.undo_journal.record.assert_called_once()
+        delta = app.undo_journal.record.call_args.args[0]
+        self.assertEqual(delta.old_seg_texts, ["you\n", "again"])
+        self.assertEqual(delta.new_seg_texts, ["you ", "again"])
+
+
     def test_statuses_ok_misnamed_repairable_corrupt_duplicate_conflict(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:
             env = _make_audit_layout(Path(tmp))

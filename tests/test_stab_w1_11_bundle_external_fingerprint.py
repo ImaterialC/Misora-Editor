@@ -149,6 +149,92 @@ class TestStabW111BundleExternalFingerprint(unittest.TestCase):
     def tearDown(self) -> None:
         self.tmp.cleanup()
 
+    def test_both_writers_recheck_content_on_sharing_retry(self):
+        import os
+        from core import monobehaviour_io as mb
+
+        doc = _make_doc()
+        for mono in (False, True):
+            with self.subTest(mono=mono):
+                path = self.tmp_dir / "retry.unity3d"
+                path.write_bytes(b"source")
+                stamp = path.stat().st_mtime_ns
+                sha = bundle_io.compute_file_fingerprint(path).sha256
+                env, target, _ = _make_fake_unity_bundle_factory(doc.to_binary())
+                check, _, _ = _make_fake_unity_bundle_factory(doc.to_binary())
+                writer, payload = bundle_io.save_bundle_story, doc
+                if mono:
+                    payload = {"m_Name": "asset", "recordList": []}
+                    writer = mb.save_monobehaviour_typetree
+                    for bundle in (env, check):
+                        obj = bundle.objects[0]
+                        obj.type.name = "MonoBehaviour"
+                        obj.get_raw_data = lambda: b"orig"
+                        obj.set_raw_data = lambda raw: None
+                        obj.read_typetree = lambda: payload
+                        obj.save_typetree = lambda tree: None
+                for bundle in (env, check):
+                    for obj, name in zip(bundle.objects, ("A", "B")):
+                        obj.path_id = 101
+                        obj.assets_file = SimpleNamespace(name=name)
+
+                def external_write(delay):
+                    path.write_bytes(b"edited")
+                    os.utime(path, ns=(stamp, stamp))
+
+                with (
+                    patch.object(bundle_io, "get_unitypy", return_value=SimpleNamespace(load=lambda data: check)),
+                    patch.object(mb, "has_embedded_game_typetree", return_value=True),
+                    patch.object(mb, "read_monoscript_metadata", return_value=("", "", "")),
+                    patch.object(bundle_io.os, "replace", side_effect=PermissionError) as replace,
+                    patch.object(bundle_io.time, "sleep", side_effect=external_write),
+                    self.assertRaises(bundle_io.ExternalBundleModifiedError),
+                ):
+                    writer(env, target, payload, path, expected_source_sha256=sha)
+                replace.assert_called_once()
+                self.assertEqual(path.read_bytes(), b"edited")
+                self.assertFalse(list(self.tmp_dir.glob("*.tmp")))
+
+    def test_staged_target_cannot_fall_back_to_matching_name(self):
+        doc = _make_doc()
+        env, target, _ = _make_fake_unity_bundle_factory(doc.to_binary())
+        path = self.tmp_dir / "wrong_id.unity3d"
+
+        def reopen(raw):
+            check, obj, _ = _make_fake_unity_bundle_factory(doc.to_binary())
+            obj.path_id = 303
+            return check
+
+        with patch.object(bundle_io, "get_unitypy", return_value=SimpleNamespace(load=reopen)):
+            with self.assertRaises(bundle_io.BundleIOError):
+                bundle_io.save_bundle_story(env, target, doc, path)
+        self.assertFalse(path.exists())
+
+    def test_partial_or_failed_copy_never_publishes_backup(self):
+        path = self.tmp_dir / "a.unity3d"
+        path.write_bytes(b"source")
+        accepted = bundle_io._destination(path)
+        backups = self.tmp_dir / "backups"
+        backups.mkdir()
+        prior = backups / "previous"
+        prior.write_bytes(b"prior")
+        for failure, error in ((OSError("full"), OSError),
+                               (lambda src, dst: dst.write(b"s"), bundle_io.BundleIOError)):
+            with patch.object(bundle_io.shutil, "copyfileobj", side_effect=failure), self.assertRaises(error):
+                bundle_io._backup_bundle(path, backups, accepted)
+            self.assertEqual(list(backups.iterdir()), [prior])
+            self.assertEqual(prior.read_bytes(), b"prior")
+
+    def test_late_creation_vetoes_replace(self):
+        path = self.tmp_dir / "new.unity3d"
+        stage = self.tmp_dir / "stage"
+        stage.write_bytes(b"mine")
+        accepted = bundle_io._destination(path)
+        path.write_bytes(b"theirs")
+        with self.assertRaises(bundle_io.ExternalBundleModifiedError):
+            bundle_io.replace_file_with_retry(stage, path, accepted)
+        self.assertEqual(path.read_bytes(), b"theirs")
+
     def _make_app(self) -> misora.MisoraApp:
         app = misora.MisoraApp.__new__(misora.MisoraApp)
         app.tk = SimpleNamespace(call=lambda *_a, **_kw: ())

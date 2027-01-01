@@ -499,6 +499,9 @@ def _rebuild_quick_edit_widgets(self, box: Optional[host.Box], box_idx: Optional
 def _refresh_quick_edit_pane(self, force: bool = False) -> None:
     """Populate Quick Edit when Quick Edit tab is active; skip redundant builds when Raw Commands is active."""
     if getattr(self, "_bottom_tab", "raw") != "quick_edit":
+        pending = getattr(self, "_qe_session", None)
+        if pending and pending.get("dirty") and not self._flush_quick_edit_session(sync_from_widget=False):
+            return
         self._qe_stale = True
         # Keep an already-bound same-document Quick Edit text mirror fresh without rebuilding.
         if (
@@ -527,6 +530,9 @@ def _refresh_quick_edit_pane(self, force: bool = False) -> None:
                     self._suppress_qe_events = False
         return
     if not self.current_doc or not self.current_doc.boxes or getattr(self, "is_box0_active", False):
+        pending = getattr(self, "_qe_session", None)
+        if pending and pending.get("dirty") and not self._flush_quick_edit_session(sync_from_widget=False):
+            return
         self._rebuild_quick_edit_widgets(None, None)
         return
     idx = max(0, min(self.current_box_idx, len(self.current_doc.boxes) - 1))
@@ -549,8 +555,8 @@ def _refresh_quick_edit_pane(self, force: bool = False) -> None:
             # External mutation (Dialogue Editor, MTL Apply, Replace, Undo/Redo, etc.):
             # Flush dirty session with sync_from_widget=False so stale widget text
             # never overwrites the external model mutation.
-            if sess.get("dirty"):
-                self._flush_quick_edit_session(sync_from_widget=False)
+            if sess.get("dirty") and not self._flush_quick_edit_session(sync_from_widget=False):
+                return
             self._suppress_qe_events = True
             try:
                 self.txt_quick_edit.delete("1.0", host.tk.END)
@@ -581,6 +587,8 @@ def _refresh_quick_edit_pane(self, force: bool = False) -> None:
         n_segs = len(box.segs)
         self.lbl_qe_title.config(text=f"Quick Edit — Box #{idx + 1}: {sp_disp}")
         self.lbl_qe_segs_badge.config(text=f"[{n_segs} segs]" if n_segs > 1 else "")
+        return
+    if sess and sess.get("dirty") and not self._flush_quick_edit_session(sync_from_widget=False):
         return
     self._rebuild_quick_edit_widgets(box, idx)
 
@@ -636,8 +644,9 @@ def _on_quick_edit_changed(self) -> bool:
                 (i for i, b in enumerate(self.current_doc.boxes) if host._get_box_uid(b) == box_uid),
                 None,
             )
-            if found_idx is not None:
-                box_idx = found_idx
+            if found_idx is None:
+                return False
+            box_idx = found_idx
         if not (0 <= box_idx < len(self.current_doc.boxes)):
             return False
         box = self.current_doc.boxes[box_idx]
@@ -651,7 +660,7 @@ def _on_quick_edit_changed(self) -> bool:
     try:
         self.current_doc.inject_box(box_idx, None, new_tx)
     except Exception as exc:
-        self.logger.exception(f"Quick Edit inject_box failed for box {box_idx}:", exc)
+        self.logger.exception(f"Quick Edit inject_box failed for box {box_idx}")
         self.set_status(f"Error updating box #{box_idx + 1}: {exc}", is_error=True)
         return False
 
@@ -719,15 +728,19 @@ def _flush_quick_edit_session(self, sync_from_widget: bool = True) -> bool:
         and self.txt_quick_edit.winfo_exists()
         and sess.get("doc") is self.current_doc
     ):
-        self._on_quick_edit_changed()
-
+        index = getattr(self, "current_box_idx", -1)
+        if (not 0 <= index < len(self.current_doc.boxes)
+                or sess.get("box_uid") != host._get_box_uid(self.current_doc.boxes[index])):
+            return False
+        if (self.txt_quick_edit.get("1.0", "end-1c") != self.current_doc.boxes[index].clean_text
+                and not self._on_quick_edit_changed()):
+            return False
     if not sess.get("dirty"):
         return True
 
     doc = sess.get("doc")
     if doc is None or doc is not self.current_doc:
-        sess["dirty"] = False
-        return True
+        return False
 
     box_uid = sess.get("box_uid")
     box_idx = sess.get("box_index", 0)
@@ -736,11 +749,11 @@ def _flush_quick_edit_session(self, sync_from_widget: bool = True) -> bool:
             (i for i, b in enumerate(doc.boxes) if host._get_box_uid(b) == box_uid),
             None,
         )
-        if found_idx is not None:
-            box_idx = found_idx
+        if found_idx is None:
+            return False
+        box_idx = found_idx
     if not (0 <= box_idx < len(doc.boxes)):
-        sess["dirty"] = False
-        return True
+        return False
 
     updated_box = doc.boxes[box_idx]
     old_snap: host.BoxSnapshot = sess["old_snapshot"]
@@ -832,7 +845,8 @@ def _update_box0_char_counter(self) -> None:
 
 def _navigate_pinned_speaker(self, direction: str) -> None:
     """Navigate Prev/Next strictly within current StoryDocument matching _pinned_speaker_name (no wrap-around; U-02)."""
-    self._flush_quick_edit_session()
+    if self._flush_quick_edit_session() is False:
+        return
     doc = self.current_doc
     if not doc or not doc.boxes:
         return
@@ -872,7 +886,8 @@ def _navigate_pinned_speaker(self, direction: str) -> None:
 def on_prev_box(self) -> None:
     if vars(self).get("subtitle_session"):
         return self._subtitle_workspace.move(-1)
-    self._flush_quick_edit_session()
+    if self._flush_quick_edit_session() is False:
+        return
     self._commit_widget_edit()
     self._close_speaker_autocomplete()
     if vars(self).get("adv_inspector") is not None:
@@ -914,7 +929,8 @@ def on_prev_box(self) -> None:
 def on_next_box(self) -> None:
     if vars(self).get("subtitle_session"):
         return self._subtitle_workspace.move(1)
-    self._flush_quick_edit_session()
+    if self._flush_quick_edit_session() is False:
+        return
     self._commit_widget_edit()
     self._close_speaker_autocomplete()
     if vars(self).get("adv_inspector") is not None:
@@ -1554,22 +1570,19 @@ def ensure_clean_editor_and_ruler_packed(app) -> bool:
             if ruler.winfo_exists():
                 _ensure_ruler_map_hook(app, ruler)
                 if want_ruler:
-                    parent = getattr(app, "dual_target_frame", None) or clean_row.master
-                    slaves = (
-                        list(parent.pack_slaves())
-                        if parent is not None and parent.winfo_exists()
-                        else []
+                    parent = getattr(ruler, "master", None)
+                    live = parent is not None and parent.winfo_exists()
+                    shared = live and parent is clean_row.master
+                    slaves = list(parent.pack_slaves()) if shared else []
+                    before = shared and clean_row in slaves
+                    misplaced = before and (
+                        ruler not in slaves or slaves.index(ruler) > slaves.index(clean_row)
                     )
-                    need_pack = (
-                        not ruler.winfo_manager()
-                        or ruler not in slaves
-                        or clean_row not in slaves
-                        or slaves.index(ruler) > slaves.index(clean_row)
-                    )
-                    if need_pack:
+                    if live and (not ruler.winfo_manager() or misplaced):
                         if ruler.winfo_manager():
                             ruler.pack_forget()
-                        ruler.pack(before=clean_row, side="top", fill="x", pady=(0, 2))
+                        options = {"before": clean_row} if before else {}
+                        ruler.pack(side="top", fill="x", pady=(0, 2), **options)
                         ruler_changed = True
                 elif ruler.winfo_manager():
                     ruler.pack_forget()

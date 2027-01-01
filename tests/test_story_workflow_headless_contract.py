@@ -27,6 +27,7 @@ from core import (
     story_kyouka,
     story_launcher,
     story_packet,
+    story_qc,
     story_reset,
     story_worker,
     story_workflow,
@@ -2098,6 +2099,58 @@ class StoryResetTests(unittest.TestCase):
 
 
 class StoryPacketHardeningTests(unittest.TestCase):
+    def test_adv_repair_only_writes_bound_arguments(self):
+        for selected, expected in (((), ["you", "again"]), ((0,), ["you ", "again"]),
+                                   ((1,), ["you", " again"]), ((0, 1), ["you ", "again"])):
+            words = ["you", "again"]
+            source = ["今年" if 0 in selected else words[0], "再び" if 1 in selected else words[1]]
+            doc = _make_doc([(6, ["A", text]) for text in source])
+            fields = [{"role": "dialogue", "rows": [i], "arg": 1, "parts": [source[i]],
+                       "ids": {0: str(i)}} for i in selected]
+            owned = {doc.records[i].uid for i in selected}
+            result = story_apply.inject(doc, fields, {str(i): words[i] for i in selected}, str)
+            self.assertEqual(result, owned)
+            self.assertEqual([r.args for r in doc.records], [["A", word] for word in expected])
+
+    def test_adv_spacing_survives_binary_and_qc_catches_bypass(self):
+        source = ["今年も", "よろしく"]
+        doc = _make_doc([(6, ["All Three", source[0]]), (8, ["se"]),
+                         (6, ["All Three", source[1]]), (10, []), (6, ["A", "Next"])])
+        uids = [r.uid for r in doc.records]
+        fields = [{"role": "dialogue", "box": 1, "rows": [2 * i], "arg": 1, "parts": [text],
+                   "ids": {0: str(i)}} for i, text in enumerate(source)]
+        restored = {"0": "We're counting on you", "1": "again this year too♪"}
+        self.assertEqual(story_apply.inject(doc, fields, restored, str), {uids[0], uids[2]})
+        self.assertEqual([r.uid for r in doc.records], uids)
+        reopened = StoryDocument.from_binary(doc.to_binary())
+        self.assertEqual([(r.cmd_id, r.args) for r in reopened.records], [
+            (6, ["All Three", restored["0"] + " "]), (8, ["se"]),
+            (6, ["All Three", restored["1"]]), (10, []), (6, ["A", "Next"])])
+        self.assertEqual(reopened.boxes[0].text, "We're counting on you again this year too♪")
+
+        def findings():
+            with mock.patch.object(story_qc, "story_packet_opened") as opened:
+                raw = reopened.to_binary()
+                opened.return_value.__enter__.return_value = _fake_loaded(StoryDocument.from_binary(raw), raw=raw)
+                scratch = mock.Mock()
+                scratch.read_bytes.return_value = b"UnityFS\0test"
+                errors, _ = story_qc.check_compiled_bundle_health(
+                    scratch, ADV, "0000021", {"asset": "story", "path_id": "42"}, fields, restored
+                )
+                return [e.code for e in errors]
+
+        self.assertEqual(findings(), [])
+        for glued in (restored["0"], "[FF0000]you[-]", "Hello!", "{playername}", "…"):
+            reopened.records[0].args[1] = glued
+            self.assertIn("glued_multisegment_boundary", findings(), glued)
+        for field, part in zip(fields, ("some", "thing")):
+            field["parts"] = [part]
+        self.assertNotIn("glued_multisegment_boundary", findings())
+        original = _make_doc([(6, ["A", "some"]), (8, ["se"]), (6, ["A", "thing"])])
+        story_apply.inject(original, fields, restored, lambda value: value)
+        self.assertEqual(original.records[0].args[1], restored["0"])
+
+
     def test_numeric_and_blank_meta_nameplates_warning_and_literal_wrap_roundtrip(self):
         doc = _make_doc([
             (0, ["0"]), (0, [""]), (1, ["1"]), (1, [""]),

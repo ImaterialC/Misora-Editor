@@ -4,7 +4,7 @@ __pycache__/
 *$py.class
 *.pyd
 
-# Operating System files
+# Windows System and macOS metadata
 .DS_Store
 Thumbs.db
 desktop.ini
@@ -40,8 +40,11 @@ _archive/
 Decoration/
 /.agents
 
-Windows System
-*.ini
+# Release / PyInstaller outputs
+dist/
+build/
+*.spec
+*.exe
 
 # Proprietary Japanese dialogue fonts
 assets/fonts/*nintendoP*

@@ -2,12 +2,12 @@
 
 **Role:** historical and outstanding test-environment debt only. Current top-level verification snapshot is in [PROJECT_STATE.md](../../PROJECT_STATE.md); re-run before making current claims.
 
-## Current Tiered Policy (`2026-12-30` — Active)
+## Current Tiered Policy (`2027-01-01` — Active)
 
 - Automated tests are governed by `tests/run_tier.py` (**37 pure-headless suites**, **0 Tkinter widget tests**, **0 proprietary bundle fixture tests**):
-  - **Tier 0 (smoke-only):** `docs/**`, `assets/**`, `misora_config.default.json`, `*.md`, `*.ico/png/jpg/gif/webp/ttf`, `*.bat`, `__init__.py` — compile + JSON/asset import smoke only; unit tests skipped.
-  - **Tier 1 (core safety):** 14 suites covering architecture guards, core data/binary/AST/XUAT/Undo/Save safety, security hardening, CSIF codec, Unicode search, and release contracts.
-  - **Tier 2 (subsystems/CLI/UI mixins):** 37 suites total (Tier 1 + 23 Story CLI, Glossary v4, Subtitle, LipSync, Integrity/Inspection, MTL/MeCab, Ruler/Snapshot, and UI-mixin headless suites).
+  - **Tier 0 (smoke-only):** `docs/**`, `assets/**`, `misora_config.default.json`, `*.md`, `*.ico/png/jpg/gif/webp/ttf`, `*.bat` — compile + JSON/asset import smoke only; unit tests skipped.
+  - **Tier 1 (core safety, `requirements*.txt`):** 14 suites covering architecture guards, core data/binary/AST/XUAT/Undo/Save safety, security hardening, CSIF codec, Unicode search, and release contracts.
+  - **Tier 2 (including root `__init__.py` and releases):** 37 suites total (Tier 1 + 23 Story CLI, Glossary v4, Subtitle, LipSync, Integrity/Inspection, MTL/MeCab, Ruler/Snapshot, and UI-mixin headless suites).
   - **Tier 3 (manual/hardware QA):** Windows 125% DPI, ATLAS 32-bit, local MeCab dictionaries, proprietary bundles, and live game client checks remain in [MANUAL_QA.md](MANUAL_QA.md).
 - **Retired debt:** All 85 historical Non-CI live-Tk / proprietary-fixture / chronological sprint suites (Sections E, E.1–E.4 below) and 15 consolidated/AST-policing CI suites were pruned on `2026-12-30`. Historical notes below are retained as dated archive context only.
 

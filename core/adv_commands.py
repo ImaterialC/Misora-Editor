@@ -206,15 +206,15 @@ class BoxAdvState:
     assumptions: tuple[str, ...]
 
     def field(self, command: int) -> str:
-        if not self.segments or any(s.unresolved for s in self.segments):
+        if not self.segments or any(s.unresolved or s.branch for s in self.segments):
             return "Unknown"
         first = self.segments[0].get(command)
         if any(s.get(command) != first for s in self.segments):
             return "Mixed"
-        if any(s.branch for s in self.segments):
-            return "Unknown"
         if first is None:
-            return "Default (~23)" if command == TEXT_SIZE else "Default (~Normal)"
+            if command == TEXT_SIZE:
+                return "Default (~23)"
+            return "Default (~Normal)" if command == CHANGE_WINDOW else "Unknown"
         if first.value is None:
             return "Invalid"
         origin = "Script" if first.first_box == self.index else "Inherited"
@@ -298,6 +298,9 @@ def resolve_document_adv_state(doc: StoryDocument) -> dict[int, BoxAdvState]:
         if uid in doc.removed_records:
             continue
         counts[uid] += 1
+        if record.ambiguous_v2:
+            branch = True
+            continue
         branch |= record.cmd_id in BRANCH_COMMANDS
         if uid in owners:
             snapshots[uid] = (tuple(sorted(current.values())), branch)

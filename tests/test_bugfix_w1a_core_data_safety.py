@@ -239,5 +239,89 @@ class TestBugfixW1ACoreDataSafety(unittest.TestCase):
         self.assertTrue(clipboard.closed)
 
 
+class WaveOneStructuralSafety(unittest.TestCase):
+    def test_adjacent_children_and_natural_taps(self):
+        from core import continuation_box as cb
+        from core.story_ast import Record, StoryDocument
+
+        for taps in range(3):
+            original = [Record(6, "print", ["A", "one"])]
+            original.extend(Record(10, "touch", []) for _ in range(taps))
+            original.append(Record(6, "print", ["B", "two"]))
+            doc = StoryDocument(original.copy())
+            cb.insert_continuation_box(doc, 0)
+            cb.insert_continuation_box(doc, 1)
+            cb.delete_artificial_box(doc, 1)
+            cb.delete_artificial_box(doc, 1)
+            self.assertEqual(list(map(id, original)), list(map(id, doc.records)))
+
+    def test_wrong_parent_never_merges_or_deletes(self):
+        from core import continuation_box as cb
+        from core.story_ast import Record, StoryDocument
+
+        doc = StoryDocument([Record(6, "print", ["A", "one"])])
+        cb.insert_continuation_box(doc, 0)
+        doc.boxes[1].segs[0].record._pa04_parent_uid = -1
+        before = doc.to_binary()
+        self.assertEqual(cb.merge_artificial_continuation_boxes(doc), (0, set()))
+        with self.assertRaises(ValueError):
+            cb.delete_artificial_box(doc, 1)
+        self.assertEqual(doc.to_binary(), before)
+
+    def test_failed_rebuild_restores_live_aliases(self):
+        from unittest.mock import patch
+        from core import continuation_box as cb
+        from core.story_ast import Record, StoryDocument
+
+        doc = StoryDocument([Record(6, "print", ["A", "one"])])
+        cb.insert_continuation_box(doc, 0)
+        doc.boxes[1].segs[0].record.args[1] = "more"
+        doc._rebuild_boxes()
+        before, records, boxes = doc.to_binary(), doc.records[:], doc.boxes[:]
+        args = records[0].args
+        for failure in (None, RuntimeError("broken rebuild")):
+            with patch.object(doc, "_rebuild_boxes", side_effect=failure), self.assertRaises(RuntimeError):
+                cb.merge_artificial_continuation_boxes(doc)
+            self.assertEqual(doc.to_binary(), before)
+            self.assertIs(records[0].args, args)
+            self.assertEqual(list(map(id, records)), list(map(id, doc.records)))
+            self.assertEqual(list(map(id, boxes)), list(map(id, doc.boxes)))
+        with patch.object(cb, "_allocate_record_uid") as allocate:
+            with patch.object(doc, "_rebuild_boxes", side_effect=RuntimeError), self.assertRaises(RuntimeError):
+                cb.insert_continuation_box(doc, 0)
+            allocate.assert_not_called()
+        self.assertEqual(doc.to_binary(), before)
+        cb.delete_artificial_box(doc, 1)
+        self.assertEqual(doc.boxes[0].text, "one")
+
+    def test_grapheme_and_custom_break_stability(self):
+        from core.word_wrap import iter_graphemes, wrap_text, unwrap_text, _parse_open_tag_meta
+
+        for unit in ("\u0915\u094d\u0937", "\U0001f3f4\U000e0067\U000e0062\U000e007f"):
+            self.assertEqual(iter_graphemes(unit), [unit])
+        self.assertEqual(iter_graphemes("A\u200d B"), ["A\u200d", " ", "B"])
+        self.assertEqual(_parse_open_tag_meta("[aabbcc-11223344]"), ("color", "[-]"))
+        text = "one|two"
+        for _ in range(2):
+            text = wrap_text(text, len, 20, break_char="|").wrapped_text
+            self.assertEqual(text, "one|two")
+        self.assertEqual(unwrap_text(text, break_char="|").unwrapped_text, "one two")
+
+    def test_strict_codec_aliases_and_full_width(self):
+        import codecs
+        from core.text_encoding import encode_with_metadata, detect_encoding_and_decode
+
+        for alias, bom in (("UTF-16LE", codecs.BOM_UTF16_LE), ("utf_16_be", codecs.BOM_UTF16_BE)):
+            data = encode_with_metadata("A\nB", alias, True, "\r\n")
+            self.assertEqual(data, bom + "A\r\nB".encode(alias))
+        full = "ＡＢＣ１２"
+        self.assertEqual(detect_encoding_and_decode(full.encode("cp932")).text, full)
+        for data in (b"abc\x00", b"\x81", b"\x01" + full.encode("cp932")):
+            with self.assertRaises(UnicodeDecodeError):
+                detect_encoding_and_decode(data)
+        with self.assertRaises(UnicodeEncodeError):
+            encode_with_metadata("🌙", "cp932")
+
+
 if __name__ == "__main__":
     unittest.main(verbosity=2)

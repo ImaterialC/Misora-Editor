@@ -213,6 +213,8 @@ def assess_existing_adv_edit(doc, index, command, *, locked=(), clean=True,
             or command not in (TEXT_SIZE, CHANGE_WINDOW) or not isinstance(doc, StoryDocument)
             or not 0 <= index < len(doc.boxes)):
         return blocked("mode", "Requires story Dialogue page view")
+    if any(r.ambiguous_v2 for r in doc.records if r.uid not in doc.removed_records):
+        return blocked("dialect", "Specify numeric IDs for ambiguous v2 commands first")
     if not trusted:
         return blocked("trust", "Reopen the story to verify continuation ownership")
     try:
@@ -484,6 +486,8 @@ def _local_candidate(doc, index, command, *, locked=(), clean=True, trusted=True
             or not 0 <= index < len(doc.boxes) or type(command) is not int
             or command not in (TEXT_SIZE, CHANGE_WINDOW)):
         return blocked("mode", "Requires story Dialogue page view")
+    if any(r.ambiguous_v2 for r in doc.records if r.uid not in doc.removed_records):
+        return blocked("dialect", "Specify numeric IDs for ambiguous v2 commands first")
     if not trusted:
         return blocked("trust", "Reopen the story to verify continuation ownership")
     if _continuation_near(doc, index):

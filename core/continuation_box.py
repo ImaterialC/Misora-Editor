@@ -11,6 +11,7 @@ from __future__ import annotations
 import hashlib
 import json
 import time
+from functools import wraps
 from pathlib import Path
 from typing import Any, Dict, List, Optional, Set, Tuple
 
@@ -19,6 +20,7 @@ from core.story_ast import (
     DEFAULT_TEXT_CMDS,
     Record,
     StoryDocument,
+    _allocate_record_uid,
 )
 from core.text_encoding import write_atomic_encoded
 
@@ -96,6 +98,59 @@ def scan_continuation_hazards(doc: Any, source_box_idx: int) -> Tuple[str, ...]:
     return tuple(hazards)
 
 
+def _atomic_structure(change):
+    """Restore live objects, including aliases held by undo/UI, on rebuild failure."""
+    @wraps(change)
+    def guarded(doc, *args, **kwargs):
+        if not isinstance(doc, StoryDocument):
+            return change(doc, *args, **kwargs)
+        state = vars(doc).copy()
+        records, boxes, removed = list(doc.records), list(doc.boxes), set(doc.removed_records)
+        before = [(r, vars(r).copy(), list(r.args)) for r in records]
+        try:
+            return change(doc, *args, **kwargs)
+        except BaseException:
+            for rec, attrs, values in before:
+                vars(rec).clear()
+                vars(rec).update(attrs)
+                rec.args[:] = values
+            vars(doc).clear()
+            vars(doc).update(state)
+            doc.records[:] = records
+            doc.boxes[:] = boxes
+            doc.removed_records.clear()
+            doc.removed_records.update(removed)
+            raise
+    return guarded
+
+
+def _verified_roots(doc):
+    """An adjacent matching speaker is not evidence of parentage."""
+    active = [r for r in doc.records if r.uid not in doc.removed_records]
+    positions = {r.uid: i for i, r in enumerate(active)}
+    if len(positions) != len(active):
+        raise ValueError("Duplicate active record UID")
+    roots = {}
+    for idx, box in enumerate(doc.boxes):
+        if not any(is_continuation_record(s.record) for s in box.segs):
+            roots[idx] = idx
+            continue
+        if not idx or len(box.segs) != 1:
+            continue
+        rec = box.segs[0].record
+        pos = positions.get(rec.uid)
+        parent = doc.boxes[idx - 1]
+        if (not pos or pos < 2 or active[pos] is not rec or idx - 1 not in roots
+                or active[pos - 2] is not parent.segs[-1].record
+                or getattr(rec, "_pa04_parent_uid", None) != parent.uid):
+            continue
+        lead = active[pos - 1]
+        if lead.cmd_id == 10 and not lead.args and getattr(lead, _PA04_OWNER_UID_ATTR, None) == rec.uid:
+            roots[idx] = roots[idx - 1]
+    return roots
+
+
+@_atomic_structure
 def insert_continuation_box(
     doc: StoryDocument,
     source_box_idx: int,
@@ -155,6 +210,10 @@ def insert_continuation_box(
 
     # Slice extra arguments strictly by source record command type so a blank-speaker
     # `print` record routed to narration (`tag` #35) never leaks dialogue text into extras.
+    roots = _verified_roots(doc)
+    if (source_box_idx not in roots
+            or (target_idx < len(doc.boxes) and target_idx not in roots)):
+        raise ValueError("Unverified continuation parent")
     first_rec = source_box.segs[0].record
     source_extra_args = (
         list(first_rec.args[2:])
@@ -162,6 +221,9 @@ def insert_continuation_box(
         else list(first_rec.args[1:])
     )
 
+    # Allocate permanent IDs only once the rebuilt structure has been verified.
+    old_count = len(doc.boxes)
+    temporary = min(0, min(uid_to_idx), min(removed, default=0)) - 1
     is_spoken = (source_box.kind == "print" and source_box.speaker != "")
     if is_spoken:
         new_cmd_name = "print"
@@ -171,6 +233,7 @@ def insert_continuation_box(
             cmd_name="print",
             args=[new_speaker, ""] + source_extra_args,
             category=first_rec.category,
+            uid=temporary,
         )
     else:
         new_cmd_name = "tag"
@@ -180,11 +243,13 @@ def insert_continuation_box(
             cmd_name="tag",
             args=[""] + source_extra_args,
             category=first_rec.category,
+            uid=temporary,
         )
 
     # Mark ephemerally in memory so Tier-1 RawTextLoadSnapshot always fails closed
     # on synthetic continuation boxes even if another box's structure changes.
     setattr(new_rec, _PA04_CONTINUATION_ATTR, True)
+    new_rec._pa04_parent_uid = source_box.uid
 
     # Localized boundary analysis after `end_idx` (skipping tombstoned removed_records):
     # - Always emit a single leading `touch#10` before `new_rec` (separates source box
@@ -219,11 +284,11 @@ def insert_continuation_box(
         if nxt_kind == new_cmd_name and nxt_sp == new_speaker:
             need_trailing_breaker = True
 
-    leading_breaker = Record(cmd_id=10, cmd_name="touch", args=[])
+    leading_breaker = Record(cmd_id=10, cmd_name="touch", args=[], uid=temporary - 1)
     setattr(leading_breaker, _PA04_OWNER_UID_ATTR, new_rec.uid)
     insert_recs: List[Record] = [leading_breaker, new_rec]
     if need_trailing_breaker:
-        trailing_breaker = Record(cmd_id=10, cmd_name="touch", args=[])
+        trailing_breaker = Record(cmd_id=10, cmd_name="touch", args=[], uid=temporary - 2)
         setattr(trailing_breaker, _PA04_OWNER_UID_ATTR, new_rec.uid)
         insert_recs.append(trailing_breaker)
     elif (
@@ -232,25 +297,34 @@ def insert_continuation_box(
         and not first_active_after.args
         and getattr(first_active_after, _PA04_OWNER_UID_ATTR, None) is not None
     ):
-        # Transfer synthetic trailing breaker ownership when inserting Cont2 right after Cont1
-        # so nested Delete C2 -> Delete C1 and Delete C1 -> Delete C2 both restore byte-exact originals.
-        setattr(first_active_after, _PA04_OWNER_UID_ATTR, new_rec.uid)
+        owner = first_active_after._pa04_owner_uid
+        if owner == source_box.uid and is_continuation_record(first_rec):
+            first_active_after._pa04_owner_uid = new_rec.uid
+        elif (target_idx in roots and doc.boxes[target_idx].uid == owner
+              and is_artificial_box(doc, target_idx)):
+            doc.boxes[target_idx].segs[0].record._pa04_parent_uid = new_rec.uid
+        else:
+            raise ValueError("Unverified continuation breaker")
 
     doc.records[anchor:anchor] = insert_recs
     doc._rebuild_boxes()
 
-    if not (0 < target_idx < len(doc.boxes)) or doc.boxes[target_idx].uid != new_rec.uid:
-        resolved = next(
-            (i for i, b in enumerate(doc.boxes) if b.uid == new_rec.uid),
-            None,
-        )
-        if resolved is None or resolved <= 0:
-            raise RuntimeError("Inserted continuation box did not materialize at a valid index > 0.")
-        target_idx = resolved
-
+    if (len(doc.boxes) != old_count + 1 or target_idx not in _verified_roots(doc)
+            or doc.boxes[target_idx].segs[0].record is not new_rec):
+        raise RuntimeError("Inserted continuation did not materialize at the expected position.")
+    for rec in insert_recs:
+        rec.uid = _allocate_record_uid()
+        while rec.uid in uid_to_idx or rec.uid in removed:
+            rec.uid = _allocate_record_uid()
+    for rec in doc.records:
+        if getattr(rec, _PA04_OWNER_UID_ATTR, None) == temporary:
+            rec._pa04_owner_uid = new_rec.uid
+        if getattr(rec, "_pa04_parent_uid", None) == temporary:
+            rec._pa04_parent_uid = new_rec.uid
     return target_idx
 
 
+@_atomic_structure
 def delete_artificial_box(
     doc: StoryDocument,
     box_idx: int,
@@ -274,89 +348,31 @@ def delete_artificial_box(
         raise ValueError(f"Dialogue Box #{box_idx + 1} is an original story box and cannot be deleted.")
 
     old_box_count = len(doc.boxes)
-    target_box = doc.boxes[box_idx]
-    removed = doc.removed_records
-    uid_to_idx = {r.uid: i for i, r in enumerate(doc.records)}
-    owned_uids: set[int] = set()
-    seg_positions: List[int] = []
-    for seg in target_box.segs:
-        s_uid = seg.record.uid
-        if s_uid in removed or s_uid not in uid_to_idx:
-            raise ValueError("Cannot delete box containing records not actively owned by this document.")
-        owned_uids.add(s_uid)
-        seg_positions.append(uid_to_idx[s_uid])
+    roots = _verified_roots(doc)
+    if box_idx not in roots or (box_idx + 1 < old_box_count and box_idx + 1 not in roots):
+        raise ValueError("Unverified continuation parent or leading breaker")
+    target = doc.boxes[box_idx]
+    parent = doc.boxes[box_idx - 1]
+    active = [r for r in doc.records if r.uid not in doc.removed_records]
+    pos = next(i for i, r in enumerate(active) if r is target.segs[0].record)
+    remove = {target.uid, active[pos - 1].uid}
+    for i, rec in enumerate(active):
+        if getattr(rec, "_pa04_parent_uid", None) == target.uid:
+            if box_idx + 1 not in roots or rec is not doc.boxes[box_idx + 1].segs[0].record:
+                raise ValueError("Detached continuation child")
+            rec._pa04_parent_uid = parent.uid
+        if getattr(rec, _PA04_OWNER_UID_ATTR, None) != target.uid or i == pos - 1:
+            continue
+        if i != pos + 1 or rec.cmd_id != 10 or rec.args:
+            raise ValueError("Detached continuation breaker")
+        if is_artificial_box(doc, box_idx - 1):
+            rec._pa04_owner_uid = parent.uid
+        else:
+            remove.add(rec.uid)
 
-    first_pos = min(seg_positions)
-    last_pos = max(seg_positions)
-    active_uids = {r.uid for r in doc.records if r.uid not in removed}
-
-    def _surviving_would_merge(remove_set: set[int]) -> bool:
-        prec_cmd: Optional[Record] = None
-        for i in range(first_pos - 1, -1, -1):
-            r = doc.records[i]
-            if r.uid in removed or r.uid in remove_set:
-                continue
-            if r.cmd_id in DEFAULT_BREAKER_IDS:
-                return False
-            if r.cmd_name in DEFAULT_TEXT_CMDS:
-                prec_cmd = r
-                break
-        if prec_cmd is None:
-            return False
-        foll_cmd: Optional[Record] = None
-        for i in range(last_pos + 1, len(doc.records)):
-            r = doc.records[i]
-            if r.uid in removed or r.uid in remove_set:
-                continue
-            if r.cmd_id in DEFAULT_BREAKER_IDS:
-                return False
-            if r.cmd_name in DEFAULT_TEXT_CMDS:
-                foll_cmd = r
-                break
-        if foll_cmd is None:
-            return False
-        p_sp = prec_cmd.args[0] if prec_cmd.cmd_name == "print" and len(prec_cmd.args) >= 2 else ""
-        f_sp = foll_cmd.args[0] if foll_cmd.cmd_name == "print" and len(foll_cmd.args) >= 2 else ""
-        return prec_cmd.cmd_name == foll_cmd.cmd_name and p_sp == f_sp
-
-    prev_active: Optional[Record] = next(
-        (doc.records[i] for i in range(first_pos - 1, -1, -1) if doc.records[i].uid not in removed),
-        None,
-    )
-    next_active: Optional[Record] = next(
-        (doc.records[i] for i in range(last_pos + 1, len(doc.records)) if doc.records[i].uid not in removed),
-        None,
-    )
-
-    uids_to_remove: set[int] = set(owned_uids)
-    remaining_active_uids = active_uids - owned_uids
-
-    def _is_empty_tap(rec: Optional[Record]) -> bool:
-        return rec is not None and rec.cmd_id == 10 and not rec.args
-
-    removed_leading = False
-    if _is_empty_tap(prev_active) and prev_active is not None:
-        lead_owner = getattr(prev_active, _PA04_OWNER_UID_ATTR, None)
-        is_owned_lead = lead_owner in owned_uids
-        is_orphan_lead = lead_owner is not None and lead_owner not in remaining_active_uids
-        if (is_owned_lead or is_orphan_lead or lead_owner is None) and not _surviving_would_merge(
-            uids_to_remove | {prev_active.uid}
-        ):
-            uids_to_remove.add(prev_active.uid)
-            removed_leading = True
-
-    if _is_empty_tap(next_active) and next_active is not None:
-        trail_owner = getattr(next_active, _PA04_OWNER_UID_ATTR, None)
-        is_owned_trail = trail_owner in owned_uids
-        is_orphan_trail = trail_owner is not None and trail_owner not in remaining_active_uids
-        is_duplicate_boundary = (not removed_leading) and _is_empty_tap(prev_active)
-        if (is_owned_trail or is_orphan_trail or is_duplicate_boundary) and not _surviving_would_merge(
-            uids_to_remove | {next_active.uid}
-        ):
-            uids_to_remove.add(next_active.uid)
-
-    doc.records = [r for r in doc.records if r.uid not in uids_to_remove]
-    doc.removed_records &= {r.uid for r in doc.records}
+    # Natural taps (including duplicates) never enter the removal set.
+    doc.records = [r for r in doc.records if r.uid not in remove]
+    doc.removed_records = doc.removed_records.intersection(r.uid for r in doc.records)
     doc._rebuild_boxes()
 
     if len(doc.boxes) != old_box_count - 1:
@@ -413,6 +429,8 @@ def build_artificial_box_descriptors(
             continue
         descriptors.append({
             "box_idx": b_idx,
+            **({"parent_box_idx": b_idx - 1} if b_idx and
+               getattr(rec, "_pa04_parent_uid", None) == doc.boxes[b_idx - 1].uid else {}),
             "record_idx": rec_idx,
             "kind": kind,
             "speaker": speaker,
@@ -523,6 +541,7 @@ def restore_artificial_box_tags(
     verified_box_records: Dict[int, Record] = {}
     seen_rec_indices: set[int] = set()
 
+    parents = {}
     for desc in raw_boxes:
         if not isinstance(desc, dict):
             return 0
@@ -566,6 +585,11 @@ def restore_artificial_box_tags(
             actual_extras = [_canonical_arg_text(a, is_bundle=entry_is_bundle) for a in rec.args[1:]]
         if actual_sp != speaker or _sha256_text(actual_tx) != text_sha or actual_extras != extras:
             return 0
+        if "parent_box_idx" in desc:
+            parent_idx = desc["parent_box_idx"]
+            if type(parent_idx) is not int or not b_idx or parent_idx != b_idx - 1:
+                return 0
+            parents[b_idx] = doc.boxes[parent_idx].uid
         verified_box_records[b_idx] = rec
         seen_rec_indices.add(r_idx)
 
@@ -591,7 +615,11 @@ def restore_artificial_box_tags(
         verified_breakers.append((br_rec, verified_box_records[owner_b_idx].uid))
         seen_breaker_indices.add(br_idx)
 
-    for rec in verified_box_records.values():
+    for idx, rec in verified_box_records.items():
+        if idx in parents:
+            rec._pa04_parent_uid = parents[idx]
+        else:
+            vars(rec).pop("_pa04_parent_uid", None)
         setattr(rec, _PA04_CONTINUATION_ATTR, True)
     for br_rec, owner_uid in verified_breakers:
         setattr(br_rec, _PA04_OWNER_UID_ATTR, owner_uid)
@@ -608,6 +636,7 @@ def _normalize_merge_breaks(text: str, break_char: str) -> str:
     return out.replace("\r\n", "\n").replace("\r", "\n").replace("\\n", "\n")
 
 
+@_atomic_structure
 def merge_artificial_continuation_boxes(
     doc: StoryDocument,
     *,
@@ -630,12 +659,9 @@ def merge_artificial_continuation_boxes(
 
     # Pre-compute root original ancestor for each artificial chain so targeting
     # either a parent box or any of its continuations merges the chain cleanly.
-    root_of: Dict[int, int] = {}
-    for idx in range(len(doc.boxes)):
-        if is_artificial_box(doc, idx) and idx > 0:
-            root_of[idx] = root_of[idx - 1]
-        else:
-            root_of[idx] = idx
+    root_of = _verified_roots(doc)
+    if len(root_of) != len(doc.boxes):
+        return 0, set()
 
     targeted_roots: Optional[Set[int]] = None
     if target_box_indices is not None:
@@ -680,28 +706,19 @@ def merge_artificial_continuation_boxes(
         else:
             continue
 
-        orig_records = list(doc.records)
-        orig_removed = set(doc.removed_records)
-        orig_parent_args = list(parent_rec.args)
-        try:
-            parent_norm = _normalize_merge_breaks(parent_rec.args[parent_arg_idx], brk)
-            cont_norm = _normalize_merge_breaks(cur_rec.args[cur_arg_idx], brk)
-            left, right = strip_carryover_tag_seam(parent_norm, cont_norm)
-            if not right.strip():
-                merged_norm = left
-            else:
-                merged_norm = _join_unwrap_lines([left, right])
-            merged_text = merged_norm.replace("\n", brk) if brk != "\n" else merged_norm
-            parent_rec.args[parent_arg_idx] = merged_text
-            delete_artificial_box(doc, idx)
-            touched_parent_uids.discard(cur_rec.uid)
-            touched_parent_uids.add(parent_rec.uid)
-            merged_count += 1
-        except (ValueError, IndexError, RuntimeError):
-            parent_rec.args[:] = orig_parent_args
-            doc.records = orig_records
-            doc.removed_records = orig_removed
-            doc._rebuild_boxes()
+        parent_norm = _normalize_merge_breaks(parent_rec.args[parent_arg_idx], brk)
+        cont_norm = _normalize_merge_breaks(cur_rec.args[cur_arg_idx], brk)
+        left, right = strip_carryover_tag_seam(parent_norm, cont_norm)
+        if not right.strip():
+            merged_norm = left
+        else:
+            merged_norm = _join_unwrap_lines([left, right])
+        merged_text = merged_norm.replace("\n", brk) if brk != "\n" else merged_norm
+        parent_rec.args[parent_arg_idx] = merged_text
+        delete_artificial_box(doc, idx)
+        touched_parent_uids.discard(cur_rec.uid)
+        touched_parent_uids.add(parent_rec.uid)
+        merged_count += 1
 
     return merged_count, touched_parent_uids
 

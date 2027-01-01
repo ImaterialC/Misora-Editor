@@ -220,5 +220,41 @@ class TestScriptCodec(unittest.TestCase):
         self.assertEqual(parsed_sparse.blocks[0].text, "Intro\n  @@Injected\n\t@@Speaker\n  \\@@Escaped")
 
 
+class WaveOneScriptIdentity(unittest.TestCase):
+    def test_escaped_body_twice(self):
+        original = "\n".join("\\" * n + "@@marker" for n in range(5))
+        body = original
+        for _ in range(2):
+            doc = StoryDocument([Record(6, "print", ["A", body])])
+            body = parse(serialize(doc, include_metadata=False)).blocks[0].text
+            self.assertEqual(body, original)
+
+    def test_malformed_and_unknown_explicit_ids(self):
+        for header in ("mystery#oops", "wait#", "se#65536"):
+            with self.assertRaises(ValueError):
+                StoryDocument.from_v2_text("print\nA\nbody\nOther\n\n" + header + "\nOther\n")
+        doc = StoryDocument.from_v2_text("mystery#4321\nOther\n")
+        self.assertEqual(StoryDocument.from_binary(doc.to_binary()).records[0].cmd_id, 4321)
+
+    def test_legacy_collision_survives_reexport_until_explicit(self):
+        from core.adv_edits import assess_existing_adv_edit, assess_local_adv_override
+
+        for cid, name in ((7, "bgm"), (8, "se"), (11, "wait"), (41, "bloom"),
+                          (80, "window_visible"), (91, "choice"), (92, "choice_jump"), (122, "flag_jump")):
+            with self.subTest(name=name):
+                legacy = StoryDocument.from_v2_text(f"{name}\n1\nOther\n\nprint\nA\nbody\nOther\n")
+                reopened = StoryDocument.from_v2_text(legacy.to_v2_text())
+                for doc in (legacy, reopened):
+                    with self.assertRaises(ValueError):
+                        doc.to_binary()
+                    for assess in (assess_existing_adv_edit, assess_local_adv_override):
+                        self.assertEqual(assess(doc, 0, 36).code, "dialect")
+                data = StoryDocument([Record(cid, name, ["1"])]).to_binary()
+                binary = StoryDocument.from_binary(data)
+                explicit = binary.to_v2_text()
+                self.assertIn(f"{name}#{cid}", explicit)
+                self.assertEqual(StoryDocument.from_v2_text(explicit).to_binary(), data)
+
+
 if __name__ == "__main__":
     unittest.main()

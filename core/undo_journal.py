@@ -331,8 +331,7 @@ class MasterUndoJournal:
                 if same_box and same_source and same_file and (now - state.undo_stack[-1].timestamp) <= COALESCE_WINDOW_SECS:
                     prev_delta.new_text = delta.new_text
                     prev_delta.new_speaker = delta.new_speaker
-                    if delta.new_seg_texts is not None:
-                        prev_delta.new_seg_texts = delta.new_seg_texts
+                    prev_delta.new_seg_texts = delta.new_seg_texts
                     state.undo_stack[-1].timestamp = now
                     state.undo_stack[-1].coalesced = True
                     return

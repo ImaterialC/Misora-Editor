@@ -67,7 +67,7 @@ def _is_extending_codepoint(ch: str, cp: int) -> bool:
         return True
     if 0xFE00 <= cp <= 0xFE0F or 0xE0100 <= cp <= 0xE01EF:
         return True
-    if 0x1F3FB <= cp <= 0x1F3FF:
+    if 0x1F3FB <= cp <= 0x1F3FF or 0xE0020 <= cp <= 0xE007F:
         return True
     return False
 
@@ -90,10 +90,16 @@ def iter_graphemes(text: str) -> List[str]:
         while i < n:
             ch = text[i]
             cp = ord(ch)
+            if cluster[0].isspace() or ch.isspace():
+                break
+            if unicodedata.combining(cluster[-1]) == 9 and ch.isalpha():
+                cluster.append(ch)
+                i += 1
+                continue
             if ch == "\u200D":
                 cluster.append(ch)
                 i += 1
-                if i < n:
+                if i < n and not text[i].isspace():
                     cluster.append(text[i])
                     i += 1
                 continue
@@ -368,7 +374,7 @@ def _parse_open_tag_meta(tok: str) -> Optional[Tuple[str, str]]:
         return "size", "[/size]"
     if low.startswith("<size="):
         return "xml_size", "</size>"
-    if low.startswith("[") and low.endswith("]") and len(tok) in (8, 10, 15, 19):
+    if low.startswith("[") and low.endswith("]") and len(tok) in (8, 10, 15, 17, 19):
         inner = tok[1:-1]
         hex_chars = set("0123456789abcdefABCDEF")
         if len(inner) in (6, 8) and all(c in hex_chars for c in inner):
@@ -501,6 +507,75 @@ def strip_carryover_tag_seam(left: str, right: str) -> Tuple[str, str]:
     return left, right
 
 
+_NO_TRAILING_SPACE_CHARS = frozenset("([{\"“‘'—-–/")
+_NO_LEADING_SPACE_CHARS = frozenset(".,!?;:)]}\"”’'…—-–/%♪☆♡♥~〜")
+
+
+def missing_space_edges(prev_text: str, next_text: str, *, break_char: str = "\n") -> tuple[str, str] | None:
+    """Return visible tokens requiring a separator, ignoring zero-width NGUI tags."""
+    if not prev_text or not next_text or prev_text[-1].isspace() or next_text[0].isspace():
+        return None
+    # Normalize for inspection only, including breaks hidden behind formatting tags.
+    for marker in (break_char, "\\n"):
+        if marker and marker != "\n":
+            prev_text = prev_text.replace(marker, "\n")
+            next_text = next_text.replace(marker, "\n")
+    prev, nxt = _tokenize_line(prev_text), _tokenize_line(next_text)
+    i = _prev_visible_idx(prev, len(prev), 0)
+    j = _next_visible_idx(nxt, 0)
+    if i is None or j is None:
+        return None
+    left, right = prev[i], nxt[j]
+    if left.raw.isspace() or right.raw.isspace():
+        return None
+    if left.raw in _NO_TRAILING_SPACE_CHARS or right.raw in _NO_LEADING_SPACE_CHARS:
+        return None
+    if left.kind == "cjk" or right.kind == "cjk":
+        if not (left.raw == "…" and right.kind in ("latin", "placeholder")):
+            return None
+    return left.raw, right.raw
+
+
+def needs_inter_segment_space(prev_text: str, next_text: str, *, break_char: str = "\n") -> bool:
+    """Whether directly concatenating two ADV segments would lose a word separator."""
+    return missing_space_edges(prev_text, next_text, break_char=break_char) is not None
+
+
+def repair_adv_separator(left: str, right: str, *, break_char: str = "\n",
+                         original: tuple[str, str] | None = None) -> tuple[str, str]:
+    """Plan one visible join without moving tags or touching internal whitespace."""
+    def edge(text, trailing):
+        tokens = _tokenize_line(text)
+        spaces = []
+        indices = range(len(tokens) - 1, -1, -1) if trailing else range(len(tokens))
+        for i in indices:
+            token = tokens[i]
+            if token.kind == "space":
+                spaces.append(i)
+            elif token.kind not in ("open_tag", "close_tag"):
+                break
+        return tokens, spaces
+
+    a, tail = edge(left, True)
+    b, head = edge(right, False)
+    if len(tail) + len(head) == 1:
+        return left, right
+
+    def without(tokens, indices):
+        remove = set(indices)
+        return "".join(t.raw for i, t in enumerate(tokens) if i not in remove)
+
+    if not needs_inter_segment_space(without(a, tail), without(b, head), break_char=break_char):
+        return left, right
+    if original and needs_inter_segment_space(*original, break_char=break_char):
+        return left, right
+    if tail:
+        return without(a, tail[:-1]), without(b, head)
+    if head:
+        return left, without(b, head[:-1])
+    return left + " ", right
+
+
 def _join_unwrap_lines(lines: List[str]) -> str:
     """Join unwrapped lines: single space between words, none at CJK boundaries.
 
@@ -603,6 +678,7 @@ def wrap_text(
     reflow_existing_breaks: bool = False,
     tolerance_max_width_px: Optional[int] = None,
     max_lines: int = 3,
+    break_char: str = "\n",
 ) -> WrapResult:
     """
     Losslessly wrap dialogue text to fit within safe_width without dropping characters,
@@ -623,7 +699,9 @@ def wrap_text(
             skipped_tolerance=False,
         )
 
-    raw_lines = text.split("\n")
+    separator = break_char or "\n"
+    normalized = text.replace(separator, "\n") if separator != "\n" else text
+    raw_lines = normalized.replace("\r\n", "\n").replace("\r", "\n").replace("\\n", "\n").split("\n")
     original_lines = len(raw_lines)
     safe_w = max(1, int(safe_width))
     line_limit = max(1, int(max_lines))
@@ -653,7 +731,7 @@ def wrap_text(
                 toks = _tokenize_line(ln)
                 line_widths.append(int(measure_fn("".join(t.measured for t in toks))) if toks else 0)
             if all(w <= tol_w for w in line_widths):
-                preserved = "\n".join(logical_lines)
+                preserved = separator.join(logical_lines)
                 any_over_safe = any(w > safe_w for w in line_widths)
                 return WrapResult(
                     wrapped_text=preserved,
@@ -673,7 +751,7 @@ def wrap_text(
         if line_wide:
             any_wide = True
 
-    wrapped_text = "\n".join(wrapped_lines)
+    wrapped_text = separator.join(wrapped_lines)
     new_lines = len(wrapped_lines)
     return WrapResult(
         wrapped_text=wrapped_text,

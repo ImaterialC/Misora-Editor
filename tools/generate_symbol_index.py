@@ -23,7 +23,7 @@ def sha256(data: bytes) -> str:
     return hashlib.sha256(data).hexdigest()
 
 
-INDEXED_PATHSPECS = ("__init__.py", "misora.py", ":(glob)core/*.py", ":(glob)assets/*.py", ":(glob)ui/**/*.py")
+INDEXED_PATHSPECS = ("__init__.py", "misora.py", ":(glob)core/**/*.py", ":(glob)assets/*.py", ":(glob)ui/**/*.py")
 
 
 def indexed_source_revision(root: Path) -> str:
@@ -48,7 +48,7 @@ def indexed_source_revision(root: Path) -> str:
 def check_clean_indexed_sources(root: Path) -> None:
     try:
         result = subprocess.run(
-            ["git", "status", "--porcelain=v1", "--ignored=matching", "--untracked-files=all", "--", *INDEXED_PATHSPECS],
+            ["git", "status", "--porcelain=v1", "--ignored=traditional", "--untracked-files=all", "--", *INDEXED_PATHSPECS],
             cwd=root,
             check=True,
             capture_output=True,
@@ -71,12 +71,9 @@ def check_clean_indexed_sources(root: Path) -> None:
 
 def indexed_paths(root: Path) -> list[Path]:
     candidates: list[Path] = [root / "__init__.py", root / "misora.py"]
-    for folder in (root / "core", root / "assets"):
-        if folder.exists():
-            candidates.extend(folder.glob("*.py"))
-    ui_folder = root / "ui"
-    if ui_folder.exists():
-        candidates.extend(ui_folder.rglob("*.py"))
+    for folder in (root / "core", root / "ui"):
+        candidates.extend(folder.rglob("*.py"))
+    candidates.extend((root / "assets").glob("*.py"))
     missing = [p for p in (root / "__init__.py", root / "misora.py") if not p.is_file()]
     if missing:
         names = ", ".join(p.relative_to(root).as_posix() for p in missing)

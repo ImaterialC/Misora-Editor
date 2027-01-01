@@ -81,6 +81,10 @@ _INV_CMD_MAP = {
 _next_rec_uid = itertools.count(1)
 
 
+def _allocate_record_uid() -> int:
+    return next(_next_rec_uid)
+
+
 # -----------------------------------------------------------------------------
 # Binary Bit-Inversion Codec for Priconne ADV
 # -----------------------------------------------------------------------------
@@ -227,18 +231,29 @@ def unescape_arg(s: str) -> str:
 # -----------------------------------------------------------------------------
 # Record, Segment, Box, and Snapshot Data Classes
 # -----------------------------------------------------------------------------
+_AMBIGUOUS_V2 = frozenset({"bgm", "se", "wait", "bloom", "window_visible",
+                           "choice", "choice_jump", "flag_jump"})
+
+
 @dataclass
 class Record:
     cmd_id: int
     cmd_name: str
     args: List[str]
     category: str = "Other"
-    uid: int = field(default_factory=lambda: next(_next_rec_uid), init=True)
+    uid: int = field(default_factory=_allocate_record_uid, init=True)
+
+    ambiguous_v2: bool = False
 
     def render_v2(self) -> List[str]:
         # Include numeric command ID in header line if cmd_name is ambiguous, non-canonical, or unknown/numeric
-        if (
-            _INV_CMD_MAP.get(self.cmd_name) == self.cmd_id
+        if self.ambiguous_v2:
+            if _INV_CMD_MAP.get(self.cmd_name) != self.cmd_id:
+                raise ValueError("Unresolved v2 command identity")
+            header = self.cmd_name
+        elif (
+            self.cmd_name not in _AMBIGUOUS_V2
+            and _INV_CMD_MAP.get(self.cmd_name) == self.cmd_id
             and _CMD_MAP.get(self.cmd_id) == self.cmd_name
             and list(_CMD_MAP.values()).count(self.cmd_name) == 1
         ):
@@ -273,6 +288,8 @@ class BoxSnapshot:
     seg_texts: List[str]
     raw_breaks: Optional[List[str]] = None
     extra_args: Optional[List[List[str]]] = None
+    # Segment ordinal, command, name, arguments including flags, category.
+    voices: Optional[List[Tuple[int, int, str, Tuple[str, ...], str]]] = None
 
     @classmethod
     def from_box(cls, box: Box) -> BoxSnapshot:
@@ -285,7 +302,9 @@ class BoxSnapshot:
             extra_args=[
                 s.record.args[2:] if box.kind == "print" else s.record.args[1:]
                 for s in box.segs
-            ]
+            ],
+            voices=[(k, r.cmd_id, r.cmd_name, tuple(r.args), r.category)
+                    for k, r in box.voice_positions] or None,
         )
 
     @property
@@ -302,6 +321,7 @@ class Box:
     kind: str  # "print" or "tag"
     voice_record: Optional[Record] = None
     extra_voice_records: List[Record] = field(default_factory=list)
+    voice_positions: List[Tuple[int, Record]] = field(default_factory=list)
 
     @property
     def text(self) -> str:
@@ -358,6 +378,7 @@ class StoryDocument:
         cur_voice: str = ""
         cur_voice_rec: Optional[Record] = None
         pending_mid_voice: Optional[Record] = None
+        pending_voices: List[Record] = []
 
         # Detect line break style
         counter = Counter()
@@ -368,12 +389,14 @@ class StoryDocument:
                 pending_mid_voice = r if cur is not None else None
                 cur_voice = r.args[0]
                 cur_voice_rec = r
+                pending_voices.append(r)
             # touch(cmd_id=12) with a voice filename argument is the character
             # voice-clip cue in PriConne story format.  touch(cmd_id=10) with no
             # args is the tap-to-advance wait; ignore that one.
             elif r.cmd_id == 12 and r.args and r.args[0].startswith("vo_"):
                 cur_voice = r.args[0]
                 cur_voice_rec = r
+                pending_voices.append(r)
                 pending_mid_voice = None
 
             if r.cmd_name in DEFAULT_TEXT_CMDS:
@@ -400,17 +423,22 @@ class StoryDocument:
                         voice_record=cur_voice_rec,
                     )
                     boxes.append(cur)
-                elif pending_mid_voice is not None:
-                    cur.extra_voice_records.append(pending_mid_voice)
-                if not cur.segs or pending_mid_voice is not None:
-                    cur_voice = ""
-                    cur_voice_rec = None
-                    pending_mid_voice = None
+                # Only the effective leading cue belongs to a new box.
+                # Superseded cues stay in the script. Inside a box, keep every cue.
+                for voice in (pending_voices if cur.segs else pending_voices[-1:]):
+                    cur.voice_positions.append((len(cur.segs), voice))
+                    if voice is not cur.voice_record:
+                        cur.extra_voice_records.append(voice)
+                pending_voices.clear()
+                cur_voice = ""
+                cur_voice_rec = None
+                pending_mid_voice = None
                 cur.segs.append(Seg(record=r, text=tx, raw=tx))
             elif r.cmd_id in DEFAULT_BREAKER_IDS:
                 cur = None
                 # A voice encountered inside a box can still introduce the next box.
                 if pending_mid_voice is None:
+                    pending_voices.clear()
                     cur_voice = ""
                     cur_voice_rec = None
 
@@ -529,6 +557,9 @@ class StoryDocument:
                 start_idx = min(first_seg_idx, v_idx)
                 voice_rec = self.records[v_idx]
 
+        for voice in box.extra_voice_records:
+            if voice.uid not in self.removed_records:
+                start_idx = min(start_idx, uid_to_idx.get(voice.uid, start_idx))
         return start_idx, last_seg_idx, voice_rec
 
     def _collapse_duplicate_breakers(self) -> None:
@@ -762,21 +793,28 @@ class StoryDocument:
     # Structural AST Mutation APIs
     # -------------------------------------------------------------------------
     def _records_from_snapshot(self, snap: BoxSnapshot) -> Tuple[List[Record], str, str]:
-        """Build Record list from all 6 fields of BoxSnapshot without mutating the document."""
+        """Build records from a legacy or voice-aware snapshot without mutating the document."""
         norm_sp = PLAYER_PLACEHOLDER_RE.sub("{0}", snap.speaker) if snap.speaker else ""
         is_print = (snap.kind == "print" and bool(norm_sp))
         target_kind = "print" if is_print else "tag"
         target_sp = norm_sp if is_print else ""
 
         new_records: List[Record] = []
-        if snap.voice_cue:
+        if snap.voices is None and snap.voice_cue:
             if snap.voice_cue.startswith("vo_"):
                 new_records.append(Record(cmd_id=12, cmd_name="touch", args=[snap.voice_cue]))
             else:
                 new_records.append(Record(cmd_id=9, cmd_name="voice", args=[snap.voice_cue]))
 
         seg_texts = snap.seg_texts if snap.seg_texts else [""]
+        cues: Dict[int, List[Record]] = {}
+        for ordinal, cid, name, args, category in snap.voices or ():
+            if (not 0 <= ordinal < len(seg_texts) or not args
+                    or not (cid == 9 or (cid == 12 and args[0].startswith("vo_")))):
+                raise ValueError("Invalid voice snapshot")
+            cues.setdefault(ordinal, []).append(Record(cid, name, list(args), category))
         for k, seg_tx in enumerate(seg_texts):
+            new_records.extend(cues.get(k, ()))
             if snap.raw_breaks is not None and k < len(snap.raw_breaks) and snap.raw_breaks[k] is not None:
                 rb = snap.raw_breaks[k]
                 raw_text = game_to_xuat(rb)
@@ -825,6 +863,7 @@ class StoryDocument:
                 seg_texts=texts,
                 raw_breaks=raw_b,
                 extra_args=extra,
+                voices=snapshot.get("voices"),
             )
         else:
             snap = snapshot
@@ -953,7 +992,11 @@ class StoryDocument:
             if foll_kind == target_kind and foll_sp == target_sp:
                 new_records.append(Record(cmd_id=10, cmd_name="touch", args=[]))
 
-        self.records[start_idx : end_idx + 1] = preserved_between + new_records
+        if len(new_records) == len(owned_indices) and snapshot.voices:
+            for index, rec in zip(sorted(owned_indices), new_records):
+                self.records[index] = rec
+        else:
+            self.records[start_idx : end_idx + 1] = preserved_between + new_records
         self.prune_removed_records()
         self._collapse_duplicate_breakers()
         self._rebuild_boxes()
@@ -1132,14 +1175,16 @@ class StoryDocument:
     def to_binary(self) -> bytes:
         """
         Serialize StoryDocument records back into exact Priconne proprietary binary format.
-        Preserves command IDs, enforces non-empty arguments, and prevents arity changes.
+        Blank-speaker PRINT#6 becomes TAG#35. DEC-07 represents empty arguments
+        by one space because zero length terminates the argument list.
         """
         out = bytearray()
         for r in self.records:
             if r.uid in self.removed_records:
                 continue
 
-            # Command ID resolution
+            if r.ambiguous_v2:
+                raise ValueError(f"Specify a numeric ID before binary export of {r.cmd_name!r}")
             cid = r.cmd_id
 
             # Enforce narration: print with blank speaker must be serialized as tag (cmd 35)
@@ -1186,7 +1231,9 @@ class StoryDocument:
             # Parse command name and optional explicit command ID (e.g. "fade#0" or "cmd_32")
             if "#" in header:
                 cmd_name, cid_str = header.split("#", 1)
-                cmd_id = int(cid_str) if cid_str.isdigit() else _INV_CMD_MAP.get(cmd_name, 0)
+                if not cmd_name.strip() or not re.fullmatch(r"[0-9]+", cid_str):
+                    raise ValueError(f"Invalid explicit command ID: {header!r}")
+                cmd_id = int(cid_str)
             elif header.startswith("cmd_") and header[4:].isdigit():
                 cmd_name = header
                 cmd_id = int(header[4:])
@@ -1208,7 +1255,9 @@ class StoryDocument:
                     break
                 args.append(unescape_arg(l))
 
-            records.append(Record(cmd_id=cmd_id, cmd_name=cmd_name, args=args, category=category))
+            if not 0 <= cmd_id <= 0xFFFF:
+                raise ValueError(f"Command ID outside unsigned 16-bit range: {header!r}")
+            records.append(Record(cmd_id, cmd_name, args, category, ambiguous_v2=header in _AMBIGUOUS_V2))
 
         return cls(records)
 

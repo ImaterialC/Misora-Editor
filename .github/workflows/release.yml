@@ -35,6 +35,8 @@ jobs:
   manual_ci:
     if: github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main'
     uses: ./.github/workflows/ci-headless.yml
+    with:
+      test_tier: "2"
 
   build:
     needs: manual_ci
@@ -129,6 +131,7 @@ jobs:
           GH_REPO: ${{ github.repository }}
         run: |
           set -euo pipefail
+          [[ "$TAG" =~ ^v[0-9]+\.[0-9]+\.[0-9]+$ ]] || exit 1
           refs=$(gh api "repos/$GH_REPO/git/matching-refs/tags/$TAG")
           if jq -e --arg ref "refs/tags/$TAG" 'any(.[]; .ref == $ref)' <<<"$refs" >/dev/null ||
               gh release view "$TAG" >/dev/null 2>&1; then
@@ -136,6 +139,7 @@ jobs:
             exit 0
           fi
           exe="dist/Misora-Editor_$TAG.exe"
+          jq -e --arg tag "$TAG" '.tag == $tag' dist/RELEASE_META.json >/dev/null
           digest=$(jq -er '.sha256' dist/RELEASE_META.json)
           echo "$digest  $exe" | sha256sum --check -
           gh release create "$TAG" "$exe" --target "$REVISION" \

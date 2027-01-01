@@ -4,6 +4,7 @@ import hashlib
 import json
 import os
 import re
+import time
 from datetime import date, datetime, timedelta, timezone
 from http.client import HTTPException
 from pathlib import Path
@@ -93,6 +94,17 @@ class NoRedirect(HTTPRedirectHandler):
         return None
 
 
+def _retry_delay(error: HTTPError) -> float:
+    value = (error.headers or {}).get("Retry-After")
+    try:
+        if value is None:
+            body = json.load(error)
+            value = body.get("retry_after") if isinstance(body, dict) else None
+        return min(10.0, max(0.5, float(value)))
+    except (ValueError, TypeError, OverflowError):
+        return 1.0
+
+
 def send(message: dict) -> None:
     secret = os.getenv("MISORA_DISCORD_WEBHOOK", "").strip() or os.getenv("DISCORD_WEBHOOK", "").strip()
     if not secret:
@@ -109,12 +121,22 @@ def send(message: dict) -> None:
                           data=json.dumps(message).encode(),
                           headers={"Content-Type": "application/json",
                                    "User-Agent": "Misora-Editor-Release/1.0"})
-        with build_opener(NoRedirect).open(request, timeout=20) as response:
-            if not json.load(response).get("id"):
-                raise ValueError
-    except HTTPError as error:
-        raise SystemExit(f"Discord returned HTTP {error.code}. Check the published release before retrying.") from None
-    except (OSError, ValueError, AttributeError, HTTPException):
+        opener = build_opener(NoRedirect)
+        for attempt in range(3):
+            try:
+                with opener.open(request, timeout=20) as response:
+                    if not json.load(response).get("id"):
+                        raise ValueError
+                break
+            except HTTPError as error:
+                with error:
+                    if error.code != 429 or attempt == 2:
+                        raise SystemExit(
+                            f"Discord returned HTTP {error.code}. Check the published release before retrying."
+                        ) from None
+                    delay = _retry_delay(error)
+                time.sleep(delay)
+    except (OSError, ValueError, HTTPException):
         raise SystemExit("Discord delivery unconfirmed. Check the channel before retrying.") from None
     print("Discord confirmed delivery.")
 

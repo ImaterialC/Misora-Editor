@@ -162,6 +162,7 @@ def _mono(doc, family):
 
 _COLOR = re.compile(r"\[(?:[0-9a-f]{6,8}(?:[,-][0-9a-f]{6,8})?|-)\]", re.I)
 _PAIRED = re.compile(r"\[(/?)(b|i|u|s|sub|sup|c|size|color|url)(?:=[^\]\r\n]*)?\]", re.I)
+_MARKUP = re.compile(f"{_PAIRED.pattern}|{_COLOR.pattern}", re.I)
 
 
 def hazards(text):
@@ -174,21 +175,30 @@ def hazards(text):
     if re.search(r"\[/?rub(?::[^\]\r\n]*)?(?:$|[\r\n])|\[rub:\s*\]", text, re.I):
         yield "unfinished ruby"
     stack = []
-    for close, tag in _PAIRED.findall(text.casefold()):
+    colors = []
+    for match in _MARKUP.finditer(text.casefold()):
+        close, tag = match.groups()
+        if tag is None:
+            if match[0] != "[-]":
+                colors.append("hex")
+                continue
+            if not colors:
+                yield "unbalanced NGUI color"
+                return
+            if colors[-1] == "hex":
+                colors.pop()
+                continue
+            close, tag = "/", "color"
         if not close:
             stack.append(tag)
-        elif not stack or stack.pop() != tag:
+            if tag == "color":
+                colors.append(tag)
+        elif not stack or stack.pop() != tag or (tag == "color" and colors.pop() != tag):
             yield "mismatched NGUI tags"
-            break
-    else:
-        if stack:
-            yield "unclosed NGUI tags"
-    depth = 0
-    for match in _COLOR.finditer(text):
-        depth += -1 if match[0] == "[-]" else 1
-        if depth < 0:
-            break
-    if depth:
+            return
+    if stack:
+        yield "unclosed NGUI tags"
+    if "hex" in colors:
         yield "unbalanced NGUI color"
 
 
@@ -248,7 +258,13 @@ def inspect_file(item, path, registry=None, *, source=None, expected=None):
     if not data.startswith((b"UnityFS\0", b"UnityRaw\0", b"UnityWeb\0")):
         raise ValueError("Empty or invalid Unity container")
     if source:
-        if source.stat != stamp(path):
+        current = stamp(path)
+        # Keep ctime in cache keys. Accept ctime-only churn during a scan
+        # only when the manifest below independently confirms the bytes.
+        if current != source.stat and not (
+            source.md5 and current and source.stat
+            and current[:2] == source.stat[:2] and current[3:] == source.stat[3:]
+        ):
             raise ValueError("CDN file changed during scan")
         if source.md5 and hashlib.md5(data, usedforsecurity=False).hexdigest() != source.md5.lower():
             raise ValueError("CDN manifest hash mismatch")
@@ -394,7 +410,6 @@ class Audit:
         total = len(items)
         pool = ThreadPoolExecutor(max_workers=self.workers)
         aborted = False
-        timed_out_any = False
         completed_count = 0
         next_idx = 0
         ready: dict[int, object] = {}
@@ -417,9 +432,6 @@ class Audit:
                     return
                 done, _ = wait(in_flight.keys(), timeout=0.05, return_when=FIRST_COMPLETED)
                 now = time.monotonic()
-                for fut in done:
-                    idx, item, _started = in_flight.pop(fut)
-                    ready[idx] = fut.result()
                 expired = [
                     (fut, meta) for fut, meta in list(in_flight.items())
                     if (now - meta[2]) >= self.item_timeout
@@ -427,7 +439,7 @@ class Audit:
                 for fut, (idx, item, _started) in expired:
                     in_flight.pop(fut, None)
                     fut.cancel()
-                    timed_out_any = True
+                    aborted = True
                     err = TimeoutError(
                         f"PARSE_TIMEOUT: exceeded {self.item_timeout:.0f}s "
                         "(possible corrupt bundle or disk I/O stall)"
@@ -435,6 +447,16 @@ class Audit:
                     if timeout_factory is None:
                         raise err
                     ready[idx] = timeout_factory(item, err)
+                if self.cancelled:
+                    aborted = True
+                    return
+                for fut in done:
+                    if fut in in_flight:
+                        idx, _, _ = in_flight.pop(fut)
+                        ready[idx] = fut.result()
+                if aborted and (in_flight or next_idx < total):
+                    # Never return an apparently complete scan after losing a worker.
+                    raise TimeoutError("PARSE_TIMEOUT: remaining bundle scan aborted")
                 while emit_idx in ready:
                     if self.cancelled:
                         aborted = True
@@ -444,10 +466,16 @@ class Audit:
                     completed_count += 1
                     result = summary(row)
                     self.progress(f"{completed_count}/{total} {result.item.relative} {result.status}")
+                    if self.cancelled:
+                        aborted = True
+                        return
                     yield row
                 _submit_more()
-        except KeyboardInterrupt:
+        except BaseException:
             aborted = True
             raise
         finally:
-            pool.shutdown(wait=not (aborted or timed_out_any or self.cancelled), cancel_futures=True)
+            if aborted or self.cancelled:
+                for fut in in_flight:
+                    fut.cancel()
+            pool.shutdown(wait=not (aborted or self.cancelled), cancel_futures=True)

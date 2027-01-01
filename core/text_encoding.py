@@ -16,6 +16,7 @@ Deterministic BOM hierarchy:
 """
 from __future__ import annotations
 
+import codecs
 import os
 import re
 import time
@@ -63,7 +64,8 @@ def _is_plausible_cp932(text: str) -> bool:
     """
     has_cjk = False
     for ch in text:
-        if "\x80" <= ch <= "\x9f":
+        if ("\x7f" <= ch <= "\x9f" or "\ue000" <= ch <= "\uf8ff"
+                or (ch < " " and ch not in "\t\r\n")):
             return False
         # Japanese CJK ranges:
         # \u3000-\u303f: CJK symbols and punctuation
@@ -74,6 +76,7 @@ def _is_plausible_cp932(text: str) -> bool:
         if (
             "\u3000" <= ch <= "\u30ff"
             or "\u4e00" <= ch <= "\u9fff"
+            or "\uff01" <= ch <= "\uff60"
             or "\uff61" <= ch <= "\uff9f"
         ):
             has_cjk = True
@@ -141,6 +144,8 @@ def detect_encoding_and_decode(raw_bytes: bytes) -> DecodedText:
                 ) from utf8_err
 
     # 4. Detect native newline
+    if "\x00" in text:
+        raise UnicodeDecodeError(encoding, raw_bytes, 0, len(raw_bytes), "NUL in text")
     if "\r\n" in text:
         newline = "\r\n"
     elif "\r" in text and "\n" not in text:
@@ -169,7 +174,7 @@ def encode_with_metadata(
         lines = re.split(r"\r\n|\r|\n", text)
         text = newline.join(lines)
 
-    norm_enc = encoding.lower().replace("_", "-")
+    norm_enc = codecs.lookup(encoding).name
     data = text.encode(encoding)
 
     if has_bom:

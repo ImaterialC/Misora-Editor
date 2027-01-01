@@ -1,6 +1,6 @@
 # Agent Operating Contract
 
-This contract applies to every coding agent (web, desktop, IDE, or local PC). Do not assume the runtime has loaded repository guidance automatically.
+Applies to every coding agent. Read repository guidance explicitly.
 
 ## Start here — strict context budget
 1. Read `PROJECT_STATE.md` and `docs/ai/CONTEXT_ROUTER.md`.
@@ -9,10 +9,8 @@ This contract applies to every coding agent (web, desktop, IDE, or local PC). Do
 4. Never bulk-load `CHANGELOG.md`, `docs/archive/**`, audit ledgers, or the generated symbol index.
 
 ## Authority and freshness
-- The checked-out source and executable tests establish current behavior. A document is a map or recorded contract, not proof that code still matches it.
-- `docs/specs/TECHNICAL_SPEC.md` describes behavior contracts; `docs/project/DECISIONS.md` contains binding Project Lead decisions.
-- `docs/architecture/ARCHITECTURE.md` describes module ownership. Verify the relevant imports, class MRO, and method definition in source before editing.
-- `docs/architecture/MISORA_SYMBOL_INDEX.md` is generated navigation only. It does not prove reachability, ownership, test coverage, or dead code.
+- Verify behavior in source and executable tests. See `docs/specs/TECHNICAL_SPEC.md` for contracts and `docs/project/DECISIONS.md` for binding decisions.
+- Check ownership in `docs/architecture/ARCHITECTURE.md`, then verify imports, MRO and definitions in source. The generated symbol index is navigation only.
 - Root `__init__.py` is the single `__version__` authority. See `PROJECT_STATE.md` and `docs/project/DECISIONS.md` for release status and versioning policy.
 - Evidence and lifecycle are separate. Repeated text is not confirmation.
 
@@ -33,7 +31,7 @@ This contract applies to every coding agent (web, desktop, IDE, or local PC). Do
 
 ## Misora architecture boundaries
 - Keep one `tk.Tk()` root: `MisoraApp`. Dialogs use `Toplevel(parent=...)`.
-- The current `MisoraApp` mixin order and module ownership are recorded in `docs/architecture/ARCHITECTURE.md`. Preserve the order unless an approved architectural task changes it.
+- Preserve the `MisoraApp` mixin order unless an architectural change is approved.
 - Extracted `ui/` modules must not import `misora` at module scope. Use the existing late-binding compatibility seam where legacy monkey-patching must remain observable.
 - Keep AST/model mutation, undo transaction kernels, persistence, and disk-writing operations in their established core/host owners. UI extraction is not permission to move behavior or redesign it.
 - Workers never call Tk or mutate documents/undo state. Capture immutable snapshots and marshal results to the UI thread.
@@ -42,9 +40,9 @@ This contract applies to every coding agent (web, desktop, IDE, or local PC). Do
 ## Implementation and verification
 - Before changing code, read only the relevant section of `docs/specs/TECHNICAL_SPEC.md`, then verify the actual symbols and focused tests.
 - Use risk-tiered verification via `python -B -W error::SyntaxWarning -m tests.run_tier`:
-  - **Tier 0 (smoke-only):** `docs/**`, `assets/**`, `*.md`, `*.ico/png/jpg/gif/webp/ttf`, `misora_config.default.json`, `*.bat`, `__init__.py` — compile + JSON/asset smoke only; **skip unit tests**.
-  - **Tier 1 (core safety):** 14 suites (data/binary/AST/XUAT/Undo/security/architecture guard/release) via `--tier 1`.
-  - **Tier 2 (subsystems/CLI/UI mixins):** 37 suites (Tier 1 + 23 domain/CLI/MTL/MeCab/UI-mixin suites) via `--tier 2`.
+  - **Tier 0 (smoke-only):** `docs/**`, `assets/**`, `*.md`, `*.ico/png/jpg/gif/webp/ttf`, `misora_config.default.json`, `*.bat` — compile + JSON/asset smoke only; **skip unit tests**.
+  - **Tier 1 (core safety, `requirements*.txt`):** 14 suites (data/binary/AST/XUAT/Undo/security/architecture guard/release) via `--tier 1`.
+  - **Tier 2 (including root `__init__.py` and releases):** 37 suites (Tier 1 + 23 domain/CLI/MTL/MeCab/UI-mixin suites) via `--tier 2`.
   - **Tier 3 (manual/hardware QA):** Windows 125% DPI, ATLAS, MeCab, live game client (`docs/project/MANUAL_QA.md`).
 - Do not add Tkinter widget tests, fixture-gated proprietary bundle tests, or brittle AST-policing tests.
 - Do not claim tests passed unless executed on the stated environment. Record exact command, environment, pass/skip/fail/error counts, and any blocker. A discovery count is not a pass count.

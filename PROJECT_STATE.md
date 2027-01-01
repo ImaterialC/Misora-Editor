@@ -1,7 +1,7 @@
 # Misora — Current Project State
 
-**Snapshot:** 2026-12-30 · v1.6.4 Windows release automation.
-**Version authority:** root `__init__.py` (1.6.4). Code merges advance compact +1 (DEC-31). See [release operations](docs/release.md) and [published versions](https://github.com/ImaterialC/Misora-Editor/releases).
+**Snapshot:** 2027-01-01 · v1.6.10 Wave 0 release candidate.
+**Version authority:** root `__init__.py` (1.6.10). Code merges advance compact +1 (DEC-31). See [release operations](docs/release.md) and [published versions](https://github.com/ImaterialC/Misora-Editor/releases).
 
 ## Current architecture
 
@@ -30,7 +30,7 @@
 
 ## Latest verification snapshot
 
-- **Tiered Test Pruning (`2026-12-30`, uncommitted on `v1.6.4`):** Replaced the unconditional 50-suite CI list with `tests/run_tier.py` (`Tier 0` smoke-only for config/assets/docs/bat/version bumps; `Tier 1` 14 core-safety suites; `Tier 2` 37 total headless suites) and pruned 100 redundant/live-Tk/fixture-gated test files (0 Tkinter widget tests remain). Full Tier 1/2 execution is pending local/CI verification.
+- **Wave 0 (`v1.6.10`, based on `8ced16c5`):** Root version changes and manual releases select all 37 headless suites. See [tier policy](docs/project/TEST_DEBT.md). ADV injection and Revert Auto Word Wrap handle missing spaces between segments. Runtime QA, Tier 2 results, recursive N-4 parity and Hosted CI remain unverified.
 - **`v1.6.2` Final Consolidated Gate (Windows / Python 3.12):** 48 registered headless suites in `.github/workflows/ci-headless.yml` Step D (`644` tests, `6` skipped, `0` fail, `0` error); isolated live Windows Tk suites passed: `test_v162_dialogs_live_tk` (2/2), `test_v161_theme_live_tk` (1/1), `test_v154_adv_live_tk` (8/8), `test_pa02b_live_tk` (7/7), `test_v15_s04_layout_drawer_controls` (8/8), `test_v15_s03_all_script_preview_paste` (10/10). `COMPILE PASS` (289 tracked `.py` files), AST zero-`import misora` across `ui/**` (71 files), `ui/ruby_layout.py` zero `tkinter`, `core/story_worker.py` zero `core.*`, 9-mixin MRO & `ChromeMixin` 16/16 lock passed.
 - **`v1.6.1` Final Consolidated Gate (Windows / Python 3.12):** 47 registered headless suites; isolated live Windows Tk suites passed: `test_v154_adv_live_tk` (8/8), `test_v15_track5_live_tk` (8/8), `test_v15_s04_layout_drawer_controls` (8/8), `test_pa02b_live_tk` (7/7), `test_v15_s03_all_script_preview_paste` (10/10), `test_v161_theme_live_tk` (1/1), `test_v15_s09_core_fixes_54d` (`test_probe_5`/`test_probe_5b` PASS; pre-existing `test_probe_2` baseline debt per `TEST_DEBT.md` #2). `COMPILE PASS` (280 tracked `.py` files). `PERF-01` `build_xuat_index` (60×40 = 2,400 pairs): cold `125.85 ms`, warm `53.97 ms` (~2.33× speedup).
 - **`v1.5.8` Auto Story Phase 3:** local and Hosted CI verification results, exact SHAs, report and merge state are recorded in the Phase 3 verification report in `ImaterialC/A`.

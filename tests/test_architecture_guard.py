@@ -92,14 +92,33 @@ class TestArchitectureGuard(unittest.TestCase):
                 bases.append(base.id)
             elif isinstance(base, ast.Attribute):
                 bases.append(base.attr)
-        self.assertEqual(tuple(bases[: len(EXPECTED_MIXIN_MRO)]), EXPECTED_MIXIN_MRO)
+        self.assertEqual(tuple(bases), (*EXPECTED_MIXIN_MRO, "Tk"))
 
     def test_symbol_indexer_includes_ui_and_core(self) -> None:
-        from tools.generate_symbol_index import INDEXED_PATHSPECS
+        from tools.generate_symbol_index import INDEXED_PATHSPECS, indexed_paths
 
         specs = set(INDEXED_PATHSPECS)
-        for required in ("__init__.py", "misora.py", ":(glob)core/*.py", ":(glob)ui/**/*.py"):
+        for required in ("__init__.py", "misora.py", ":(glob)core/**/*.py", ":(glob)ui/**/*.py"):
             self.assertIn(required, specs)
+        paths = set(indexed_paths(REPO_ROOT))
+        for module in ("word_wrap.py", "mecab/formatter.py", "glossary_v4/masking.py", "mtl_plugins/sugoi_plugin.py"):
+            self.assertIn(REPO_ROOT / "core" / module, paths)
+
+    def test_index_guard_rejects_nested_scratch_sources(self):
+        import subprocess
+        import tempfile
+        from tools.generate_symbol_index import check_clean_indexed_sources
+
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            subprocess.run(["git", "init", "-q"], cwd=root, check=True)
+            scratch = root / "core" / "scratch"
+            scratch.mkdir(parents=True)
+            (scratch / "local.py").write_text("", encoding="utf-8")
+            for ignore in ("", "core/scratch/"):
+                (root / ".gitignore").write_text(ignore, encoding="utf-8")
+                with self.assertRaisesRegex(RuntimeError, "local.py"):
+                    check_clean_indexed_sources(root)
 
 
 if __name__ == "__main__":

@@ -56,7 +56,9 @@ def inject(doc, addresses, restored, wrap):
     Returns the set of modified dialogue/narration record UIDs so optional
     PA-04 auto-insert box splitting knows which boxes changed.
     """
-    modified_uids = set()
+    from .story_qc import glued_adv_boundaries
+
+    source_by_slot = {}
     for field in addresses:
         parts = field["parts"].copy()
         for offset, value in field.get("auto", {}).items():
@@ -73,8 +75,15 @@ def inject(doc, addresses, restored, wrap):
                 raise ValueError("source address changed")
             args[field["arg"]] = "".join(parts)
             if field["role"] in ("dialogue", "narration"):
-                modified_uids.add(rec.uid)
-    return modified_uids
+                if field["ids"] or field.get("auto"):
+                    source_by_slot[rec.uid, field["arg"]] = "".join(field["parts"])
+    for _, left, i, right, j, _ in glued_adv_boundaries(doc, source_by_slot):
+        if (left.uid, i) in source_by_slot:
+            left.args[i] += " "
+        else:
+            # Only the right argument was bound. Never enlist its neighbor.
+            right.args[j] = " " + right.args[j]
+    return {uid for uid, _ in source_by_slot}
 
 
 def _normalize_box_lines(text: str, break_char: str) -> str:

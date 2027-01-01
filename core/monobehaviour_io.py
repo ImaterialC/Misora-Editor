@@ -18,7 +18,6 @@ from __future__ import annotations
 
 import hashlib
 import math
-import uuid
 from collections.abc import Mapping
 from pathlib import Path
 from typing import Any, Callable, Dict, List, Optional, Tuple, Union
@@ -26,11 +25,9 @@ from typing import Any, Callable, Dict, List, Optional, Tuple, Union
 from . import bundle_io
 from .bundle_io import (
     BundleIOError,
-    ExternalBundleModifiedError,
     FileFingerprint,
     _get_raw_bytes,
     _obj_key,
-    compute_file_fingerprint,
     dispose_unity_env,
 )
 
@@ -254,16 +251,6 @@ def _rollback_target(mb_obj: Any, orig_raw: bytes, original_tree: Optional[Dict[
     mb_obj.save_typetree(original_tree)
 
 
-def _find_check_target(env_check: Any, target_key: Any, target_path_id: Any) -> Any:
-    fallback = None
-    for o in env_check.objects:
-        if _obj_key(o) == target_key:
-            return o
-        if fallback is None and getattr(o, "path_id", None) == target_path_id:
-            fallback = o
-    return fallback if not isinstance(target_key, tuple) else None
-
-
 def save_monobehaviour_typetree(
     env: Any,
     mb_obj: Any,
@@ -296,28 +283,7 @@ def save_monobehaviour_typetree(
     with bundle_io.acquire_save_slot():
         tmp_path: Optional[Path] = None
         try:
-            source_fingerprint: Optional[Tuple[int, int]] = None
-            if expected_source_sha256 is not None:
-                expected_norm = expected_source_sha256.lower()
-                if not out_path.is_file():
-                    raise ExternalBundleModifiedError(
-                        f"Source bundle '{out_path.name}' no longer exists on disk.",
-                        path=out_path, expected_sha256=expected_norm, actual_sha256=None,
-                    )
-                try:
-                    live_fp = compute_file_fingerprint(out_path)
-                except FileNotFoundError as exc:
-                    raise ExternalBundleModifiedError(
-                        f"Source bundle '{out_path.name}' no longer exists on disk.",
-                        path=out_path, expected_sha256=expected_norm, actual_sha256=None,
-                    ) from exc
-                if live_fp.sha256 != expected_norm:
-                    raise ExternalBundleModifiedError(
-                        f"Source bundle '{out_path.name}' was modified externally on disk before save.",
-                        path=out_path, expected_sha256=expected_norm, actual_sha256=live_fp.sha256,
-                    )
-                source_fingerprint = (live_fp.mtime_ns, live_fp.size)
-
+            source_fingerprint = bundle_io._destination(out_path, expected_source_sha256)
             if not has_embedded_game_typetree(mb_obj):
                 raise BundleIOError("Target MonoBehaviour has no embedded game-specific TypeTree.")
             validate_finite_typetree(patched_tree)
@@ -335,24 +301,19 @@ def save_monobehaviour_typetree(
                     resolved_script = (ns, cls)
 
             target_key = _obj_key(mb_obj)
-            target_path_id = getattr(mb_obj, "path_id", None)
-            source_objects = list(env.objects)
+            source_objects = bundle_io._object_index(env.objects)
+            if source_objects.get(target_key) is not mb_obj:
+                raise BundleIOError("Target MonoBehaviour does not belong to the loaded bundle.")
             source_obj_count = len(source_objects)
             orig_raw = _get_raw_bytes(mb_obj)
             non_target_hashes: Dict[Any, str] = {}
-            for o in source_objects:
-                key = _obj_key(o)
+            for key, o in source_objects.items():
                 if key == target_key:
                     continue
                 non_target_hashes[key] = hashlib.sha256(_get_raw_bytes(o)).hexdigest()
 
-            if source_fingerprint is None and out_path.is_file():
-                st = out_path.stat()
-                source_fingerprint = (st.st_mtime_ns, st.st_size)
-
             out_path.parent.mkdir(parents=True, exist_ok=True)
-            tmp_path = out_path.with_name(f"{out_path.name}.{uuid.uuid4().hex}.tmp")
-
+            tmp_path = bundle_io._staging_path(out_path.parent)
             try:
                 mb_obj.save_typetree(dict(patched_tree))
                 saved_bytes = env.file.save(packer="original")
@@ -360,8 +321,9 @@ def save_monobehaviour_typetree(
 
                 env_check = bundle_io.get_unitypy().load(tmp_path.read_bytes())
                 try:
-                    target = _find_check_target(env_check, target_key, target_path_id)
-                    if target is None:
+                    checked = bundle_io._object_index(env_check.objects)
+                    target = checked.get(target_key)
+                    if target is None or target.type.name != "MonoBehaviour":
                         raise BundleIOError("Verification failed: target MonoBehaviour not found in repacked bundle.")
 
                     if resolved_script is not None:
@@ -395,7 +357,7 @@ def save_monobehaviour_typetree(
                         if _get_raw_bytes(target) != orig_raw:
                             raise BundleIOError("Verification failed: no-op save changed target raw bytes.")
 
-                    check_objects = list(env_check.objects)
+                    check_objects = checked.values()
                     if len(check_objects) != source_obj_count:
                         raise BundleIOError(
                             f"Verification failed: object count mismatch ({len(check_objects)} != {source_obj_count})."
@@ -416,8 +378,8 @@ def save_monobehaviour_typetree(
                 finally:
                     dispose_unity_env(env_check)
 
-                if backup_dir is not None and out_path.is_file():
-                    bundle_io._backup_bundle(out_path, Path(backup_dir))
+                if backup_dir is not None and source_fingerprint.identity is not None:
+                    bundle_io._backup_bundle(out_path, Path(backup_dir), source_fingerprint)
 
                 bundle_io.replace_file_with_retry(tmp_path, out_path, source_fingerprint)
             except Exception as exc:

@@ -108,6 +108,7 @@ from .word_wrap import (
     iter_graphemes,
     split_wrapped_lines_into_boxes,
     strip_carryover_tag_seam,
+    needs_inter_segment_space,
     unwrap_text,
     wrap_text,
 )
@@ -179,5 +180,5 @@ __all__ = [
     "TIER_BOUNDARY_DIGITS", "DIALOGUE_SAFE_MAX_LINES", "DialogueTierResult",
     "digit_sample", "compute_tier_reference_widths", "compute_dialogue_tier", "get_tier_palette",
     "WrapResult", "iter_graphemes", "split_wrapped_lines_into_boxes", "wrap_text",
-    "UnwrapResult", "strip_carryover_tag_seam", "unwrap_text",
+    "UnwrapResult", "needs_inter_segment_space", "strip_carryover_tag_seam", "unwrap_text",
 ]
