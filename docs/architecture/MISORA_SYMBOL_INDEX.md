@@ -4,15 +4,15 @@
 > **Navigation aid only:** declarations do not prove runtime reachability, call relationships, test coverage, safety, or dead code.
 > Domain grouping is heuristic, not semantic classification.
 
-- Indexed Source Revision: `01a77e6aea95b1d2b6ec8ff1a05b61f781cc6d3d`
-- Indexed Python files: 169
+- Indexed Source Revision: `8e5e1399f2b614a9de963d8ec1bf9eadfa5accee`
+- Indexed Python files: 170
 - Parser: Python `ast` (stdlib); UTF-8 decoding is strict.
 
 ## Source fingerprints
 
 | File | SHA-256 | AST declarations |
 |---|---|---:|
-| `__init__.py` | `237410a6cfa11b2692647aa43cf78866d8ff18da545cab5a263c9f12a87cecff` | 0 |
+| `__init__.py` | `8b72af149eccb34beb2d163930cc1df62093ba11f1300699498b2eb3cac6fae9` | 0 |
 | `assets/__init__.py` | `de5ad5cb29babb13990158ea9c65b008fa277e0dfed9a2f00df0a3027930140c` | 0 |
 | `assets/icon.py` | `8641ce33ad1b52bb46ad5319e7b564eb1085ff807216fb679e5ec780df4c9f0e` | 9 |
 | `assets/preview_frames.py` | `b55f36432bd84babd3e1f1c932189e9292044247bdd27e8183787b46cece6e87` | 14 |
@@ -23,11 +23,11 @@
 | `core/ai_prompt_presets.py` | `1127725bc44355d908826cc7eeccd0bbbe508281f5adafcb42afa736ef51cdf3` | 12 |
 | `core/boot_guard.py` | `21e74ba48d83b00826ff227c2a3fd6c2cb277db8afd8da19fbb82a4e569724ee` | 17 |
 | `core/bundle_import.py` | `dfb82ba1c6545ebbab7049bbfeae3d4bdd9d1bca1fef02f082bc62c702aac8ad` | 4 |
-| `core/bundle_integrity.py` | `e71f0b798fbaceef50e45ac3a7fcb6e87ae4fd41208fa086aea325223d5b5e76` | 32 |
+| `core/bundle_integrity.py` | `69e12ecdc2c157f34e5841e9d3f6fb6e2ec5310bee5ed0d7caf07e0e75e75ab1` | 34 |
 | `core/bundle_io.py` | `8b902abee70828b0d3fb666d8303ef00ff89f6cdfa23ec35b59a3f25c599cf3a` | 25 |
 | `core/continuation_box.py` | `a9a929ed54d808df675e58b26af7f29a71f3efb3a578d8eb44958ca4deb3ebb7` | 18 |
 | `core/font_manager.py` | `bbf899669cea67735faedfc319a7905192a5f87e24e5a3069bdb31db7f4d9965` | 10 |
-| `core/global_reference.py` | `323a4355dae16fad3e3a03157a4abeeeb0eae06fd1c326b6fc97fccf12c5d6c7` | 6 |
+| `core/global_reference.py` | `f60cb01ca7178835b1c706d470798adae052e12a9a45c1cdc4d12ba2459937a8` | 8 |
 | `core/glossary_v4/__init__.py` | `56739fba3c69d94e59a47c764baea2a529f74373e627df1f4083ee80f75f1438` | 0 |
 | `core/glossary_v4/catalog.py` | `1e5b6c96859000695a4a01b638516fb49c32e208ae46aefd9747e40c3d90aa44` | 20 |
 | `core/glossary_v4/desktop.py` | `c1cb2d2497e358bede9c87c1174556293ef8a7e6c65895bd5dd4d7d821324366` | 37 |
@@ -38,7 +38,7 @@
 | `core/glossary_v4/validation.py` | `cfc823df489ad54a294c8bcbfa3710e50c88d276632bbf12869b4d2fe67dc3f3` | 12 |
 | `core/glossary_v4/worker.py` | `5b2feaa282b9606331d50fe867c0ee623d68b532dab232105c4d33564e96c75f` | 13 |
 | `core/inject_workflow.py` | `abdaa4907b41ecd1b48185303138d92212972caee98b50f844f8c66332c68345` | 15 |
-| `core/installed_bundles.py` | `fe129269abdd8944afcb4f53c1dd03d68f9f6985ad473e729f8a875f7e07ce91` | 28 |
+| `core/installed_bundles.py` | `1b88bb323b198c5e18865ad91eee94cfb3fb5180d9f50df38a1ed4b351c3a10a` | 30 |
 | `core/lipsync_others.py` | `142fa452924b3c66937ce3dd95481c52c602a5093b2b816d58ecafd45dbdd137` | 54 |
 | `core/logger.py` | `b85a90873658420afc6aa7a4b7f79a004707b7dbfd187e3239b67774c983ade4` | 23 |
 | `core/mecab/__init__.py` | `ea6387830556e7733ca3f425eef5a2fadc55ba2df66ed630686ddbc50cbd1dee` | 0 |
@@ -59,12 +59,13 @@
 | `core/mtl_plugins/sugoi_plugin.py` | `53e6c8b8658739dca9dee1b860e5e60a8d329928ea83d0f1191281ad1cf21814` | 5 |
 | `core/ngui_tags.py` | `a40beb9914035f455ca637464a373b8250865104efc7b00763b969703b8dd12c` | 8 |
 | `core/raw_text_snapshot.py` | `812208a28f372ae6f1cf42ac6717143eab314ae3e75a8b225791d89a8aaef6d3` | 17 |
-| `core/regional_integrity.py` | `f9ee4c2e0b6d75ac4df281e58965998e0f53c95de3bdf729456bb01d2b2d68da` | 8 |
-| `core/regional_merge.py` | `cae7b33ed771f8343548d0cb419c85a5078ebcfe31e652fe39408d959b56edb3` | 22 |
-| `core/repair_plan.py` | `0c178b6e9cf901b7263f193a6242f25ddb1edcf3366376003341e5991f1c02ca` | 8 |
-| `core/repair_session.py` | `93ba78d2fd4885ae8141afebf0b957356c7e81aea1a5d522a83557b38b97d068` | 16 |
-| `core/repair_state.py` | `393465a095373b704d6880deb28d22a7f7ff75fde4b93ca8f6a5c18948c6d8bd` | 18 |
-| `core/repair_story.py` | `4257d7150cbcf7ebb16c3c50cbdb344e7b1ca2f87b46780d130e4a5f10746514` | 12 |
+| `core/regional_integrity.py` | `a3d64122cfbfc3ec3a02115748ca7203870048c99dec43d4de8518b134e9ebe5` | 8 |
+| `core/regional_merge.py` | `ac0e947bdbf994623fb080fc4399945d97d5ee765870ba9529a642f80e83cbd4` | 22 |
+| `core/repair_duplicates.py` | `f0c298a421c27a573b49f4d22d1802ea9fe5f55a421d4cb241d8d56445f7b2ab` | 14 |
+| `core/repair_plan.py` | `b1d32bef4a647776b6f7ec95a66d566da44d323b71e6f309f3afa5f1d78da7ac` | 11 |
+| `core/repair_session.py` | `1bb5146c758944885684c8e278b2cee0b19d9e8c3455506fa43c9c0017e8059a` | 32 |
+| `core/repair_state.py` | `17d03410fc8e04f59aaffc477d5da999766c1aefe68ca1869f698767c84e484f` | 28 |
+| `core/repair_story.py` | `78aa197d6dcd7d54c551448470263354deaf02b2e7709b879eb2c1e3fc8a8e13` | 17 |
 | `core/ruler_tiers.py` | `37ea51806eda9d50e0f4df2a67450f171af1d5128031316fe66cf53e8d90cb88` | 12 |
 | `core/script_codec.py` | `dc6cdeae675c4776d967255873724e366eb7ca7693272d4184f5e6c5cdeed6c9` | 16 |
 | `core/search_engine.py` | `386c4a62e940a50ebfe0d5755d20fca3722dd21c01aefaaacc38ab52b9eb0871` | 49 |
@@ -75,17 +76,17 @@
 | `core/story_bundle.py` | `c7076dce2dee239fe2ed91dd840b34c6d3347a95c9dfcb0b2aea6a35528a79a8` | 6 |
 | `core/story_config.py` | `e07c7598f05ed4f732b3b0f37837f688acecf2855d4b9094a05754d4c921af48` | 41 |
 | `core/story_dashboard.py` | `04518ba549e39553ef4cb2cee6140a37d0060ac1aff3a0e9eabe03b945ba32c2` | 31 |
-| `core/story_dispatch.py` | `6ed295c0be026432e0a666a32d2583f1e407afdd22835c1d95ce0916ddad426d` | 40 |
+| `core/story_dispatch.py` | `5c18a73d28b35235d240ff18c14e875779994bff10aaf9214b0998d10b48a1f8` | 40 |
 | `core/story_family.py` | `b458cde35c84ca11b3e9ba9fa2b93cdaa8bfed44621f75617b66f1c64e888aab` | 9 |
 | `core/story_files.py` | `433f01e0769438012b5258c10d3445d42d55932baf55e8b8c0994011f55285db` | 13 |
 | `core/story_holds.py` | `9e43d79583b52829a090b021493583092e75ae2505c2c58c2654aa0896e5ccdb` | 8 |
 | `core/story_kyouka.py` | `10bd7f237c3e6dadb17c8d8d3b57eed392d78aa50c41f1594c3030fb5dd6b4a8` | 27 |
-| `core/story_launcher.py` | `6498a0f68208268656e283cd85653c10ba3a63210000823f23a070cb3a020153` | 57 |
-| `core/story_packet.py` | `9feb6d4333fc71c83ccbaacb1ad0c7f73a5e567692edc616ba66b8c2af32add7` | 14 |
+| `core/story_launcher.py` | `e330cb5bfcfda6f933f2da5784fc55b71a912498c662b8765c5a72aa575edca2` | 60 |
+| `core/story_packet.py` | `d5e436ab26e939186b86d8276559b3a8238d099e3e2375cfd9f22f8715ec7e81` | 14 |
 | `core/story_parallel.py` | `666b7837aa79cc8953202b7c7dc96548672f22cfcff02359ffc6628b73ffbe79` | 10 |
 | `core/story_progress.py` | `c7b5336ccc2388b8c16af01d91bdcbb30e7bf6df35964112100009a0993a1a19` | 27 |
 | `core/story_qc.py` | `598e45cc4ec506c2337e1b6bc954e85d4356c5997e85299920559287b486feea` | 15 |
-| `core/story_reset.py` | `e4310dcc7bc5cbeffff2e5fb64990bdf65759d4f78494d43f651b002cf1fcc3e` | 18 |
+| `core/story_reset.py` | `02033941babde20e60582ce5dd4e5d9179cdaffb827c61fccffb7484c8bd07d8` | 19 |
 | `core/story_resilience.py` | `ac15fc5cfe258e5757dd06e8d26318954316c70baafbb0e1249840fe7c7c71e2` | 13 |
 | `core/story_web.py` | `5eb99330a8f439da10c6aaaf0505d281381570ff508505e6c3e527b849d3c7ff` | 59 |
 | `core/story_worker.py` | `fa8d3b4ff00139234a26d8b3283e37c41575cc15f473ca5e9183a2288da4e78a` | 60 |
@@ -97,7 +98,7 @@
 | `core/subtitle_session.py` | `6501a1ad2f7d4a76308cdcb9a29c3ffab242a990297c6c1319a7b5f68d906baf` | 9 |
 | `core/text_encoding.py` | `edfc1058ccb2ff2a3a98be5442bfeeff17121cead7ebf50c3a48a48782c0307a` | 14 |
 | `core/tier2_backup.py` | `3d391afc3fa2d90a39d3fe361e067dd486bb5f69a74a9b50f1455c55373bab69` | 37 |
-| `core/translation_inspector.py` | `8e6aee920f51e78ad2adacbe176d2496862d1e661b1cb56bc3b5f1678005fdd1` | 18 |
+| `core/translation_inspector.py` | `e9505eb055cac29dddcc4936b028e39a1359a1830dca7b6193032991b12fe370` | 18 |
 | `core/undo_journal.py` | `951076e3f3673c279a7104ea3de8ba0a2fd1edd903f4985c3ea21380a83dc9b1` | 46 |
 | `core/voice_evidence.py` | `6267acb917beea2443cfa5583345ff4cd74f85fbf744bc802586670167ef1d5b` | 4 |
 | `core/win32_process.py` | `5a9e2e44dc9c8d2f6c70a99a66349c5eebd6f2d25c901e1830aa121f29894527` | 5 |
@@ -114,8 +115,8 @@
 | `ui/ai_prompt_panel.py` | `1a71854608e341b0847a270292174702876b81499497f36cc95e6aa345f9a235` | 36 |
 | `ui/dark_menubar.py` | `eddce83cb99047af6567f8993a7fb042dd3a270deda9255d080387f672eaece0` | 19 |
 | `ui/dialogs/__init__.py` | `59582a96c1dafffebd4ba6bf0f473ef391470135c3eeb54291a6309d6187bc0c` | 0 |
-| `ui/dialogs/bundle_audit_common.py` | `1dfa6ece26c8990a1ec3482d651d4b52798c652c6ee9087d5d1a90c401a324ad` | 33 |
-| `ui/dialogs/bundle_integrity_dialog.py` | `9108ef633bede51e0c225b1557c1f223e2934920c10c66d1d6a8dde1b171b505` | 5 |
+| `ui/dialogs/bundle_audit_common.py` | `97b42a440b5e9fa88ab468093c61d29a78f2ef8e67dae1429aa21aa5a9e4769a` | 37 |
+| `ui/dialogs/bundle_integrity_dialog.py` | `5e25ed2a7655208f787f982f4fddf45347381e78f8acd0ca80f7bf404e6caf68` | 5 |
 | `ui/dialogs/common.py` | `d5edee96403c0301750ef89d965cb4da2fcf68b69363d07ee04cdfa53969c3b0` | 29 |
 | `ui/dialogs/continuation_warning.py` | `24019192d6f3ea32680c5f09aa23dc34a31af84c33d39a1c5ed403e0d190654c` | 8 |
 | `ui/dialogs/debug_console.py` | `9025db2d44b042d67e6ff811a7dad3a7cac0d192e606f70b0b3183c5f519d304` | 38 |
@@ -145,7 +146,7 @@
 | `ui/kernels/adv_host_kernel.py` | `97a8710542c69e9532db8585c20d069bab5f581371b446e246d171dc23c9efe3` | 53 |
 | `ui/kernels/box_clipboard_raw_kernel.py` | `ac1d39166eef63cfba2e605e67bafd904ccede8f4ddf942db97bf59eeb059dac` | 22 |
 | `ui/kernels/box_edit_kernel.py` | `5771a3418a171927a91bbd706f3494aaa604233f5c5784bbb18c80a1d6c0ea55` | 13 |
-| `ui/kernels/bundle_tools_kernel.py` | `3fb3175ccbf97462c858917c90a0b21aa25c06a763e4bbd15a3dee42910732b0` | 17 |
+| `ui/kernels/bundle_tools_kernel.py` | `dc5d01bb00f52214a9feaa8957f79dd10258eccd732272911c9a9d7562f41bfa` | 18 |
 | `ui/kernels/document_io_kernel.py` | `7582ccc81e51b20e2e30fa340b5305eb45c6e502ddbfce36336a98f873a49b3f` | 40 |
 | `ui/kernels/glossary_host_kernel.py` | `3988e35aefd52b5cbb02a177e3e74a9f71ea3fce01d5509ff3c5ee763dd3505d` | 23 |
 | `ui/kernels/lifecycle_prefs_kernel.py` | `96ae9955e4bc39a4ebad8e356971b953690f057855b9dee6b2f1bf4e65e6d546` | 47 |
@@ -304,38 +305,40 @@
 | Bundle / persistence | `core/bundle_import.py` | 44 | function | `bundle_kind_label` | `kind: str` |
 | AST / serialization | `core/bundle_import.py` | 48 | function | `build_parse_result_from_document` | `doc: Any, *, format_name: str='unity3d'` |
 | Bundle / persistence | `core/bundle_import.py` | 104 | function | `extract_bundle_import_payload` | `bundle_path: Union[str, Path]` |
-| Bundle / persistence | `core/bundle_integrity.py` | 29 | class | `Backup` | `` |
-| Bundle / persistence | `core/bundle_integrity.py` | 38 | class | `Health` | `` |
-| Bundle / persistence | `core/bundle_integrity.py` | 59 | method | `Health.audio_unverified` | `self` |
-| Bundle / persistence | `core/bundle_integrity.py` | 63 | method | `Health.can_repair` | `self` |
-| Bundle / persistence | `core/bundle_integrity.py` | 68 | method | `Health.cdn_missing` | `self` |
-| Bundle / persistence | `core/bundle_integrity.py` | 72 | method | `Health.has_health_issues` | `self` |
-| Bundle / persistence | `core/bundle_integrity.py` | 84 | method | `Health.can_revert_wrap` | `self` |
-| Bundle / persistence | `core/bundle_integrity.py` | 101 | function | `_norm_break_count` | `text: str` |
-| Bundle / persistence | `core/bundle_integrity.py` | 107 | function | `_clean_illegal_breaks_only` | `text: str` |
-| AST / serialization | `core/bundle_integrity.py` | 122 | function | `_dialogue_boxes` | `slots` |
-| Bundle / persistence | `core/bundle_integrity.py` | 131 | function | `_glued_pairs` | `segs, originals, text, brk='\n'` |
-| Bundle / persistence | `core/bundle_integrity.py` | 146 | function | `_adv_health_metrics` | `view, original` |
-| Bundle / persistence | `core/bundle_integrity.py` | 198 | function | `_health_issue_reason` | `wrapped_slots: int, overflow_boxes: int, continuation_boxes: int, illegal_break_slots: int, stripped_break_slots: int, empty_continuations: int, glued_multiseg_boxes: int` |
-| Bundle / persistence | `core/bundle_integrity.py` | 225 | function | `_backup_index` | `audit` |
-| Bundle / persistence | `core/bundle_integrity.py` | 252 | function | `_verified` | `audit, item, index, original, current, inspection=None` |
-| Bundle / persistence | `core/bundle_integrity.py` | 272 | function | `verified_backups` | `audit, result` |
-| Bundle / persistence | `core/bundle_integrity.py` | 279 | function | `inspection_backups` | `audit, results` |
-| Bundle / persistence | `core/bundle_integrity.py` | 301 | function | `check_integrity` | `audit: Audit, **selection` |
-| Bundle / persistence | `core/bundle_integrity.py` | 406 | function | `_guard` | `audit, result, original=None` |
-| Bundle / persistence | `core/bundle_integrity.py` | 440 | function | `_tag` | `` |
-| Bundle / persistence | `core/bundle_integrity.py` | 444 | function | `_owned_receipt` | `audit, result, backup` |
-| Bundle / persistence | `core/bundle_integrity.py` | 480 | function | `_retire` | `claim, backup` |
-| Bundle / persistence | `core/bundle_integrity.py` | 491 | function | `_backup` | `audit, result, data` |
-| Bundle / persistence | `core/bundle_integrity.py` | 499 | function | `auto_rename` | `audit, result` |
-| Bundle / persistence | `core/bundle_integrity.py` | 515 | function | `quarantine` | `audit, result, *, original=None` |
-| Bundle / persistence | `core/bundle_integrity.py` | 542 | function | `_literals` | `audit, wanted` |
-| Bundle / persistence | `core/bundle_integrity.py` | 575 | function | `_translations` | `audit, original, keys` |
-| Bundle / persistence | `core/bundle_integrity.py` | 595 | function | `_save` | `loaded, doc, family, scratch, sha` |
-| Bundle / persistence | `core/bundle_integrity.py` | 604 | function | `preview_fill` | `audit, result` |
-| Bundle / persistence | `core/bundle_integrity.py` | 612 | function | `_rebuild` | `audit, result, original, scratch, fill, preview=None` |
-| Bundle / persistence | `core/bundle_integrity.py` | 664 | function | `recover` | `audit, result, *, backup=None, fill=False, preview=None` |
-| Bundle / persistence | `core/bundle_integrity.py` | 708 | function | `revert_autowrap` | `audit, result, *, merge_continuations: bool=True, flatten_all: bool=False, fix_illegal_breaks: bool=True` |
+| Bundle / persistence | `core/bundle_integrity.py` | 39 | class | `Backup` | `` |
+| Bundle / persistence | `core/bundle_integrity.py` | 48 | class | `Health` | `` |
+| Bundle / persistence | `core/bundle_integrity.py` | 70 | method | `Health.audio_unverified` | `self` |
+| Bundle / persistence | `core/bundle_integrity.py` | 74 | method | `Health.can_repair` | `self` |
+| Bundle / persistence | `core/bundle_integrity.py` | 79 | method | `Health.cdn_missing` | `self` |
+| Bundle / persistence | `core/bundle_integrity.py` | 83 | method | `Health.has_health_issues` | `self` |
+| Bundle / persistence | `core/bundle_integrity.py` | 95 | method | `Health.can_revert_wrap` | `self` |
+| Bundle / persistence | `core/bundle_integrity.py` | 112 | function | `_norm_break_count` | `text: str` |
+| Bundle / persistence | `core/bundle_integrity.py` | 118 | function | `_clean_illegal_breaks_only` | `text: str` |
+| AST / serialization | `core/bundle_integrity.py` | 133 | function | `_dialogue_boxes` | `slots` |
+| Bundle / persistence | `core/bundle_integrity.py` | 142 | function | `_glued_pairs` | `segs, originals, text, brk='\n'` |
+| Bundle / persistence | `core/bundle_integrity.py` | 157 | function | `_adv_health_metrics` | `view, original` |
+| Bundle / persistence | `core/bundle_integrity.py` | 209 | function | `_health_issue_reason` | `wrapped_slots: int, overflow_boxes: int, continuation_boxes: int, illegal_break_slots: int, stripped_break_slots: int, empty_continuations: int, glued_multiseg_boxes: int` |
+| Bundle / persistence | `core/bundle_integrity.py` | 236 | function | `_backup_index` | `audit` |
+| Bundle / persistence | `core/bundle_integrity.py` | 263 | function | `_verified` | `audit, item, index, original, current, inspection=None` |
+| Bundle / persistence | `core/bundle_integrity.py` | 283 | function | `verified_backups` | `audit, result` |
+| Bundle / persistence | `core/bundle_integrity.py` | 290 | function | `inspection_backups` | `audit, results` |
+| Bundle / persistence | `core/bundle_integrity.py` | 312 | function | `_inspect_one` | `audit: Audit, item: Candidate, index` |
+| Bundle / persistence | `core/bundle_integrity.py` | 431 | function | `check_integrity_with_views` | `audit: Audit, **selection` |
+| Bundle / persistence | `core/bundle_integrity.py` | 456 | function | `check_integrity` | `audit: Audit, **selection` |
+| Bundle / persistence | `core/bundle_integrity.py` | 460 | function | `_guard` | `audit, result, original=None` |
+| Bundle / persistence | `core/bundle_integrity.py` | 505 | function | `_tag` | `` |
+| Bundle / persistence | `core/bundle_integrity.py` | 509 | function | `_owned_receipt` | `audit, result, backup` |
+| Bundle / persistence | `core/bundle_integrity.py` | 545 | function | `_retire` | `claim, backup` |
+| Bundle / persistence | `core/bundle_integrity.py` | 556 | function | `_backup` | `audit, result, data` |
+| Bundle / persistence | `core/bundle_integrity.py` | 564 | function | `auto_rename` | `audit, result` |
+| Bundle / persistence | `core/bundle_integrity.py` | 580 | function | `quarantine` | `audit, result, *, original=None` |
+| Bundle / persistence | `core/bundle_integrity.py` | 607 | function | `_literals` | `audit, wanted` |
+| Bundle / persistence | `core/bundle_integrity.py` | 640 | function | `_translations` | `audit, original, keys` |
+| Bundle / persistence | `core/bundle_integrity.py` | 660 | function | `_save` | `loaded, doc, family, scratch, sha` |
+| Bundle / persistence | `core/bundle_integrity.py` | 669 | function | `preview_fill` | `audit, result` |
+| Bundle / persistence | `core/bundle_integrity.py` | 677 | function | `_rebuild` | `audit, result, original, scratch, fill, preview=None` |
+| Bundle / persistence | `core/bundle_integrity.py` | 729 | function | `recover` | `audit, result, *, backup=None, fill=False, preview=None` |
+| Bundle / persistence | `core/bundle_integrity.py` | 773 | function | `revert_autowrap` | `audit, result, *, merge_continuations: bool=True, flatten_all: bool=False, fix_illegal_breaks: bool=True` |
 | Bundle / persistence | `core/bundle_io.py` | 33 | function | `get_unitypy` | `` |
 | Bundle / persistence | `core/bundle_io.py` | 60 | class | `BundleIOError` | `` |
 | Bundle / persistence | `core/bundle_io.py` | 64 | class | `NoTextAssetBundleError` | `` |
@@ -391,10 +394,12 @@
 | Other / unclassified | `core/font_manager.py` | 232 | method | `FontManager.migrate_legacy_font` | `self, saved_value: Optional[str]` |
 | Bundle / persistence | `core/global_reference.py` | 14 | function | `load_catalog` | `` |
 | Other / unclassified | `core/global_reference.py` | 34 | function | `reference_path` | `item` |
-| Other / unclassified | `core/global_reference.py` | 44 | function | `protect` | `item, sha, cdn_sha=None` |
-| Other / unclassified | `core/global_reference.py` | 54 | function | `baseline` | `item, view, siblings=(), audit=None` |
-| Other / unclassified | `core/global_reference.py` | 85 | function | `receipt_path` | `audit, item, sha` |
-| Other / unclassified | `core/global_reference.py` | 90 | function | `receipt` | `audit, item, sha` |
+| Other / unclassified | `core/global_reference.py` | 50 | function | `is_legacy_global_path` | `item` |
+| Other / unclassified | `core/global_reference.py` | 54 | function | `classify_provenance` | `item, view=None, jp=None` |
+| Other / unclassified | `core/global_reference.py` | 69 | function | `protect` | `item, sha, cdn_sha=None, *, view=None, jp=None` |
+| Other / unclassified | `core/global_reference.py` | 88 | function | `baseline` | `item, view, siblings=(), audit=None` |
+| Other / unclassified | `core/global_reference.py` | 119 | function | `receipt_path` | `audit, item, sha` |
+| Other / unclassified | `core/global_reference.py` | 124 | function | `receipt` | `audit, item, sha` |
 | Other / unclassified | `core/glossary_v4/catalog.py` | 21 | function | `_unique` | `pairs` |
 | Other / unclassified | `core/glossary_v4/catalog.py` | 30 | function | `_invalid` | `value` |
 | Other / unclassified | `core/glossary_v4/catalog.py` | 35 | function | `decode` | `text: str` |
@@ -542,25 +547,27 @@
 | Bundle / persistence | `core/installed_bundles.py` | 72 | method | `Candidate.misnamed` | `self` |
 | Bundle / persistence | `core/installed_bundles.py` | 77 | class | `Slot` | `` |
 | Bundle / persistence | `core/installed_bundles.py` | 93 | method | `Slot.blank` | `self` |
-| Bundle / persistence | `core/installed_bundles.py` | 98 | class | `View` | `` |
-| Bundle / persistence | `core/installed_bundles.py` | 111 | method | `View.differences` | `self, other` |
-| Bundle / persistence | `core/installed_bundles.py` | 116 | function | `_number` | `value` |
-| Bundle / persistence | `core/installed_bundles.py` | 120 | function | `_adv` | `doc` |
-| Bundle / persistence | `core/installed_bundles.py` | 156 | function | `_project_adv` | `doc, slots` |
-| Bundle / persistence | `core/installed_bundles.py` | 208 | function | `_mono` | `doc, family` |
-| Bundle / persistence | `core/installed_bundles.py` | 240 | function | `hazards` | `text` |
-| Bundle / persistence | `core/installed_bundles.py` | 278 | function | `opened` | `path, family, sid` |
-| Bundle / persistence | `core/installed_bundles.py` | 293 | function | `describe` | `loaded, family, sid, registry=None` |
-| Bundle / persistence | `core/installed_bundles.py` | 338 | class | `InvalidContainer` | `` |
-| Bundle / persistence | `core/installed_bundles.py` | 342 | function | `inspect_file` | `item, path, registry=None, *, source=None, expected=None` |
-| Bundle / persistence | `core/installed_bundles.py` | 363 | class | `Audit` | `` |
-| Bundle / persistence | `core/installed_bundles.py` | 366 | method | `Audit.__init__` | `self, paths, *, config_path=None, backup_dir=None, progress=print, cancel_event=None, workers=None, resources=None, item_timeout=_resilience.DEFAULT_AUDIT_ITEM_TIMEOUT` |
-| Bundle / persistence | `core/installed_bundles.py` | 397 | method | `Audit.cancelled` | `self` |
-| Bundle / persistence | `core/installed_bundles.py` | 400 | method | `Audit._inventory` | `self, family` |
-| Bundle / persistence | `core/installed_bundles.py` | 420 | method | `Audit.source` | `self, family, sid, inventory=None` |
-| Bundle / persistence | `core/installed_bundles.py` | 428 | method | `Audit.pristine` | `self, item` |
-| Bundle / persistence | `core/installed_bundles.py` | 441 | method | `Audit.candidates` | `self, *, families=None, ids=None, sync_cdn=False, scope=None` |
-| Bundle / persistence | `core/installed_bundles.py` | 506 | method | `Audit.parallel` | `self, items, inspect, *, summary=lambda row: row, timeout_factory=None` |
+| Bundle / persistence | `core/installed_bundles.py` | 105 | function | `is_benign_cygames_quirk` | `warning: str` |
+| Bundle / persistence | `core/installed_bundles.py` | 110 | function | `structural_warnings` | `view, reference=None` |
+| Bundle / persistence | `core/installed_bundles.py` | 122 | class | `View` | `` |
+| Bundle / persistence | `core/installed_bundles.py` | 135 | method | `View.differences` | `self, other` |
+| Bundle / persistence | `core/installed_bundles.py` | 140 | function | `_number` | `value` |
+| Bundle / persistence | `core/installed_bundles.py` | 144 | function | `_adv` | `doc` |
+| Bundle / persistence | `core/installed_bundles.py` | 180 | function | `_project_adv` | `doc, slots` |
+| Bundle / persistence | `core/installed_bundles.py` | 232 | function | `_mono` | `doc, family` |
+| Bundle / persistence | `core/installed_bundles.py` | 264 | function | `hazards` | `text` |
+| Bundle / persistence | `core/installed_bundles.py` | 302 | function | `opened` | `path, family, sid` |
+| Bundle / persistence | `core/installed_bundles.py` | 317 | function | `describe` | `loaded, family, sid, registry=None` |
+| Bundle / persistence | `core/installed_bundles.py` | 362 | class | `InvalidContainer` | `` |
+| Bundle / persistence | `core/installed_bundles.py` | 366 | function | `inspect_file` | `item, path, registry=None, *, source=None, expected=None` |
+| Bundle / persistence | `core/installed_bundles.py` | 387 | class | `Audit` | `` |
+| Bundle / persistence | `core/installed_bundles.py` | 390 | method | `Audit.__init__` | `self, paths, *, config_path=None, backup_dir=None, progress=print, cancel_event=None, workers=None, resources=None, item_timeout=_resilience.DEFAULT_AUDIT_ITEM_TIMEOUT` |
+| Bundle / persistence | `core/installed_bundles.py` | 421 | method | `Audit.cancelled` | `self` |
+| Bundle / persistence | `core/installed_bundles.py` | 424 | method | `Audit._inventory` | `self, family` |
+| Bundle / persistence | `core/installed_bundles.py` | 444 | method | `Audit.source` | `self, family, sid, inventory=None` |
+| Bundle / persistence | `core/installed_bundles.py` | 452 | method | `Audit.pristine` | `self, item` |
+| Bundle / persistence | `core/installed_bundles.py` | 465 | method | `Audit.candidates` | `self, *, families=None, ids=None, sync_cdn=False, scope=None` |
+| Bundle / persistence | `core/installed_bundles.py` | 530 | method | `Audit.parallel` | `self, items, inspect, *, summary=lambda row: row, timeout_factory=None` |
 | Bundle / persistence | `core/lipsync_others.py` | 78 | class | `UnsupportedLipSyncBundleError` | `` |
 | Bundle / persistence | `core/lipsync_others.py` | 82 | class | `DummyLipSyncBundleError` | `` |
 | Bundle / persistence | `core/lipsync_others.py` | 86 | class | `EmptyLipSyncBundleError` | `` |
@@ -880,10 +887,10 @@
 | Other / unclassified | `core/regional_integrity.py` | 16 | function | `address` | `family, slot` |
 | Other / unclassified | `core/regional_integrity.py` | 28 | function | `_bounded` | `view` |
 | Other / unclassified | `core/regional_integrity.py` | 43 | function | `align` | `family, source, target` |
-| Other / unclassified | `core/regional_integrity.py` | 72 | function | `variants` | `item, view, registry, audit=None` |
-| Undo / document lifecycle | `core/regional_integrity.py` | 78 | function | `_delta` | `current, reference` |
-| Other / unclassified | `core/regional_integrity.py` | 84 | class | `Comparison` | `` |
-| Other / unclassified | `core/regional_integrity.py` | 93 | function | `compare` | `audit, item, view, jp, inspection` |
+| Other / unclassified | `core/regional_integrity.py` | 72 | function | `variants` | `item, view, registry, audit=None, *, jp=None` |
+| Undo / document lifecycle | `core/regional_integrity.py` | 81 | function | `_delta` | `current, reference` |
+| Other / unclassified | `core/regional_integrity.py` | 87 | class | `Comparison` | `` |
+| Other / unclassified | `core/regional_integrity.py` | 97 | function | `compare` | `audit, item, view, jp, inspection` |
 | UI / Tk | `core/regional_merge.py` | 27 | class | `Preview` | `` |
 | UI / Tk | `core/regional_merge.py` | 34 | method | `Preview.display` | `self` |
 | Other / unclassified | `core/regional_merge.py` | 52 | function | `_current` | `audit, row` |
@@ -897,69 +904,117 @@
 | Other / unclassified | `core/regional_merge.py` | 153 | function | `_select` | `target, entries, review, used, issues, repair=False` |
 | UI / Tk | `core/regional_merge.py` | 204 | function | `preview_merge` | `audit, row, review=None, *, verified=None` |
 | NGUI / CSIF | `core/regional_merge.py` | 277 | function | `_stage` | `audit, row, preview, directory` |
-| NGUI / CSIF | `core/regional_merge.py` | 288 | function | `stage_values` | `audit, item, source, jp, expected, directory` |
-| Other / unclassified | `core/regional_merge.py` | 322 | function | `_recheck` | `audit, row, preview` |
-| Other / unclassified | `core/regional_merge.py` | 327 | function | `_pretty` | `obj` |
-| Other / unclassified | `core/regional_merge.py` | 331 | function | `export_merge` | `audit, row, preview` |
-| Bundle / persistence | `core/regional_merge.py` | 349 | function | `load_review` | `path` |
-| Other / unclassified | `core/regional_merge.py` | 353 | function | `_single` | `audit, row` |
-| Search | `core/regional_merge.py` | 366 | function | `_replace` | `audit, row, data, previous, receipt, record` |
-| Other / unclassified | `core/regional_merge.py` | 387 | function | `apply_merge` | `audit, row, preview, *, accept_untranslated=False` |
-| Undo / document lifecycle | `core/regional_merge.py` | 420 | function | `undo_merge` | `audit, row` |
-| Other / unclassified | `core/repair_plan.py` | 18 | function | `language` | `value` |
-| Other / unclassified | `core/repair_plan.py` | 37 | function | `stats` | `view` |
-| Other / unclassified | `core/repair_plan.py` | 46 | class | `Decision` | `` |
-| Other / unclassified | `core/repair_plan.py` | 62 | method | `Decision.key` | `self` |
-| Other / unclassified | `core/repair_plan.py` | 67 | method | `Decision.binding` | `self` |
-| Other / unclassified | `core/repair_plan.py` | 75 | function | `_prove_additions` | `item, local, jp, rows` |
-| Other / unclassified | `core/repair_plan.py` | 118 | function | `_select_parts` | `d, eligible=None` |
-| Other / unclassified | `core/repair_plan.py` | 146 | function | `assess` | `audit, row, review=None` |
-| Other / unclassified | `core/repair_session.py` | 51 | function | `counts` | `items` |
-| Other / unclassified | `core/repair_session.py` | 63 | function | `_pre` | `value` |
-| Other / unclassified | `core/repair_session.py` | 67 | function | `_table` | `evidence` |
-| Other / unclassified | `core/repair_session.py` | 92 | class | `Session` | `` |
-| Other / unclassified | `core/repair_session.py` | 93 | method | `Session.__init__` | `self, audit, rows, selection, *, auto=True` |
-| Other / unclassified | `core/repair_session.py` | 109 | method | `Session.open` | `self, path` |
-| Other / unclassified | `core/repair_session.py` | 117 | method | `Session.refresh` | `self, audit, rows` |
-| Other / unclassified | `core/repair_session.py` | 151 | method | `Session.groups` | `self` |
-| Other / unclassified | `core/repair_session.py` | 180 | method | `Session.parts` | `self, key` |
-| Other / unclassified | `core/repair_session.py` | 186 | method | `Session.describe` | `self, action, keys` |
-| Other / unclassified | `core/repair_session.py` | 190 | method | `Session.render` | `self` |
-| UI / Tk | `core/repair_session.py` | 255 | method | `Session._review` | `self, audit, key` |
-| Other / unclassified | `core/repair_session.py` | 259 | method | `Session._one` | `self, audit, action, key, cache` |
-| Other / unclassified | `core/repair_session.py` | 300 | method | `Session._apply` | `self, audit, action, keys, via, publish` |
-| Other / unclassified | `core/repair_session.py` | 333 | method | `Session.run` | `self, audit, action, keys, via='agent', publish=False` |
-| Other / unclassified | `core/repair_session.py` | 363 | method | `Session.cli` | `self, audit, choose` |
-| Other / unclassified | `core/repair_state.py` | 16 | function | `now` | `` |
-| Other / unclassified | `core/repair_state.py` | 20 | function | `folder` | `state, resources` |
-| AST / serialization | `core/repair_state.py` | 24 | function | `records` | `state, resources` |
-| Bundle / persistence | `core/repair_state.py` | 39 | function | `save` | `audit, r` |
-| Other / unclassified | `core/repair_state.py` | 48 | function | `_proofs` | `path` |
-| Other / unclassified | `core/repair_state.py` | 52 | function | `_remember` | `audit, r, enabled` |
-| Other / unclassified | `core/repair_state.py` | 62 | function | `exclusions` | `lib, family, version, hashes, installed` |
-| Other / unclassified | `core/repair_state.py` | 81 | function | `_target` | `audit, r` |
-| Bundle / persistence | `core/repair_state.py` | 90 | function | `_backup` | `audit, r` |
-| Other / unclassified | `core/repair_state.py` | 97 | function | `_inputs` | `audit, r` |
-| Other / unclassified | `core/repair_state.py` | 110 | function | `verify` | `audit, r` |
-| NGUI / CSIF | `core/repair_state.py` | 148 | function | `stage` | `audit, r, *, final=False` |
-| Other / unclassified | `core/repair_state.py` | 169 | function | `prepare` | `audit, decision` |
-| Other / unclassified | `core/repair_state.py` | 221 | function | `_receipt_target` | `audit, r, item, after` |
-| Other / unclassified | `core/repair_state.py` | 232 | function | `_finish_install` | `audit, r, item` |
-| Other / unclassified | `core/repair_state.py` | 244 | function | `install` | `audit, r` |
-| Other / unclassified | `core/repair_state.py` | 261 | function | `recover_install` | `audit, r` |
-| Undo / document lifecycle | `core/repair_state.py` | 289 | function | `undo` | `audit, r` |
-| Other / unclassified | `core/repair_story.py` | 19 | class | `RepairLibrary` | `` |
-| Other / unclassified | `core/repair_story.py` | 21 | method | `RepairLibrary.__init__` | `self, audit, run` |
-| Other / unclassified | `core/repair_story.py` | 28 | method | `RepairLibrary.persist` | `self, record` |
-| Other / unclassified | `core/repair_story.py` | 31 | method | `RepairLibrary.current` | `self, run` |
-| Other / unclassified | `core/repair_story.py` | 38 | function | `pending` | `r` |
-| Other / unclassified | `core/repair_story.py` | 42 | function | `_packet` | `audit, r, glossary, resolution` |
-| Other / unclassified | `core/repair_story.py` | 63 | function | `send` | `audit, selected, via, *, publish=False` |
-| Other / unclassified | `core/repair_story.py` | 138 | function | `_web_inputs` | `lib, attempt` |
-| Other / unclassified | `core/repair_story.py` | 155 | function | `_git_blob_id` | `data` |
-| Other / unclassified | `core/repair_story.py` | 159 | function | `_reconcile_web` | `lib, attempt` |
-| Other / unclassified | `core/repair_story.py` | 210 | function | `_answers` | `lib, attempt` |
-| Other / unclassified | `core/repair_story.py` | 241 | function | `collect` | `audit, r, cache` |
+| NGUI / CSIF | `core/regional_merge.py` | 288 | function | `stage_values` | `audit, item, source, jp, expected, directory, *, modified_keys=None` |
+| Other / unclassified | `core/regional_merge.py` | 346 | function | `_recheck` | `audit, row, preview` |
+| Other / unclassified | `core/regional_merge.py` | 351 | function | `_pretty` | `obj` |
+| Other / unclassified | `core/regional_merge.py` | 355 | function | `export_merge` | `audit, row, preview` |
+| Bundle / persistence | `core/regional_merge.py` | 373 | function | `load_review` | `path` |
+| Other / unclassified | `core/regional_merge.py` | 377 | function | `_single` | `audit, row` |
+| Search | `core/regional_merge.py` | 390 | function | `_replace` | `audit, row, data, previous, receipt, record` |
+| Other / unclassified | `core/regional_merge.py` | 411 | function | `apply_merge` | `audit, row, preview, *, accept_untranslated=False` |
+| Undo / document lifecycle | `core/regional_merge.py` | 444 | function | `undo_merge` | `audit, row` |
+| Other / unclassified | `core/repair_duplicates.py` | 23 | function | `_now` | `` |
+| Other / unclassified | `core/repair_duplicates.py` | 27 | function | `_norm_root` | `path: Path \| str` |
+| Other / unclassified | `core/repair_duplicates.py` | 31 | function | `is_auto_misora_path` | `item` |
+| Other / unclassified | `core/repair_duplicates.py` | 37 | function | `_canonical_sort_key` | `row` |
+| Other / unclassified | `core/repair_duplicates.py` | 46 | class | `DuplicateGroup` | `` |
+| Other / unclassified | `core/repair_duplicates.py` | 56 | method | `DuplicateGroup.key` | `self` |
+| MTL / network | `core/repair_duplicates.py` | 60 | function | `_untranslated_count` | `row` |
+| Other / unclassified | `core/repair_duplicates.py` | 64 | function | `_has_hazards_or_corrupt` | `row` |
+| Other / unclassified | `core/repair_duplicates.py` | 72 | function | `classify_duplicate_group` | `family: str, sid: str, rows: tuple` |
+| Other / unclassified | `core/repair_duplicates.py` | 113 | function | `group_duplicates` | `rows` |
+| Other / unclassified | `core/repair_duplicates.py` | 126 | function | `receipts_dir` | `state: Path` |
+| Other / unclassified | `core/repair_duplicates.py` | 130 | function | `list_duplicate_receipts` | `state: Path, resources: Path, *, strict: bool=False, warnings=None` |
+| Other / unclassified | `core/repair_duplicates.py` | 155 | function | `resolve_duplicate_group` | `audit, group: DuplicateGroup, keep_path: Path` |
+| Undo / document lifecycle | `core/repair_duplicates.py` | 242 | function | `undo_duplicate_resolution` | `audit, receipt_path: Path` |
+| Other / unclassified | `core/repair_plan.py` | 25 | function | `language` | `value` |
+| Other / unclassified | `core/repair_plan.py` | 48 | function | `stats` | `view` |
+| Other / unclassified | `core/repair_plan.py` | 57 | class | `Decision` | `` |
+| Other / unclassified | `core/repair_plan.py` | 74 | method | `Decision.key` | `self` |
+| Other / unclassified | `core/repair_plan.py` | 79 | method | `Decision.path` | `self` |
+| Other / unclassified | `core/repair_plan.py` | 83 | method | `Decision.binding` | `self` |
+| Other / unclassified | `core/repair_plan.py` | 92 | function | `_prove_additions` | `item, local, jp, rows` |
+| Other / unclassified | `core/repair_plan.py` | 135 | function | `_select_parts` | `d, eligible=None` |
+| UI / Tk | `core/repair_plan.py` | 165 | function | `_has_resolvable_review` | `preview` |
+| UI / Tk | `core/repair_plan.py` | 173 | function | `assess_from_views` | `audit, row, *, view=None, jp=None, base=None, review=None` |
+| Other / unclassified | `core/repair_plan.py` | 355 | function | `assess` | `audit, row, review=None` |
+| Other / unclassified | `core/repair_session.py` | 112 | function | `_norm_path` | `path: Path \| str` |
+| Other / unclassified | `core/repair_session.py` | 116 | function | `counts` | `items` |
+| Bundle / persistence | `core/repair_session.py` | 128 | function | `_json_script_payload` | `obj` |
+| Other / unclassified | `core/repair_session.py` | 133 | function | `_pre` | `value` |
+| Other / unclassified | `core/repair_session.py` | 138 | class | `TriageEntry` | `` |
+| Other / unclassified | `core/repair_session.py` | 149 | method | `TriageEntry.is_actionable` | `self` |
+| Other / unclassified | `core/repair_session.py` | 153 | function | `classify_triage_entry` | `row, decision: Decision` |
+| Other / unclassified | `core/repair_session.py` | 210 | function | `_compact_metrics_table` | `evidence: dict` |
+| Other / unclassified | `core/repair_session.py` | 368 | class | `Session` | `` |
+| Other / unclassified | `core/repair_session.py` | 369 | method | `Session.__init__` | `self, audit, rows, selection, *, auto=False, views=None` |
+| Other / unclassified | `core/repair_session.py` | 400 | method | `Session.open` | `self, path` |
+| Other / unclassified | `core/repair_session.py` | 408 | method | `Session._assess_row` | `self, audit, row, views_map` |
+| Other / unclassified | `core/repair_session.py` | 422 | method | `Session._rebuild_indices` | `self, audit` |
+| Bundle / persistence | `core/repair_session.py` | 439 | method | `Session._reload_journals` | `self, audit` |
+| Other / unclassified | `core/repair_session.py` | 455 | method | `Session.refresh` | `self, audit, rows, *, views=None` |
+| Other / unclassified | `core/repair_session.py` | 479 | method | `Session.refresh_metadata` | `self, audit` |
+| Other / unclassified | `core/repair_session.py` | 500 | method | `Session.refresh_sids` | `self, audit, family_sids: set[tuple[str, str]]` |
+| UI / Tk | `core/repair_session.py` | 533 | method | `Session._review` | `self, audit, key` |
+| UI / Tk | `core/repair_session.py` | 538 | method | `Session._review_exists` | `self, key` |
+| Other / unclassified | `core/repair_session.py` | 545 | method | `Session.groups` | `self` |
+| Other / unclassified | `core/repair_session.py` | 583 | method | `Session.parts` | `self, key` |
+| Other / unclassified | `core/repair_session.py` | 589 | method | `Session.describe` | `self, action, keys` |
+| Other / unclassified | `core/repair_session.py` | 593 | method | `Session.target_paths_for_keys` | `self, keys` |
+| Other / unclassified | `core/repair_session.py` | 611 | method | `Session.bucket_entries` | `self, bucket: str` |
+| Other / unclassified | `core/repair_session.py` | 614 | method | `Session.actionable_count` | `self` |
+| Other / unclassified | `core/repair_session.py` | 617 | method | `Session.render` | `self` |
+| Other / unclassified | `core/repair_session.py` | 842 | method | `Session._one` | `self, audit, action, key, cache` |
+| Other / unclassified | `core/repair_session.py` | 885 | method | `Session._apply` | `self, audit, action, keys, via, publish` |
+| Other / unclassified | `core/repair_session.py` | 918 | method | `Session.run` | `self, audit, action, keys, via='agent', publish=False` |
+| Other / unclassified | `core/repair_session.py` | 953 | function | `_prompt_transport` | `` |
+| Other / unclassified | `core/repair_session.py` | 970 | function | `_pick_keys` | `label: str, available: list[str]` |
+| Other / unclassified | `core/repair_session.py` | 995 | function | `manage_active_jobs_cli` | `audit, choose` |
+| Other / unclassified | `core/repair_state.py` | 28 | function | `now` | `` |
+| Other / unclassified | `core/repair_state.py` | 32 | function | `_norm_root` | `path: Path \| str` |
+| Other / unclassified | `core/repair_state.py` | 36 | function | `folder` | `state, resources` |
+| Undo / document lifecycle | `core/repair_state.py` | 40 | function | `journal_filename` | `family_name: str, sid: str` |
+| Undo / document lifecycle | `core/repair_state.py` | 44 | function | `_journal_path` | `state, resources, r` |
+| Undo / document lifecycle | `core/repair_state.py` | 48 | function | `_legacy_journal_path` | `state, resources, r` |
+| AST / serialization | `core/repair_state.py` | 52 | function | `records` | `state, resources, *, strict=True, warnings=None` |
+| Other / unclassified | `core/repair_state.py` | 93 | class | `RepairJobSummary` | `` |
+| Other / unclassified | `core/repair_state.py` | 105 | method | `RepairJobSummary.active_total` | `self` |
+| Other / unclassified | `core/repair_state.py` | 112 | method | `RepairJobSummary.has_any` | `self` |
+| Other / unclassified | `core/repair_state.py` | 115 | method | `RepairJobSummary.one_line` | `self` |
+| Other / unclassified | `core/repair_state.py` | 137 | function | `summarize_jobs` | `state, resources` |
+| Bundle / persistence | `core/repair_state.py` | 156 | function | `save` | `audit, r` |
+| Other / unclassified | `core/repair_state.py` | 171 | function | `_proofs` | `path` |
+| Other / unclassified | `core/repair_state.py` | 175 | function | `_remember` | `audit, r, enabled` |
+| Other / unclassified | `core/repair_state.py` | 185 | function | `exclusions` | `lib, family, version, hashes, installed` |
+| Other / unclassified | `core/repair_state.py` | 209 | function | `_target` | `audit, r` |
+| Bundle / persistence | `core/repair_state.py` | 219 | function | `_backup` | `audit, r` |
+| Other / unclassified | `core/repair_state.py` | 226 | function | `_inputs` | `audit, r` |
+| Other / unclassified | `core/repair_state.py` | 240 | function | `verify` | `audit, r` |
+| NGUI / CSIF | `core/repair_state.py` | 277 | function | `stage` | `audit, r, *, final=False` |
+| Other / unclassified | `core/repair_state.py` | 303 | function | `requeue_qc_blocked` | `audit, r` |
+| Other / unclassified | `core/repair_state.py` | 312 | function | `prepare` | `audit, decision` |
+| Other / unclassified | `core/repair_state.py` | 364 | function | `_receipt_target` | `audit, r, item, after` |
+| Other / unclassified | `core/repair_state.py` | 375 | function | `_finish_install` | `audit, r, item` |
+| Other / unclassified | `core/repair_state.py` | 387 | function | `install` | `audit, r` |
+| Other / unclassified | `core/repair_state.py` | 404 | function | `recover_install` | `audit, r` |
+| Undo / document lifecycle | `core/repair_state.py` | 430 | function | `undo` | `audit, r` |
+| Other / unclassified | `core/repair_story.py` | 21 | class | `RepairLibrary` | `` |
+| Other / unclassified | `core/repair_story.py` | 23 | method | `RepairLibrary.__init__` | `self, audit, run` |
+| Other / unclassified | `core/repair_story.py` | 30 | method | `RepairLibrary.persist` | `self, record` |
+| Other / unclassified | `core/repair_story.py` | 33 | method | `RepairLibrary.current` | `self, run` |
+| Other / unclassified | `core/repair_story.py` | 40 | function | `pending` | `r` |
+| Other / unclassified | `core/repair_story.py` | 44 | function | `_packet_fid` | `r` |
+| Other / unclassified | `core/repair_story.py` | 52 | function | `_packet` | `audit, r, glossary, resolution` |
+| Other / unclassified | `core/repair_story.py` | 73 | function | `_repair_prompts` | `run, via, *, folder=None, zip_path=None, web_slug=None, web_prefix=None` |
+| Other / unclassified | `core/repair_story.py` | 86 | function | `send` | `audit, selected, via, *, publish=False` |
+| Other / unclassified | `core/repair_story.py` | 184 | function | `_web_inputs` | `lib, attempt` |
+| Other / unclassified | `core/repair_story.py` | 201 | function | `_git_blob_id` | `data` |
+| Other / unclassified | `core/repair_story.py` | 205 | function | `_reconcile_web` | `lib, attempt` |
+| Other / unclassified | `core/repair_story.py` | 253 | function | `_merge_answer` | `answers, name, raw, ckpt` |
+| Other / unclassified | `core/repair_story.py` | 266 | function | `_answers` | `lib, attempt` |
+| AST / serialization | `core/repair_story.py` | 305 | function | `_full_box_qc_inputs` | `r, base_view` |
+| Other / unclassified | `core/repair_story.py` | 356 | function | `collect` | `audit, r, cache` |
+| UI / Tk | `core/repair_story.py` | 466 | function | `dashboard_views` | `paths` |
 | UI / Tk | `core/ruler_tiers.py` | 45 | class | `DialogueTierResult` | `` |
 | Other / unclassified | `core/ruler_tiers.py` | 57 | function | `digit_sample` | `count: int` |
 | Other / unclassified | `core/ruler_tiers.py` | 63 | function | `compute_tier_reference_widths` | `measure_fn: Callable[[str], int]` |
@@ -1238,7 +1293,7 @@
 | Other / unclassified | `core/story_dispatch.py` | 1237 | function | `_import_reply` | `lib, run, sid, glossary, data, checkpoint, rejected` |
 | Other / unclassified | `core/story_dispatch.py` | 1299 | function | `_classify_dry_run_error` | `exc_text: str` |
 | Other / unclassified | `core/story_dispatch.py` | 1311 | function | `_collect_dry_run` | `lib, run, glossary, record, names, archives, automatic, archive` |
-| Other / unclassified | `core/story_dispatch.py` | 1442 | function | `collect` | `lib, run, archive=None, *, dry_run: bool=False` |
+| Other / unclassified | `core/story_dispatch.py` | 1443 | function | `collect` | `lib, run, archive=None, *, dry_run: bool=False` |
 | Other / unclassified | `core/story_family.py` | 10 | class | `Family` | `` |
 | Other / unclassified | `core/story_family.py` | 17 | method | `Family.manifest` | `self` |
 | Other / unclassified | `core/story_family.py` | 20 | method | `Family.filename` | `self, sid` |
@@ -1329,30 +1384,33 @@
 | Other / unclassified | `core/story_launcher.py` | 1017 | function | `_active_run_summary_line` | `lib, record` |
 | AST / serialization | `core/story_launcher.py` | 1049 | function | `_inbox_zip_count` | `work_dir: Path \| None` |
 | Other / unclassified | `core/story_launcher.py` | 1061 | function | `_show_runs` | `libraries, *, paths=None, sources=None, no_db=False, config_path=None, health=None, warnings=()` |
-| Other / unclassified | `core/story_launcher.py` | 1249 | function | `_collect_all` | `libraries` |
-| Other / unclassified | `core/story_launcher.py` | 1281 | function | `watch_active_runs` | `paths, wrap, no_db, *, auto_apply: bool=False, interval: float=2.5` |
-| Other / unclassified | `core/story_launcher.py` | 1333 | function | `_resume` | `no_db, active, *, collect=False, libraries=None, server_url=None` |
-| Other / unclassified | `core/story_launcher.py` | 1419 | function | `_menu` | `lib, no_db, active, command, *, libraries=None, server_url=None, cfg=None, sources=None` |
-| Other / unclassified | `core/story_launcher.py` | 1471 | function | `_resolve` | `args, cfg, overrides, family` |
-| Other / unclassified | `core/story_launcher.py` | 1493 | function | `_scope` | `title, verb` |
-| Bundle / persistence | `core/story_launcher.py` | 1500 | function | `_backup_corrupt_config` | `cfg: Path` |
-| UI / Tk | `core/story_launcher.py` | 1512 | function | `_collect_active_views` | `libraries` |
-| Other / unclassified | `core/story_launcher.py` | 1518 | function | `_open_unified_dashboard` | `libraries, *, enabled=True, server_url=None` |
-| Other / unclassified | `core/story_launcher.py` | 1533 | function | `_pause_after_action` | `` |
-| Other / unclassified | `core/story_launcher.py` | 1542 | function | `_launcher` | `args, cfg, overrides, family` |
-| Other / unclassified | `core/story_launcher.py` | 1724 | function | `_report_installed` | `rows, *, summary=False` |
-| Other / unclassified | `core/story_launcher.py` | 1777 | function | `_pick_installed` | `message, options, affected, regional, audio` |
-| MTL / network | `core/story_launcher.py` | 1832 | function | `_retranslate` | `audit, row, wrap, no_db, launch` |
-| Other / unclassified | `core/story_launcher.py` | 1866 | function | `_installed_action` | `audit, row, wrap, no_db, launch` |
-| Other / unclassified | `core/story_launcher.py` | 2011 | function | `_make_audit_progress` | `action: str` |
-| Other / unclassified | `core/story_launcher.py` | 2027 | function | `_confirm_batch` | `title: str, lines: list[str], *, yes: bool, interactive: bool` |
-| Other / unclassified | `core/story_launcher.py` | 2039 | function | `_run_batch_revert` | `audit, eligible, *, merge_continuations: bool=True, flatten_all: bool=False` |
-| Other / unclassified | `core/story_launcher.py` | 2075 | function | `_run_batch_rename` | `audit, misnamed` |
-| Other / unclassified | `core/story_launcher.py` | 2093 | function | `_run_batch_repair` | `audit, repairable` |
-| Other / unclassified | `core/story_launcher.py` | 2111 | function | `installed_tools` | `args, cfg, paths, wrap, no_db, action, *, launcher=False` |
-| Other / unclassified | `core/story_launcher.py` | 2320 | function | `episodes` | `lib, run` |
-| UI / Tk | `core/story_launcher.py` | 2402 | function | `_build_dashboard_view` | `lib, run` |
-| Other / unclassified | `core/story_launcher.py` | 2539 | function | `handoff` | `lib, run, *, present=True` |
+| Other / unclassified | `core/story_launcher.py` | 1260 | function | `_collect_all` | `libraries` |
+| Other / unclassified | `core/story_launcher.py` | 1292 | function | `watch_active_runs` | `paths, wrap, no_db, *, auto_apply: bool=False, interval: float=2.5` |
+| Other / unclassified | `core/story_launcher.py` | 1344 | function | `_resume` | `no_db, active, *, collect=False, libraries=None, server_url=None` |
+| Other / unclassified | `core/story_launcher.py` | 1430 | function | `_menu` | `lib, no_db, active, command, *, libraries=None, server_url=None, cfg=None, sources=None` |
+| Other / unclassified | `core/story_launcher.py` | 1482 | function | `_resolve` | `args, cfg, overrides, family` |
+| Other / unclassified | `core/story_launcher.py` | 1504 | function | `_scope` | `title, verb` |
+| Bundle / persistence | `core/story_launcher.py` | 1511 | function | `_backup_corrupt_config` | `cfg: Path` |
+| UI / Tk | `core/story_launcher.py` | 1523 | function | `_collect_active_views` | `libraries` |
+| Other / unclassified | `core/story_launcher.py` | 1533 | function | `_open_unified_dashboard` | `libraries, *, enabled=True, server_url=None` |
+| Other / unclassified | `core/story_launcher.py` | 1548 | function | `_pause_after_action` | `` |
+| Other / unclassified | `core/story_launcher.py` | 1557 | function | `_launcher` | `args, cfg, overrides, family` |
+| Other / unclassified | `core/story_launcher.py` | 1739 | function | `_report_installed` | `rows, *, summary=False` |
+| Other / unclassified | `core/story_launcher.py` | 1792 | function | `_pick_installed` | `message, options, affected, regional, audio` |
+| MTL / network | `core/story_launcher.py` | 1847 | function | `_retranslate` | `audit, row, wrap, no_db, launch` |
+| Other / unclassified | `core/story_launcher.py` | 1881 | function | `_installed_action` | `audit, row, wrap, no_db, launch` |
+| Other / unclassified | `core/story_launcher.py` | 2026 | function | `_make_audit_progress` | `action: str` |
+| Other / unclassified | `core/story_launcher.py` | 2042 | function | `_confirm_batch` | `title: str, lines: list[str], *, yes: bool, interactive: bool` |
+| Other / unclassified | `core/story_launcher.py` | 2054 | function | `_run_batch_revert` | `audit, eligible, *, merge_continuations: bool=True, flatten_all: bool=False` |
+| Other / unclassified | `core/story_launcher.py` | 2090 | function | `_run_batch_rename` | `audit, misnamed` |
+| Other / unclassified | `core/story_launcher.py` | 2108 | function | `_run_batch_repair` | `audit, repairable` |
+| Other / unclassified | `core/story_launcher.py` | 2126 | function | `_resolve_duplicates_cli` | `audit, session` |
+| UI / Tk | `core/story_launcher.py` | 2235 | function | `_review_unresolved_cli` | `audit, session, wrap, no_db, launch` |
+| Other / unclassified | `core/story_launcher.py` | 2305 | function | `_integrity_hub_cli` | `audit, session, wrap, no_db, launch, *, full_rescan_cb` |
+| Other / unclassified | `core/story_launcher.py` | 2522 | function | `installed_tools` | `args, cfg, paths, wrap, no_db, action, *, launcher=False` |
+| Other / unclassified | `core/story_launcher.py` | 2706 | function | `episodes` | `lib, run` |
+| UI / Tk | `core/story_launcher.py` | 2788 | function | `_build_dashboard_view` | `lib, run` |
+| Other / unclassified | `core/story_launcher.py` | 2925 | function | `handoff` | `lib, run, *, present=True` |
 | Other / unclassified | `core/story_packet.py` | 50 | function | `_auto_resolve_punctuation` | `text: str` |
 | Other / unclassified | `core/story_packet.py` | 68 | function | `_auto_resolve_masked_label` | `engine, text: str` |
 | Other / unclassified | `core/story_packet.py` | 91 | function | `opened` | `path, family=ADV, sid=None, *, asset_name=None` |
@@ -1366,7 +1424,7 @@
 | Other / unclassified | `core/story_packet.py` | 251 | function | `narrative_packet` | `assignment, addresses, state, *, include_box: bool=True` |
 | Other / unclassified | `core/story_packet.py` | 298 | function | `_cached_adv_tables` | `glossary, active_entries` |
 | Other / unclassified | `core/story_packet.py` | 317 | function | `build` | `loaded, glossary, resolution, evidence=None, *, auto_resolve_labels=True, dedup_labels=True, auto_resolve_punct=True, copy_snapshot=True, selected=None` |
-| Other / unclassified | `core/story_packet.py` | 439 | function | `sources` | `addresses` |
+| Other / unclassified | `core/story_packet.py` | 448 | function | `sources` | `addresses` |
 | Other / unclassified | `core/story_parallel.py` | 30 | function | `validate_workers` | `value: int, *, field: str='workers'` |
 | Other / unclassified | `core/story_parallel.py` | 37 | function | `default_cpu_workers` | `configured: int=0, *, cap: int=DEFAULT_CPU_CAP` |
 | Other / unclassified | `core/story_parallel.py` | 52 | function | `parallel_map` | `items: Sequence[T], fn: Callable[[T], R], *, max_workers: int \| None=None, per_item_timeout: float \| None=None, on_progress: Callable[[int, int, T], None] \| None=None, cancel_event: Any=None, timeout_factory: Callable[[T, TimeoutError], R] \| None=None, thread_name_prefix: str='misora-story'` |
@@ -1432,11 +1490,12 @@
 | Other / unclassified | `core/story_reset.py` | 144 | function | `_children` | `path` |
 | Other / unclassified | `core/story_reset.py` | 152 | function | `_tree` | `path, *, bundles=False, directory=None, warnings=None` |
 | Other / unclassified | `core/story_reset.py` | 181 | function | `active_runs` | `paths: WorkflowPaths, *, warnings=None` |
-| Other / unclassified | `core/story_reset.py` | 199 | function | `_work_entries` | `work, runs, warnings, *, include_proven_ledger: bool=False` |
-| Other / unclassified | `core/story_reset.py` | 237 | function | `_install_plan` | `work, output` |
-| Other / unclassified | `core/story_reset.py` | 290 | function | `_remote_plan` | `paths: WorkflowPaths, scope: str, runs: tuple[str, ...], *, include_remote: bool=True, remote_url_override: str \| None=None` |
-| UI / Tk | `core/story_reset.py` | 304 | function | `preview_reset` | `paths: WorkflowPaths, scope: str, run: str \| None=None, *, config_path: Path \| None=None, show_progress: bool=False, include_remote: bool=True, remote_url_override: str \| None=None` |
-| Other / unclassified | `core/story_reset.py` | 337 | function | `execute_reset` | `paths: WorkflowPaths, preview: ResetPreview, *, config_path: Path \| None=None, show_progress: bool=False, remote_url_override: str \| None=None` |
+| Other / unclassified | `core/story_reset.py` | 199 | function | `_active_repair_runs_and_protected` | `work: Path, state: Path, resources: Path \| None` |
+| Other / unclassified | `core/story_reset.py` | 240 | function | `_work_entries` | `work, runs, warnings, *, include_proven_ledger: bool=False, resources: Path \| None=None` |
+| Other / unclassified | `core/story_reset.py` | 329 | function | `_install_plan` | `work, output` |
+| Other / unclassified | `core/story_reset.py` | 382 | function | `_remote_plan` | `paths: WorkflowPaths, scope: str, runs: tuple[str, ...], *, include_remote: bool=True, remote_url_override: str \| None=None` |
+| UI / Tk | `core/story_reset.py` | 396 | function | `preview_reset` | `paths: WorkflowPaths, scope: str, run: str \| None=None, *, config_path: Path \| None=None, show_progress: bool=False, include_remote: bool=True, remote_url_override: str \| None=None` |
+| Other / unclassified | `core/story_reset.py` | 435 | function | `execute_reset` | `paths: WorkflowPaths, preview: ResetPreview, *, config_path: Path \| None=None, show_progress: bool=False, remote_url_override: str \| None=None` |
 | Other / unclassified | `core/story_resilience.py` | 43 | class | `PathHealth` | `` |
 | Other / unclassified | `core/story_resilience.py` | 50 | method | `PathHealth.ok` | `self` |
 | Other / unclassified | `core/story_resilience.py` | 53 | method | `PathHealth.badge` | `self` |
@@ -1749,18 +1808,18 @@
 | Other / unclassified | `core/translation_inspector.py` | 50 | method | `Inspection.affected` | `self` |
 | Other / unclassified | `core/translation_inspector.py` | 54 | method | `Inspection.confirmed` | `self` |
 | Other / unclassified | `core/translation_inspector.py` | 58 | function | `classify` | `item, view, original=None, proven=(), reason=''` |
-| Other / unclassified | `core/translation_inspector.py` | 101 | function | `_empty` | `` |
-| Other / unclassified | `core/translation_inspector.py` | 105 | function | `_hash` | `value` |
-| Other / unclassified | `core/translation_inspector.py` | 109 | function | `_validate` | `data` |
-| Other / unclassified | `core/translation_inspector.py` | 137 | class | `Ledger` | `` |
-| Other / unclassified | `core/translation_inspector.py` | 138 | method | `Ledger.__init__` | `self, audit` |
-| Bundle / persistence | `core/translation_inspector.py` | 143 | method | `Ledger.load` | `self` |
-| Bundle / persistence | `core/translation_inspector.py` | 152 | method | `Ledger.save` | `self, data` |
-| Other / unclassified | `core/translation_inspector.py` | 163 | method | `Ledger.invalidate` | `self, *relative_paths` |
-| Other / unclassified | `core/translation_inspector.py` | 171 | method | `Ledger.clear` | `self, *, include_pristine=True` |
-| Other / unclassified | `core/translation_inspector.py` | 180 | function | `_content_signature` | `path` |
-| Other / unclassified | `core/translation_inspector.py` | 186 | function | `_inspect` | `audit, item, data, registry, deep, include_original=False` |
-| Other / unclassified | `core/translation_inspector.py` | 245 | function | `inspect_translations` | `audit: Audit, *, deep=False, clear_cache=False, include_original=False, **selection` |
+| Other / unclassified | `core/translation_inspector.py` | 103 | function | `_empty` | `` |
+| Other / unclassified | `core/translation_inspector.py` | 107 | function | `_hash` | `value` |
+| Other / unclassified | `core/translation_inspector.py` | 111 | function | `_validate` | `data` |
+| Other / unclassified | `core/translation_inspector.py` | 139 | class | `Ledger` | `` |
+| Other / unclassified | `core/translation_inspector.py` | 140 | method | `Ledger.__init__` | `self, audit` |
+| Bundle / persistence | `core/translation_inspector.py` | 145 | method | `Ledger.load` | `self` |
+| Bundle / persistence | `core/translation_inspector.py` | 154 | method | `Ledger.save` | `self, data` |
+| Other / unclassified | `core/translation_inspector.py` | 165 | method | `Ledger.invalidate` | `self, *relative_paths` |
+| Other / unclassified | `core/translation_inspector.py` | 173 | method | `Ledger.clear` | `self, *, include_pristine=True` |
+| Other / unclassified | `core/translation_inspector.py` | 182 | function | `_content_signature` | `path` |
+| Other / unclassified | `core/translation_inspector.py` | 188 | function | `_inspect` | `audit, item, data, registry, deep, include_original=False` |
+| Other / unclassified | `core/translation_inspector.py` | 252 | function | `inspect_translations` | `audit: Audit, *, deep=False, clear_cache=False, include_original=False, **selection` |
 | Undo / document lifecycle | `core/undo_journal.py` | 25 | function | `_norm_path` | `p: Optional[Any]` |
 | AST / serialization | `core/undo_journal.py` | 38 | class | `BoxEditDelta` | `` |
 | AST / serialization | `core/undo_journal.py` | 53 | class | `BoxStructuralDelta` | `` |
@@ -2442,44 +2501,48 @@
 | UI / Tk | `ui/dark_menubar.py` | 264 | method | `DarkMenuBar.key` | `self, event` |
 | UI / Tk | `ui/dark_menubar.py` | 284 | method | `DarkMenuBar.check_focus` | `self` |
 | UI / Tk | `ui/dark_menubar.py` | 293 | method | `DarkMenuBar.dismiss` | `self, restore=True` |
-| UI / Tk | `ui/dialogs/bundle_audit_common.py` | 40 | function | `_execute` | `job, selection, row, option, cancel, progress` |
-| UI / Tk | `ui/dialogs/bundle_audit_common.py` | 120 | function | `_worker` | `events, generation, cancel, job, selection, row, option` |
-| UI / Tk | `ui/dialogs/bundle_audit_common.py` | 140 | function | `_backup_label` | `i, backup` |
-| UI / Tk | `ui/dialogs/bundle_audit_common.py` | 148 | class | `BundleAuditDialog` | `` |
-| UI / Tk | `ui/dialogs/bundle_audit_common.py` | 151 | method | `BundleAuditDialog.__init__` | `self, app` |
-| UI / Tk | `ui/dialogs/bundle_audit_common.py` | 181 | method | `BundleAuditDialog._build` | `self` |
-| UI / Tk | `ui/dialogs/bundle_audit_common.py` | 285 | method | `BundleAuditDialog.apply_theme` | `self` |
-| UI / Tk | `ui/dialogs/bundle_audit_common.py` | 301 | method | `BundleAuditDialog.show` | `self, scope=None` |
-| UI / Tk | `ui/dialogs/bundle_audit_common.py` | 319 | method | `BundleAuditDialog._browse` | `self` |
-| UI / Tk | `ui/dialogs/bundle_audit_common.py` | 326 | method | `BundleAuditDialog._scope_changed` | `self` |
-| UI / Tk | `ui/dialogs/bundle_audit_common.py` | 330 | method | `BundleAuditDialog._resolve` | `self` |
-| UI / Tk | `ui/dialogs/bundle_audit_common.py` | 347 | method | `BundleAuditDialog._cross` | `self` |
-| UI / Tk | `ui/dialogs/bundle_audit_common.py` | 356 | method | `BundleAuditDialog.invalidate` | `self, message, *, rename=None` |
-| UI / Tk | `ui/dialogs/bundle_audit_common.py` | 368 | method | `BundleAuditDialog._filter` | `self` |
-| UI / Tk | `ui/dialogs/bundle_audit_common.py` | 385 | method | `BundleAuditDialog._page` | `self, delta` |
-| UI / Tk | `ui/dialogs/bundle_audit_common.py` | 401 | method | `BundleAuditDialog._selected_rows` | `self` |
-| UI / Tk | `ui/dialogs/bundle_audit_common.py` | 404 | method | `BundleAuditDialog._row` | `self` |
-| UI / Tk | `ui/dialogs/bundle_audit_common.py` | 408 | method | `BundleAuditDialog._selected` | `self` |
-| UI / Tk | `ui/dialogs/bundle_audit_common.py` | 453 | method | `BundleAuditDialog._backups` | `self, row` |
-| UI / Tk | `ui/dialogs/bundle_audit_common.py` | 456 | method | `BundleAuditDialog._controls` | `self` |
-| UI / Tk | `ui/dialogs/bundle_audit_common.py` | 525 | method | `BundleAuditDialog._open` | `self` |
-| UI / Tk | `ui/dialogs/bundle_audit_common.py` | 532 | method | `BundleAuditDialog._scan_or_cancel` | `self` |
-| UI / Tk | `ui/dialogs/bundle_audit_common.py` | 544 | method | `BundleAuditDialog._clear` | `self` |
-| UI / Tk | `ui/dialogs/bundle_audit_common.py` | 554 | method | `BundleAuditDialog._global_repair` | `self` |
-| UI / Tk | `ui/dialogs/bundle_audit_common.py` | 640 | method | `BundleAuditDialog._request` | `self, action` |
-| UI / Tk | `ui/dialogs/bundle_audit_common.py` | 704 | method | `BundleAuditDialog._confirm` | `self, row, action, option` |
-| UI / Tk | `ui/dialogs/bundle_audit_common.py` | 721 | method | `BundleAuditDialog._undo_merge` | `self` |
-| UI / Tk | `ui/dialogs/bundle_audit_common.py` | 727 | method | `BundleAuditDialog._review_merge` | `self, row, preview=None, *, comparison=None` |
-| UI / Tk | `ui/dialogs/bundle_audit_common.py` | 767 | method | `BundleAuditDialog._start` | `self, job, row=None, option=None` |
-| UI / Tk | `ui/dialogs/bundle_audit_common.py` | 822 | method | `BundleAuditDialog._poll` | `self` |
-| UI / Tk | `ui/dialogs/bundle_audit_common.py` | 844 | method | `BundleAuditDialog._complete` | `self, payload, error` |
-| UI / Tk | `ui/dialogs/bundle_audit_common.py` | 952 | method | `BundleAuditDialog._destroyed` | `self, event` |
-| UI / Tk | `ui/dialogs/bundle_audit_common.py` | 956 | method | `BundleAuditDialog.close` | `self, *, shutdown=False, destroyed=False` |
+| UI / Tk | `ui/dialogs/bundle_audit_common.py` | 44 | function | `_clone_session_for_worker` | `session` |
+| UI / Tk | `ui/dialogs/bundle_audit_common.py` | 63 | function | `_execute` | `job, selection, row, option, cancel, progress` |
+| UI / Tk | `ui/dialogs/bundle_audit_common.py` | 172 | function | `_worker` | `events, generation, cancel, job, selection, row, option` |
+| UI / Tk | `ui/dialogs/bundle_audit_common.py` | 192 | function | `_backup_label` | `i, backup` |
+| UI / Tk | `ui/dialogs/bundle_audit_common.py` | 200 | class | `BundleAuditDialog` | `` |
+| UI / Tk | `ui/dialogs/bundle_audit_common.py` | 203 | method | `BundleAuditDialog.__init__` | `self, app` |
+| UI / Tk | `ui/dialogs/bundle_audit_common.py` | 233 | method | `BundleAuditDialog._build` | `self` |
+| UI / Tk | `ui/dialogs/bundle_audit_common.py` | 348 | method | `BundleAuditDialog.apply_theme` | `self` |
+| UI / Tk | `ui/dialogs/bundle_audit_common.py` | 364 | method | `BundleAuditDialog.show` | `self, scope=None` |
+| UI / Tk | `ui/dialogs/bundle_audit_common.py` | 382 | method | `BundleAuditDialog._browse` | `self` |
+| UI / Tk | `ui/dialogs/bundle_audit_common.py` | 389 | method | `BundleAuditDialog._scope_changed` | `self` |
+| UI / Tk | `ui/dialogs/bundle_audit_common.py` | 393 | method | `BundleAuditDialog._resolve` | `self` |
+| UI / Tk | `ui/dialogs/bundle_audit_common.py` | 410 | method | `BundleAuditDialog._cross` | `self` |
+| UI / Tk | `ui/dialogs/bundle_audit_common.py` | 419 | method | `BundleAuditDialog.invalidate` | `self, message, *, rename=None` |
+| UI / Tk | `ui/dialogs/bundle_audit_common.py` | 431 | method | `BundleAuditDialog._filter` | `self` |
+| UI / Tk | `ui/dialogs/bundle_audit_common.py` | 488 | method | `BundleAuditDialog._page` | `self, delta` |
+| UI / Tk | `ui/dialogs/bundle_audit_common.py` | 504 | method | `BundleAuditDialog._selected_rows` | `self` |
+| UI / Tk | `ui/dialogs/bundle_audit_common.py` | 507 | method | `BundleAuditDialog._row` | `self` |
+| UI / Tk | `ui/dialogs/bundle_audit_common.py` | 511 | method | `BundleAuditDialog._selected` | `self` |
+| UI / Tk | `ui/dialogs/bundle_audit_common.py` | 556 | method | `BundleAuditDialog._backups` | `self, row` |
+| UI / Tk | `ui/dialogs/bundle_audit_common.py` | 559 | method | `BundleAuditDialog._controls` | `self` |
+| UI / Tk | `ui/dialogs/bundle_audit_common.py` | 631 | method | `BundleAuditDialog._open` | `self` |
+| UI / Tk | `ui/dialogs/bundle_audit_common.py` | 638 | method | `BundleAuditDialog._scan_or_cancel` | `self` |
+| UI / Tk | `ui/dialogs/bundle_audit_common.py` | 650 | method | `BundleAuditDialog._clear` | `self` |
+| UI / Tk | `ui/dialogs/bundle_audit_common.py` | 660 | method | `BundleAuditDialog._open_html_report` | `self` |
+| UI / Tk | `ui/dialogs/bundle_audit_common.py` | 668 | method | `BundleAuditDialog._style_child_modal` | `self, dialog, *listboxes` |
+| UI / Tk | `ui/dialogs/bundle_audit_common.py` | 680 | method | `BundleAuditDialog._resolve_duplicates` | `self` |
+| UI / Tk | `ui/dialogs/bundle_audit_common.py` | 774 | method | `BundleAuditDialog._global_repair` | `self` |
+| UI / Tk | `ui/dialogs/bundle_audit_common.py` | 864 | method | `BundleAuditDialog._request` | `self, action` |
+| UI / Tk | `ui/dialogs/bundle_audit_common.py` | 928 | method | `BundleAuditDialog._confirm` | `self, row, action, option` |
+| UI / Tk | `ui/dialogs/bundle_audit_common.py` | 945 | method | `BundleAuditDialog._undo_merge` | `self` |
+| UI / Tk | `ui/dialogs/bundle_audit_common.py` | 951 | method | `BundleAuditDialog._review_merge` | `self, row, preview=None, *, comparison=None` |
+| UI / Tk | `ui/dialogs/bundle_audit_common.py` | 991 | method | `BundleAuditDialog._start` | `self, job, row=None, option=None` |
+| UI / Tk | `ui/dialogs/bundle_audit_common.py` | 1049 | method | `BundleAuditDialog._poll` | `self` |
+| UI / Tk | `ui/dialogs/bundle_audit_common.py` | 1071 | method | `BundleAuditDialog._complete` | `self, payload, error` |
+| UI / Tk | `ui/dialogs/bundle_audit_common.py` | 1182 | method | `BundleAuditDialog._destroyed` | `self, event` |
+| UI / Tk | `ui/dialogs/bundle_audit_common.py` | 1186 | method | `BundleAuditDialog.close` | `self, *, shutdown=False, destroyed=False` |
 | UI / Tk | `ui/dialogs/bundle_integrity_dialog.py` | 7 | class | `BundleIntegrityDialog` | `` |
 | UI / Tk | `ui/dialogs/bundle_integrity_dialog.py` | 17 | method | `BundleIntegrityDialog.allowed` | `self, row` |
 | UI / Tk | `ui/dialogs/bundle_integrity_dialog.py` | 38 | method | `BundleIntegrityDialog.counts` | `self, rows` |
-| UI / Tk | `ui/dialogs/bundle_integrity_dialog.py` | 45 | method | `BundleIntegrityDialog.values` | `self, row` |
-| UI / Tk | `ui/dialogs/bundle_integrity_dialog.py` | 50 | method | `BundleIntegrityDialog.details` | `self, row` |
+| UI / Tk | `ui/dialogs/bundle_integrity_dialog.py` | 67 | method | `BundleIntegrityDialog.values` | `self, row` |
+| UI / Tk | `ui/dialogs/bundle_integrity_dialog.py` | 73 | method | `BundleIntegrityDialog.details` | `self, row` |
 | UI / Tk | `ui/dialogs/common.py` | 38 | function | `_resolve_show_paypal_button` | `` |
 | UI / Tk | `ui/dialogs/common.py` | 46 | function | `safe_grab_release` | `dialog: Optional[tk.Toplevel]` |
 | UI / Tk | `ui/dialogs/common.py` | 56 | function | `ask_workspace_bundle_drop_action` | `parent: Any, bundle_path: Path, active_file_path: Path, *, active_kind_label: str='ADV Story'` |
@@ -3097,10 +3160,11 @@
 | UI / Tk | `ui/kernels/bundle_tools_kernel.py` | 121 | function | `reserve` | `app, row, action` |
 | UI / Tk | `ui/kernels/bundle_tools_kernel.py` | 140 | function | `invalidate_after_bundle_mutation` | `app, paths, *, renamed=False` |
 | UI / Tk | `ui/kernels/bundle_tools_kernel.py` | 149 | function | `finish` | `app, reservation, action, success` |
-| UI / Tk | `ui/kernels/bundle_tools_kernel.py` | 166 | function | `reserve_many` | `app, rows, action` |
-| UI / Tk | `ui/kernels/bundle_tools_kernel.py` | 226 | function | `finish_many` | `app, reservation, action, success_paths=None` |
-| UI / Tk | `ui/kernels/bundle_tools_kernel.py` | 256 | function | `open_bundle_and_jump` | `app, path, *, target=None, sha=None` |
-| UI / Tk | `ui/kernels/bundle_tools_kernel.py` | 299 | function | `handoff_retranslate` | `app, parent, item, parked, pristine` |
+| UI / Tk | `ui/kernels/bundle_tools_kernel.py` | 166 | function | `reserve_paths` | `app, raw_paths, action` |
+| UI / Tk | `ui/kernels/bundle_tools_kernel.py` | 226 | function | `reserve_many` | `app, rows, action` |
+| UI / Tk | `ui/kernels/bundle_tools_kernel.py` | 231 | function | `finish_many` | `app, reservation, action, success_paths=None` |
+| UI / Tk | `ui/kernels/bundle_tools_kernel.py` | 261 | function | `open_bundle_and_jump` | `app, path, *, target=None, sha=None` |
+| UI / Tk | `ui/kernels/bundle_tools_kernel.py` | 304 | function | `handoff_retranslate` | `app, parent, item, parked, pristine` |
 | UI / Tk | `ui/kernels/document_io_kernel.py` | 11 | function | `on_force_open_file` | `self` |
 | UI / Tk | `ui/kernels/document_io_kernel.py` | 22 | function | `_process_opened_folder` | `self, folder: legacy.Path, source_label: str='Folder'` |
 | UI / Tk | `ui/kernels/document_io_kernel.py` | 137 | function | `search_scope_path` | `self, scope: str` |
