@@ -7,6 +7,15 @@ Post-`v1.5.0`, code merges use compact three-part `+1` versions per `DEC-31`; do
 
 > **Release Authority (`DEC-30`, `DEC-31`):** Latest public release remains **`1.5.0`**; each code merge advances the internal version by one patch segment. Historical `1.4.15.1..1.4.15.38` entries below remain preserved as internal stabilization provenance (`DEC-16`).
 
+## [1.6.11] — 2027-01-02
+
+- Redesigned Installation Integrity & Global Repair (`story.bat` Option 7, Main Menu/Dashboard/Reset integration, Desktop `BundleIntegrityDialog`, Option 8 parity, and offline HTML reports) with a 100% English, single-pass, batch-first, zero-false-alarm architecture (`BUG-01..BUG-29`).
+- Added 4-way provenance (`OFFICIAL_GLOBAL`, `GLOBAL_DERIVATIVE`, `JP_TRANSLATION`, `UNCATALOGUED`), unlocking `Auto/Misora` JP-layout overlaps and uncatalogued translated LipSync bundles (`core/global_reference.py`, `core/bundle_integrity.py`, `core/translation_inspector.py`).
+- Filtered benign Cygames script quirks (`cmd 35`, unbound/multi VO) and resolved untouched `OFFICIAL_GLOBAL` bundles before `_adv_health_metrics()` and without `preview_merge()`, collapsing live 3,018-file scan false alarms from `2,320` `Review` / `239` `REVIEW` down to `25` `NEEDS_REVIEW` (`2` Genuine Mapping Conflicts) and `9` `REVIEW`.
+- Added transactional grouped duplicate resolution (`core/repair_duplicates.py`: `BYTE_IDENTICAL`, `AUTO_MISORA_VS_LEGACY_GLOBAL`, `AMBIGUOUS`) with `.bak` backup and checksummed Undo receipt.
+- Added Wave 0 `youagain` inter-segment spacing guard in `core/regional_merge.py:stage_values()`, recoverable `"QC Blocked"` phase with full-box QC in `core/repair_story.py`, fail-soft `records(strict=False)` + `<50 ms` `summarize_jobs()` in `core/repair_state.py`, rollback-safe `story_reset.py` handling, and `core/story_dispatch.py` `kind`/`note` initialization.
+- Upgraded `core/repair_session.py` to CSP-nonce `<500 KB` `integrity_report.html` (lazy `Healthy` table, zero `<pre>` JSON dumps) with targeted `<1 s` refresh and 0-scan metadata refresh; upgraded `BundleIntegrityDialog` with `auto=False`, `Actionable` default filter, restored `HEALTH_ISSUE` / `boxes missing spaces` counters, themed `acquire_modal()` dialogs, and `reserve_paths()`.
+
 ## [1.6.10] — 2027-01-01
 
 - Fixed missing spaces between ADV dialogue segments such as “youagain”. Check Health detects affected boxes and Revert Auto Word Wrap repairs existing translations.

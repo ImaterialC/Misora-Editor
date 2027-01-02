@@ -429,6 +429,15 @@ def build(loaded, glossary, resolution, evidence=None, *, auto_resolve_labels=Tr
             raise ValueError("Incomplete or ambiguous repair packet")
         packet.pop("meta", None)
         packet.pop("arc_overview", None)
+        # Preserve read-only episode title/summary context for repair translators without making Box 0 editable.
+        context_meta = {}
+        if family is ADV:
+            for rec in loaded.doc.records:
+                if rec.cmd_id in META and rec.args and rec.args[0].strip() and not _number(rec.args[0]):
+                    role = META[rec.cmd_id]
+                    context_meta.setdefault(role, rec.args[0].strip()[:240])
+        if context_meta:
+            packet["context_meta"] = context_meta
     binding.update(state=state_digest(state), packet=digest(encode(packet)),
                    addresses=digest(encode(addresses)))
     if auto_resolved_count or dedup_label_count:

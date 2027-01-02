@@ -1374,6 +1374,7 @@ def _collect_dry_run(lib, run, glossary, record, names, archives, automatic, arc
         # Import order matters. A defective return may be superseded, a completed one may not.
         completed = None
         flag_cnt = 0
+        kind, note = "missing", ""
         for label, data, checkpoint in candidates[sid]:
             if completed is not None:
                 try:

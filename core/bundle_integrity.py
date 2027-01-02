@@ -14,7 +14,17 @@ from typing import Any
 from . import global_reference, regional_integrity
 from . import bundle_io, continuation_box, lipsync_others, story_config as config
 from . import story_packet, story_qc, story_worker as worker, subtitle_io, word_wrap
-from .installed_bundles import Audit, Candidate, InvalidContainer, _adv, describe, inspect_file, opened, read
+from .installed_bundles import (
+    Audit,
+    Candidate,
+    InvalidContainer,
+    _adv,
+    describe,
+    inspect_file,
+    opened,
+    read,
+    structural_warnings,
+)
 from .story_ast import game_to_xuat, xuat_to_game
 from .story_family import ADV, MOVIE, installed_identity
 from .story_files import ensure_safe_directory, publish_file_atomic, write_bytes_atomic
@@ -54,6 +64,7 @@ class Health:
     protected: bool = False
     comparison: regional_integrity.Comparison | None = None
     findings: tuple = ()
+    provenance: str = ""
 
     @property
     def audio_unverified(self):
@@ -298,109 +309,152 @@ def inspection_backups(audit, results):
             yield row.item.path, tuple(_verified(audit, row.item, index, original, row.sha, row))
 
 
-def check_integrity(audit: Audit, **selection):
+def _inspect_one(audit: Audit, item: Candidate, index):
+    original = view = None
+    sha = warning = reason = ""
+    size = 0
+    invalid_container = False
+    try:
+        original = audit.pristine(item)
+    except Exception as exc:
+        warning = str(exc)
+    try:
+        raw, sha = read(item.path)
+        size = len(raw)
+        view = inspect_file(item, item.path, audit.registry, expected=sha)
+    except Exception as exc:
+        invalid_container = isinstance(exc, InvalidContainer)
+        reason = f"PARSE_ERROR: {exc}"
+    drift = view.differences(original) if view and original else ()
+    if view and view.hazards:
+        reason = ", ".join(view.hazards)
+    if drift:
+        reason += (" · " if reason else "") + "CDN mismatch: " + ", ".join(drift)
+    wrapped_slots = overflow_boxes = continuation_boxes = 0
+    illegal_break_slots = stripped_break_slots = empty_continuations = glued_multiseg_boxes = 0
+    provenance = global_reference.classify_provenance(item, view, original) if view else ""
+    exact_global = provenance == global_reference.PROVENANCE_OFFICIAL_GLOBAL
+    protected = global_reference.protect(
+        item,
+        sha,
+        original.sha if original else None,
+        view=view,
+        jp=original,
+    )
+    comparison = inspection = None
+    if view:
+        inspection = classify(item, view, original)
+        comparison = regional_integrity.compare(audit, item, view, original, inspection)
+        local_bad = structural_warnings(view, original)
+        orig_bad = structural_warnings(original) if original else ()
+        protected |= bool(not original or local_bad or orig_bad or set(drift) - {"others"})
+    elif not original or not invalid_container:
+        protected = True
+    if item.duplicate:
+        status = "DUPLICATE_CONFLICT"
+    elif not view:
+        status = "CORRUPT" if invalid_container else "UNVERIFIED"
+    elif view.hazards:
+        status = "CONTENT_WARNING" if protected else "CORRUPT"
+    elif item.misnamed:
+        status = "MISNAMED"
+    elif drift and not protected:
+        status = "REPAIRABLE"
+    elif (original and not structural_warnings(original) and not structural_warnings(view, original)
+          and any(f.status == "MISSING_EMPTY" for f in inspection.findings)):
+        status = "MISSING_CONTENT"
+        reason = "Empty local field aligned to non-empty JP text." + (f" {reason}" if reason else "")
+    elif exact_global:
+        # Resolve untouched OFFICIAL_GLOBAL before ADV health metrics so Global linebreaks never become HEALTH_ISSUE.
+        if comparison and comparison.review:
+            status = "REVIEW"
+        elif comparison and comparison.regional_difference:
+            status = "REGIONAL_DIFFERENCE"
+        else:
+            status = "GLOBAL_OK"
+    elif protected and (comparison.review or (drift and sha != item.global_sha)):
+        status = "REVIEW"
+    else:
+        status = "OK"
+    if (
+        item.family is ADV
+        and view
+        and not exact_global
+        and not view.hazards
+        and not (set(drift) - {"others"})
+    ):
+        metrics = _adv_health_metrics(view, original)
+        (
+            wrapped_slots,
+            overflow_boxes,
+            continuation_boxes,
+            illegal_break_slots,
+            stripped_break_slots,
+            empty_continuations,
+            glued_multiseg_boxes,
+        ) = metrics
+        if status == "OK" and not protected and any(metrics):
+            status = "HEALTH_ISSUE"
+            reason = _health_issue_reason(*metrics)
+    if comparison:
+        if protected:
+            reason = reason.replace("CDN mismatch:", "JP differences:")
+        if status == "OK" and comparison.review:
+            status = "REVIEW"
+        reason = " · ".join(filter(None, (comparison.summary, reason, *comparison.details)))
+    backups = () if status in INFORMATIONAL or protected else tuple(
+        _verified(audit, item, index, original, sha))
+    row = Health(
+        item,
+        status,
+        sha,
+        size,
+        reason,
+        original.sha if original else None,
+        warning,
+        backups,
+        wrapped_slots=wrapped_slots,
+        overflow_boxes=overflow_boxes,
+        continuation_boxes=continuation_boxes,
+        illegal_break_slots=illegal_break_slots,
+        stripped_break_slots=stripped_break_slots,
+        empty_continuations=empty_continuations,
+        glued_multiseg_boxes=glued_multiseg_boxes,
+        protected=protected,
+        comparison=comparison,
+        findings=inspection.findings if inspection else (),
+        provenance=provenance,
+    )
+    return row, view, original
+
+
+def check_integrity_with_views(audit: Audit, **selection):
+    """Single-pass integrity scan yielding (Health, local_view, jp_view) to avoid double parsing."""
     items = audit.candidates(**selection)
     index = _backup_index(audit)
 
     def inspect(item):
-        original = view = None
-        sha = warning = reason = ""
-        size = 0
-        invalid_container = False
-        try:
-            original = audit.pristine(item)
-        except Exception as exc:
-            warning = str(exc)
-        try:
-            raw, sha = read(item.path)
-            size = len(raw)
-            view = inspect_file(item, item.path, audit.registry, expected=sha)
-        except Exception as exc:
-            invalid_container = isinstance(exc, InvalidContainer)
-            reason = f"PARSE_ERROR: {exc}"
-        drift = view.differences(original) if view and original else ()
-        if view and view.hazards:
-            reason = ", ".join(view.hazards)
-        if drift:
-            reason += (" · " if reason else "") + "CDN mismatch: " + ", ".join(drift)
-        wrapped_slots = overflow_boxes = continuation_boxes = 0
-        illegal_break_slots = stripped_break_slots = empty_continuations = glued_multiseg_boxes = 0
-        protected = global_reference.protect(item, sha, original.sha if original else None)
-        comparison = inspection = None
-        if view:
-            inspection = classify(item, view, original)
-            comparison = regional_integrity.compare(audit, item, view, original, inspection)
-            protected |= bool(not original or original.warnings or view.warnings or set(drift) - {"others"})
-        elif not original or not invalid_container:
-            protected = True
-        if item.duplicate:
-            status = "DUPLICATE_CONFLICT"
-        elif not view:
-            status = "CORRUPT" if invalid_container else "UNVERIFIED"
-        elif view.hazards:
-            status = "CONTENT_WARNING" if protected else "CORRUPT"
-        elif item.misnamed:
-            status = "MISNAMED"
-        elif drift and not protected:
-            status = "REPAIRABLE"
-        elif (original and not original.warnings and not view.warnings
-              and any(f.status == "MISSING_EMPTY" for f in inspection.findings)):
-            status = "MISSING_CONTENT"
-            reason = "Empty local field aligned to non-empty JP text." + (f" {reason}" if reason else "")
-        elif protected and (comparison.review or (drift and sha != item.global_sha)):
-            status = "REVIEW"
-        else:
-            status = "OK"
-        if item.family is ADV and view and not view.hazards and not (set(drift) - {"others"}):
-            metrics = _adv_health_metrics(view, original)
-            (
-                wrapped_slots,
-                overflow_boxes,
-                continuation_boxes,
-                illegal_break_slots,
-                stripped_break_slots,
-                empty_continuations,
-                glued_multiseg_boxes,
-            ) = metrics
-            if status == "OK" and any(metrics):
-                status = "HEALTH_ISSUE"
-                reason = _health_issue_reason(*metrics)
-        if comparison:
-            if protected:
-                reason = reason.replace("CDN mismatch:", "JP differences:")
-            if status == "OK":
-                if comparison.review:
-                    status = "REVIEW"
-                elif sha == item.global_sha:
-                    status = "REGIONAL_DIFFERENCE" if comparison.regional_difference else "GLOBAL_OK"
-            reason = " · ".join(filter(None, (comparison.summary, reason, *comparison.details)))
-        backups = () if status in INFORMATIONAL or protected else tuple(
-            _verified(audit, item, index, original, sha))
-        return Health(
-            item,
-            status,
-            sha,
-            size,
-            reason,
-            original.sha if original else None,
-            warning,
-            backups,
-            wrapped_slots=wrapped_slots,
-            overflow_boxes=overflow_boxes,
-            continuation_boxes=continuation_boxes,
-            illegal_break_slots=illegal_break_slots,
-            stripped_break_slots=stripped_break_slots,
-            empty_continuations=empty_continuations,
-            glued_multiseg_boxes=glued_multiseg_boxes,
-            protected=protected,
-            comparison=comparison,
-            findings=inspection.findings if inspection else (),
-        )
+        return _inspect_one(audit, item, index)
 
     def on_timeout(item, exc):
-        return Health(item, "UNVERIFIED", "", 0, str(exc), None, "", (), protected=True)
+        return (
+            Health(item, "UNVERIFIED", "", 0, str(exc), None, "", (), protected=True),
+            None,
+            None,
+        )
 
-    return list(audit.parallel(items, inspect, timeout_factory=on_timeout))
+    return list(
+        audit.parallel(
+            items,
+            inspect,
+            summary=lambda triple: triple[0],
+            timeout_factory=on_timeout,
+        )
+    )
+
+
+def check_integrity(audit: Audit, **selection):
+    return [row for row, _view, _original in check_integrity_with_views(audit, **selection)]
 
 
 def _guard(audit, result, original=None):
@@ -417,14 +471,25 @@ def _guard(audit, result, original=None):
     fresh = current[0]
     if getattr(result, "protected", False):
         raise ValueError("Protected Global or unresolved variant. Use reviewed merge instead.")
+    installed = None
     if original is None and (fresh.global_sha or isinstance(result, Inspection)):
         original = audit.pristine(fresh)
     if isinstance(result, Inspection):
         installed = inspect_file(fresh, fresh.path, audit.registry, expected=result.sha)
         if classify(fresh, installed, original).protected:
             raise ValueError("Unsafe or changed translation. Check integrity first.")
-    if global_reference.protect(fresh, result.sha,
-                                original.sha if original and fresh.source and fresh.source.md5 else None):
+    elif fresh.global_sha and result.sha != fresh.global_sha:
+        try:
+            installed = inspect_file(fresh, fresh.path, audit.registry, expected=result.sha)
+        except Exception:
+            installed = None
+    if global_reference.protect(
+        fresh,
+        result.sha,
+        original.sha if original and fresh.source and fresh.source.md5 else None,
+        view=installed,
+        jp=original,
+    ):
         raise ValueError("Protected Global or unresolved variant. Use reviewed merge instead.")
     if original:
         if result.cdn_sha and original.sha != result.cdn_sha:

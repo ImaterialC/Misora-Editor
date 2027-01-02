@@ -36,14 +36,37 @@ class BundleIntegrityDialog(BundleAuditDialog):
         return allowed
 
     def counts(self, rows):
-        bad = sum(r.status not in integrity.INFORMATIONAL for r in rows)
-        regional = sum(r.status == "REGIONAL_DIFFERENCE" for r in rows)
+        session = getattr(self, "repair_session", None)
+        health_issues = sum(r.status == "HEALTH_ISSUE" for r in rows)
+        glued_boxes = sum(getattr(r, "glued_multiseg_boxes", 0) for r in rows)
         audio = sum(bool(r.audio_unverified) for r in rows)
-        return (f"{len(rows):,} files · {bad:,} for review · {regional:,} regional differences"
-                f" · {audio:,} audio unverified")
+        if session is not None:
+            healthy = session.bucket_counts.get("HEALTHY", 0)
+            actionable = session.actionable_count()
+            dups = len(session.duplicate_groups)
+            bits = [f"Healthy: {healthy:,}", f"Actionable: {actionable:,}"]
+            if health_issues:
+                bits.append(f"HEALTH_ISSUE: {health_issues:,}")
+            if glued_boxes:
+                bits.append(f"boxes missing spaces: {glued_boxes:,}")
+            if dups:
+                bits.append(f"Duplicate pairs: {dups:,}")
+            if audio:
+                bits.append(f"Audio info: {audio:,}")
+            return " · ".join(bits)
+        bad = sum(r.status not in integrity.INFORMATIONAL for r in rows)
+        bits = [f"{len(rows):,} files", f"{bad:,} actionable"]
+        if health_issues:
+            bits.append(f"HEALTH_ISSUE: {health_issues:,}")
+        if glued_boxes:
+            bits.append(f"boxes missing spaces: {glued_boxes:,}")
+        if audio:
+            bits.append(f"Audio info: {audio:,}")
+        return " · ".join(bits)
 
     def values(self, row):
-        status = f"{row.status} · {row.comparison.origin}" if row.comparison else row.status
+        origin = row.provenance or (row.comparison.origin if row.comparison else "")
+        status = f"{row.status} · {origin}" if origin else row.status
         return (str(row.item.relative), status, "Unavailable" if row.cdn_missing else "Checked",
                 f"{row.size:,}" if row.sha else "Unknown", len(row.backups))
 

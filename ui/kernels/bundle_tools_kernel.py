@@ -163,14 +163,14 @@ def finish(app, reservation, action, success):
         app.open_file(previous)
 
 
-def reserve_many(app, rows, action):
-    """Validate all targeted open tabs upfront, lock all paths, and close clean open tabs."""
+def reserve_paths(app, raw_paths, action):
+    """Validate all targeted open tabs upfront (including detached/restored paths), lock, and close clean tabs."""
     if vars(app).get("_bundle_mutating"):
         raise ValueError("Another recovery is running.")
     paths = []
     seen = set()
-    for row in rows:
-        p = row.item.path
+    for raw in raw_paths:
+        p = Path(raw)
         key = canonical_path_key(p.resolve())
         if key not in seen:
             seen.add(key)
@@ -221,6 +221,11 @@ def reserve_many(app, rows, action):
                 import logging
                 logging.getLogger(__name__).warning("Could not reopen %s: %s", p, exc)
         raise
+
+
+def reserve_many(app, rows, action):
+    """Validate all targeted open tabs upfront, lock all paths, and close clean open tabs."""
+    return reserve_paths(app, (row.item.path for row in rows), action)
 
 
 def finish_many(app, reservation, action, success_paths=None):

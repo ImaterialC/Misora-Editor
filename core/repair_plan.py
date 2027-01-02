@@ -4,15 +4,22 @@ from dataclasses import dataclass, field
 import re
 
 from . import global_reference, regional_merge as merge, story_packet, story_worker as worker, voice_evidence
-from .installed_bundles import _adv, _MARKUP, inspect_file, opened
+from .installed_bundles import _adv, _MARKUP, inspect_file, opened, structural_warnings
 from .regional_integrity import units
 from .story_family import ADV
 from .translation_inspector import japanese
 
-RULES = "global-repair-3.1"
+RULES = "global-repair-3.2"
 ROLES = {"dialogue", "narration", "lipsync", "movie"}
 _FORMAT = re.compile(r"</?(?:size|color|b|i|rub)(?:=[^<>]*)?>|\{(?:\d+|[A-Za-z_]\w*)\}|%[sd]", re.I)
-_WORD = re.compile(r"[A-Za-z]+(?:'[A-Za-z]+)?")
+_WORD = re.compile(r"[A-Za-z\u00C0-\u024F]+(?:'[A-Za-z\u00C0-\u024F]+)?")
+_NEUTRAL_ONLY = re.compile(r"^[\d\s.,!?;:'\"()\-–—…~·•/%+*=#@&♪♫♡♥★☆○●◎◇◆□■△▲▽▼→←↑↓「」『』【】（）！？、。]+$")
+_SUSPICIOUS_CHARS = re.compile(r"[_\\<>{}\[\]]|[^\x00-\x7f\u00C0-\u024F…’‘“”–—♪♫♡♥★☆·•※±×÷°]")
+_RESOLVABLE_BLOCKER_HINTS = (
+    "no safe destination",
+    "conflicting edits or deletion",
+    "incompatible blank or variable placeholders",
+)
 
 
 def language(value):
@@ -22,14 +29,18 @@ def language(value):
     plain = _MARKUP.sub("", plain).strip()
     if not plain:
         return "format"
-    words = _WORD.findall(worker.TOKEN.sub("", plain))
-    if japanese(plain):
+    stripped = worker.TOKEN.sub("", plain).strip()
+    if not stripped:
+        return "format"
+    if japanese(stripped):
+        words = _WORD.findall(stripped)
         return "mixed" if words else "JP"
-    if re.search(r"[_/\\<>{}\[\]]|[^\x00-\x7f…’“”–—♪♡]", plain):
+    if _NEUTRAL_ONLY.fullmatch(stripped):
+        return "format"
+    words = _WORD.findall(stripped)
+    if _SUSPICIOUS_CHARS.search(stripped):
         return "uncertain"
-    if len(words) >= 2 or (words and words[0].lower() in {
-            "hello", "welcome", "thanks", "yes", "no", "okay", "wait", "hey", "sorry",
-            "what", "help", "goodbye", "please", "look", "why", "stop", "hi", "go"}):
+    if words:
         return "EN"
     return "uncertain"
 
@@ -57,6 +68,7 @@ class Decision:
     registry: str | None = None
     local: object = None
     jp: object = None
+    provenance_kind: str = ""
 
     @property
     def key(self):
@@ -64,10 +76,15 @@ class Decision:
         return f"{item.family.name}/{item.sid}"
 
     @property
+    def path(self):
+        return str(self.row.item.path)
+
+    @property
     def binding(self):
         item = self.row.item
+        signature = item.source.signature if item.source else None
         return worker.digest(worker.encode([RULES, self.key, str(item.path), item.global_sha,
-                                            self.row.sha, self.row.cdn_sha, item.source.signature,
+                                            self.row.sha, self.row.cdn_sha, signature,
                                             self.action, self.base, self.registry, self.expected, self.parts,
                                             worker.digest(self.review)]))
 
@@ -133,7 +150,9 @@ def _select_parts(d, eligible=None):
             text = parts[offset]
             if not japanese(text):
                 continue
-            if text != source[offset] or language(text) != "JP":
+            # Accept exact untouched CDN JP copies even when they contain ASCII loanwords (OK, HP, MP, VS).
+            exact_source = text == source[offset]
+            if not exact_source or language(text) not in ("JP", "mixed"):
                 raise ValueError(f"{s.key} edited or inseparable mixed text")
             address = f"{s.key}@{offset}"
             if s.role == "dialogue" and not s.box:
@@ -143,7 +162,16 @@ def _select_parts(d, eligible=None):
                                     sha=worker.digest(text.encode()))
 
 
-def assess(audit, row, review=None):
+def _has_resolvable_review(preview) -> bool:
+    if not preview.review:
+        return False
+    if preview.remaining:
+        return True
+    return any(any(hint in issue for hint in _RESOLVABLE_BLOCKER_HINTS) for issue in preview.blocked)
+
+
+def assess_from_views(audit, row, *, view=None, jp=None, base=None, review=None):
+    """Single-pass assessment reusing pre-parsed views whenever available."""
     d = Decision(row)
     item = row.item
     try:
@@ -151,34 +179,98 @@ def assess(audit, row, review=None):
             raise ValueError(item.catalog_error or row.reason)
         from .translation_inspector import _content_signature
         d.registry = _content_signature(audit.registry)
-        d.local = inspect_file(item, item.path, audit.registry, expected=row.sha)
+        d.local = view if view is not None else inspect_file(item, item.path, audit.registry, expected=row.sha)
         d.evidence["L"] = stats(d.local)
-        if not item.global_sha:
-            d.action = "Container" if row.can_repair else ("Healthy" if row.status in ("OK", "GLOBAL_OK") else "Review")
-            d.reason = row.reason or "Outside Global catalog"
+        if jp is not None:
+            d.jp = jp
+            d.evidence["J"] = stats(d.jp)
+        elif row.cdn_sha:
+            d.jp = audit.pristine(item)
+            d.evidence["J"] = stats(d.jp)
+
+        provenance = global_reference.classify_provenance(item, d.local, d.jp)
+        d.provenance_kind = provenance
+
+        # JP-origin files (UNCATALOGUED or unlocked Auto/Misora JP_TRANSLATION overlaps):
+        # never require global_reference.baseline() or MISORA_GLOBAL_*.
+        if provenance in (global_reference.PROVENANCE_UNCATALOGUED, global_reference.PROVENANCE_JP_TRANSLATION):
+            if row.can_repair:
+                d.action = "Container"
+                d.reason = row.reason or "Container rebuild vs CDN"
+                return d
+            if item.duplicate or item.misnamed:
+                d.action = "Review"
+                d.reason = row.reason or ("Duplicate ID" if item.duplicate else "Misnamed file")
+                return d
+            if d.local.hazards or structural_warnings(d.local, d.jp):
+                raise ValueError(str(d.local.hazards or structural_warnings(d.local, d.jp)))
+            has_untranslated_jp = any(
+                s.role in ROLES and s.placeholder is None and japanese(s.text)
+                for s in d.local.slots
+            )
+            if (
+                has_untranslated_jp
+                and d.jp is not None
+                and row.cdn_sha
+                and d.jp.sha == row.cdn_sha
+                and not audit.read_only
+                and item.source
+                and item.source.md5
+                and item.source.version
+                and d.local.layout == d.jp.layout
+                and not any(s.continuation for s in d.local.slots)
+            ):
+                d.base = "L"
+                d.expected = {s.key: merge._value(s) for s in d.local.slots}
+                d.provenance = {s.key: ["Installed", [("Installed", s.key)]] for s in d.local.slots}
+                _select_parts(d)
+                if d.parts:
+                    d.action = "Translate"
+                    d.reason = f"Base L · {len(d.parts)} untranslated JP segment(s)"
+                    return d
+            if row.status in ("OK", "GLOBAL_OK", "HEALTH_ISSUE"):
+                d.action = "Healthy"
+                d.reason = row.reason or "Verified JP-layout translation"
+            else:
+                d.action = "Review"
+                d.reason = row.reason or "Manual review required"
             return d
-        g = global_reference.baseline(item, d.local, (), audit)
+
+        # Global-origin paths (OFFICIAL_GLOBAL or GLOBAL_DERIVATIVE):
+        g = base if base is not None else global_reference.baseline(item, d.local, (), audit)
         d.evidence["G"] = stats(g)
-        if not row.cdn_sha:
+        if not row.cdn_sha or d.jp is None:
+            if (
+                provenance == global_reference.PROVENANCE_OFFICIAL_GLOBAL
+                and not item.duplicate
+                and not item.misnamed
+                and not d.local.hazards
+                and not structural_warnings(d.local)
+                and not any(s.role in ROLES and s.placeholder is None and japanese(s.text) for s in d.local.slots)
+                and "EN" in d.evidence["L"]["languages"]
+            ):
+                d.action = "Healthy"
+                d.reason = "Verified official Global (no repair needed)"
+                return d
             raise ValueError(row.cdn_warning or "CDN unavailable")
-        d.jp = audit.pristine(item)
-        d.evidence["J"] = stats(d.jp)
         if (d.jp.sha != row.cdn_sha or item.misnamed or item.duplicate or item.siblings
-                or audit.read_only or not item.source.md5 or not item.source.version):
+                or audit.read_only or not item.source or not item.source.md5 or not item.source.version):
             raise ValueError("Unverified source, path, variant or manifest")
         for v in (g, d.local, d.jp):
-            if v.warnings or v.hazards or any(s.continuation for s in v.slots):
-                raise ValueError(str(v.warnings or v.hazards or "PA-04 continuation requires review"))
+            bad_warnings = structural_warnings(v, d.jp)
+            if v.hazards or bad_warnings or any(s.continuation for s in v.slots):
+                raise ValueError(str(v.hazards or bad_warnings or "PA-04 continuation requires review"))
         kinds = {k: set(v["languages"]) - {"empty", "format"} for k, v in d.evidence.items()}
-        if not (kinds["G"] | kinds["L"]) - {"JP"}:
+        has_any_english = "EN" in (kinds["G"] | kinds["L"])
+        if not has_any_english and not (kinds["G"] | kinds["L"]) - {"JP", "mixed"}:
             if d.local.sha != g.sha:
                 raise ValueError("Review local edits before removing Global")
             if not any(kinds.values()):
                 d.action = "Empty"
-                d.reason = ("Tidak ditemukan teks Inggris yang bermanfaat untuk ditampilkan dalam game. "
-                            "G, L dan CDN JP terbukti tanpa teks.")
+                d.reason = ("No displayable text found on Global, Installed, or JP CDN. "
+                            "Verified empty.")
                 return d
-            if "JP" not in kinds["J"]:
+            if not (kinds["J"] & {"JP", "mixed"}):
                 raise ValueError("CDN text cannot be classified")
             added = tuple(v for v in d.jp.voices if v not in d.local.voices)
             if added and item.family is ADV:
@@ -190,12 +282,31 @@ def assess(audit, row, review=None):
             if not d.parts:
                 raise ValueError("No supported JP dialogue or active subtitle")
             d.action = "Replace"
-            d.reason = "Tidak ditemukan teks Inggris yang dapat ditampilkan dalam game. Gunakan seluruh CDN JP."
+            d.reason = "No English text displayable in game was found. Use full JP CDN."
             return d
         if not kinds["L"] and kinds["G"]:
             raise ValueError("Installed file empty. Compare with Global.")
+
+        # Short-circuit healthy untouched OFFICIAL_GLOBAL without running regional_merge.preview_merge().
+        has_untranslated_jp = any(
+            s.role in ROLES and s.placeholder is None and japanese(s.text)
+            for s in d.local.slots
+        )
+        has_missing_content = row.status == "MISSING_CONTENT" or any(
+            getattr(f, "status", "") == "MISSING_EMPTY" for f in getattr(row, "findings", ())
+        )
+        if (
+            review is None
+            and provenance == global_reference.PROVENANCE_OFFICIAL_GLOBAL
+            and not has_untranslated_jp
+            and not has_missing_content
+        ):
+            d.action = "Healthy"
+            d.reason = "Verified official Global (no repair needed)"
+            return d
+
         preview = merge.preview_merge(audit, row, review, verified=(d.local, d.jp, g))
-        d.review = preview.review
+        d.review = preview.review if _has_resolvable_review(preview) else b""
         ledger = worker.decode(preview.ledger)
         d.provenance = {r["key"]: [r["chosen"], [(s["from"], s["key"]) for s in r["sources"]]]
                         for r in ledger["rows"]}
@@ -218,7 +329,7 @@ def assess(audit, row, review=None):
                 _select_parts(d, eligible)
                 if d.parts:
                     d.action, d.base = "Independent", "L"
-                    d.reason = f"Hanya JP independen. Konflik lain tetap untuk ditinjau. {reason}"
+                    d.reason = f"Independent JP only. Other conflicts remain for review. {reason}"
                     d.provenance = {k: ["Installed", [("Installed", k)]] for k in local}
                     return d
             raise ValueError(reason)
@@ -239,3 +350,7 @@ def assess(audit, row, review=None):
         d.action, d.reason = "Review", str(exc)
         d.parts.clear()
     return d
+
+
+def assess(audit, row, review=None):
+    return assess_from_views(audit, row, review=review)
