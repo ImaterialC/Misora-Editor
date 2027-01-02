@@ -570,7 +570,7 @@ class BundleAuditDialog:
             if warning:
                 messagebox.showwarning("Browser", warning, parent=dialog)
 
-        ttk.Button(links, text="Buka rekap", command=lambda: open_report(session.report)).pack(side="left")
+        ttk.Button(links, text="Open Summary", command=lambda: open_report(session.report)).pack(side="left")
         ttk.Button(links, text="Open Technical Log", command=lambda: open_report(session.log)).pack(side="left")
         names = list(groups)
         action = ttk.Combobox(body, state="readonly", width=65,
@@ -604,7 +604,7 @@ class BundleAuditDialog:
             name = names[action.current()]
             episodes.delete(0, "end")
             for key in groups[name]:
-                episodes.insert("end", f"{key}    ·    {len(session.parts(key))} segmen JP")
+                episodes.insert("end", f"{key}    ·    {len(session.parts(key))} JP segments")
             method.configure(state="readonly" if name == repairs.SEND else "disabled")
             update()
 
@@ -621,17 +621,17 @@ class BundleAuditDialog:
             if not messagebox.askyesno(name, text, parent=dialog, default="no"):
                 return
             if via == "web" and not messagebox.askyesno(
-                    "Web", "Publikasikan pilihan ini ke Web?", parent=dialog, default="no"):
+                    "Web", "Publish this selection to Web?", parent=dialog, default="no"):
                 return
             dialog.destroy()
             rows = tuple(d.row for d in session.decisions if d.key in keys)
             self._start("global_repair", rows, (session, name, keys, via, via == "web"))
 
-        ttk.Button(bottom, text="Pilih semua", command=select_all).pack(side="left")
+        ttk.Button(bottom, text="Select All", command=select_all).pack(side="left")
         method.pack(side="left", padx=4)
-        submit = ttk.Button(bottom, text="Lanjutkan…", command=apply)
+        submit = ttk.Button(bottom, text="Continue…", command=apply)
         submit.pack(side="right")
-        ttk.Button(bottom, text="Nanti", command=dialog.destroy).pack(side="right", padx=4)
+        ttk.Button(bottom, text="Later", command=dialog.destroy).pack(side="right", padx=4)
         action.bind("<<ComboboxSelected>>", populate)
         episodes.bind("<<ListboxSelect>>", update)
         populate()

@@ -14,37 +14,37 @@ from .story_files import ensure_safe_directory, write_bytes_atomic
 from .story_workflow import Library
 
 REPAIR = "Auto Repair Global"
-REPLACE = "Buang Global & gunakan CDN"
-EMPTY = "Hapus & ingat · Verified No Text"
-QUEUE = "Siapkan Auto Story"
+REPLACE = "Discard Global & Use CDN"
+EMPTY = "Remove & Remember · Verified No Text"
+QUEUE = "Prepare Auto Story"
 SEND = "Pending Auto Story · Dispatch"
 COLLECT = "Collect & Apply"
-RECOVER = "Pulihkan instalasi"
-STOP = "Stop job · simpan hasil valid"
+RECOVER = "Recover Installation"
+STOP = "Stop job · keep valid results"
 UNDO = "Undo"
 SYNC = "Sync CDN"
 EXPORT = "Compare & Resolve · Export"
-IMPORT = "Compare & Resolve · Pratinjau"
-REBUILD = "Rebuild from CDN · Terapkan pemetaan"
+IMPORT = "Compare & Resolve · Preview"
+REBUILD = "Rebuild from CDN · Apply Mapping"
 INDEPENDENT = "Translate Japanese Only"
-CHECK = "Periksa ulang bukti"
+CHECK = "Re-check Evidence"
 ACTIONS = (REPAIR, REPLACE, EMPTY, QUEUE, SEND, COLLECT, RECOVER, STOP, UNDO, SYNC,
            EXPORT, IMPORT, REBUILD, INDEPENDENT, CHECK)
 LABELS = {"Repair": REPAIR, "Replace": REPLACE, "Empty": EMPTY, "Translate": QUEUE,
           "Independent": INDEPENDENT}
 IMPACT = {
-    REPAIR: "Isi kekurangan dari JP. Pasang jika lengkap, simpan draf jika masih ada JP.",
-    REPLACE: "Tidak ditemukan teks Inggris yang dapat ditampilkan di game. Cadangkan dan lepaskan Global sekarang. Gunakan seluruh CDN JP. Pengiriman terpisah.",
-    EMPTY: "Tidak ditemukan teks Inggris yang bermanfaat untuk game. CDN JP juga kosong. Cadangkan, hapus dari instalasi dan catat bukti dalam konfigurasi Misora.",
-    QUEUE: "Tambahkan ke antrean lokal tanpa mengirim.",
-    SEND: "Satu tugas untuk seluruh pilihan. Kirim hanya segmen JP yang belum selesai.",
-    COLLECT: "Periksa publikasi Web yang terputus, simpan bagian valid dan pasang episode lengkap.",
-    RECOVER: "Cocokkan hash file. Selesaikan pencatatan hasil atau kembalikan draf ke Ready untuk Collect & Apply.",
-    STOP: "Abaikan balasan berikutnya. Tidak membatalkan pekerjaan di layanan eksternal.",
-    UNDO: "Batalkan antrean, pulihkan cadangan bila ada dan cabut bukti tanpa teks.",
-    IMPORT: "Validasi JSON dan tampilkan dampak pemetaan di rekap. Instalasi tetap utuh.",
-    INDEPENDENT: "Antrekan hanya JP independen di instalasi. Konflik lain tetap belum selesai.",
-    REBUILD: "Setujui pemetaan di rekap. Pertahankan terjemahan yang terpetakan, pasang jika lengkap.",
+    REPAIR: "Fill missing lines from JP. Install if complete, or save a draft if JP remains.",
+    REPLACE: "No English text displayable in game was found. Back up and remove Global now. Use the full CDN JP. Dispatch is separate.",
+    EMPTY: "No useful English text for the game was found. CDN JP is also empty. Back up, remove from installation, and record proof in Misora config.",
+    QUEUE: "Add to local queue without sending.",
+    SEND: "One job for the entire selection. Send only unfinished JP segments.",
+    COLLECT: "Check interrupted Web publications, save valid parts, and install complete episodes.",
+    RECOVER: "Match file hashes. Finish recording results or return drafts to Ready for Collect & Apply.",
+    STOP: "Ignore subsequent replies. Does not cancel work on external services.",
+    UNDO: "Cancel queued work, restore backups if available, and revoke no-text proof.",
+    IMPORT: "Validate JSON and show mapping impact in the summary. Installation remains untouched.",
+    INDEPENDENT: "Queue only independent JP lines in the installation. Other conflicts remain unresolved.",
+    REBUILD: "Approve the mapping in the summary. Keep mapped translations and install if complete.",
 }
 
 
@@ -57,7 +57,7 @@ def counts(items):
                 boxes.add((key, part["box"]))
             else:
                 rows.add((key, part["record"]))
-    return f"{len(items)} episode · {len(boxes)} box · {len(rows)} baris · {segments} segmen"
+    return f"{len(items)} episodes · {len(boxes)} boxes · {len(rows)} rows · {segments} segments"
 
 
 def _pre(value):
@@ -68,9 +68,9 @@ def _table(evidence):
     data = [evidence.get(k, {}) for k in "GLJ"]
     fields = ("asset", "logical", "physical", "PRINT", "VO", "fields", "inactive", "languages", "samples", "sha")
     body = "".join("<tr><th>" + name + "</th>" + "".join(
-        "<td>" + _pre(v[name] if name in v else "belum terverifikasi") + "</td>" for v in data)
+        "<td>" + _pre(v[name] if name in v else "Unverified") + "</td>" for v in data)
         + "</tr>" for name in fields)
-    return ("<table><tr><th>Bukti</th><th>Global</th><th>Instalasi</th><th>CDN JP</th></tr>"
+    return ("<table><tr><th>Evidence</th><th>Global</th><th>Installed</th><th>CDN JP</th></tr>"
             + body + "</table>")
 
 
@@ -112,7 +112,7 @@ class Session:
                 return ""
         except (OSError, webbrowser.Error):
             pass
-        return f"\nBrowser gagal dibuka.\n{self.report}\n{self.log}"
+        return f"\nFailed to open browser.\n{self.report}\n{self.log}"
 
     def refresh(self, audit, rows):
         self.decisions = []
@@ -125,7 +125,7 @@ class Session:
                 revised = assess(audit, row, preview.review)
                 if revised.action in ("Translate", "Repair") and revised.binding == preview.binding:
                     d = revised
-                    d.reason = "Pratinjau pemetaan manual · " + d.reason
+                    d.reason = "Manual mapping preview · " + d.reason
                     d.evidence["preview"] = preview.evidence["preview"]
             d.local = d.jp = None
             return d
@@ -198,15 +198,15 @@ class Session:
                 offered.setdefault(key, {})[action] = IMPACT.get(action, action)
         pending = counts({k: self.parts(k) for k in groups[SEND]})
         jobs = int(bool(groups[SEND]))
-        overview = (f"{len(self.decisions)} file · {total} · {dict(categories)}"
-                    f" | Siap dikirim bersama · {pending} · {jobs} tugas Agent")
+        overview = (f"{len(self.decisions)} files · {total} · {dict(categories)}"
+                    f" | Ready to dispatch together · {pending} · {jobs} Agent job")
         self.summary = overview
         header = (f"<p>{escape(self.name)} · {RULES} · #{self.revision} · {state.now()} · "
-                  f"{'Scan lengkap' if self.complete else 'Scan terputus'}</p>"
+                  f"{'Full scan' if self.complete else 'Interrupted scan'}</p>"
                   f"<header>{escape(overview)}<p>{escape(str(self.root))}</p>"
-                  "Konfirmasi tindakan di Misora. Satu tugas Agent untuk semua episode yang dipilih. "
-                  "Muat ulang halaman setelah tindakan.</header>")
-        filters = '<input id=q placeholder="ID, path, teks…">'
+                  "Confirm actions in Misora. One Agent job for all selected episodes. "
+                  "Reload the page after each action.</header>")
+        filters = '<input id=q placeholder="ID, path, text…">'
         for k, values in (("family", FAMILIES), ("status", {d.row.status for d in self.decisions}),
                           ("action", categories)):
             filters += f'<select id={k}><option value="">{k}</option>' + "".join(
@@ -226,11 +226,11 @@ class Session:
                         mapping=d.provenance, outside=d.outside, base=d.base,
                         actions=offered.get(d.key, {}), preview=d.evidence.get("preview"),
                         remaining=self.parts(d.key), phase=self.history.get(d.key, {}).get("phase"))
-            cards.append(first + f'<a href="integrity_log.html#f{i}">Bukti teknis</a>'
+            cards.append(first + f'<a href="integrity_log.html#f{i}">Technical Evidence</a>'
                          + _table(d.evidence) + _pre(info) + "</details>")
-            logs.append(first + f'<a href="integrity_report.html#f{i}">Rekap</a>'
+            logs.append(first + f'<a href="integrity_report.html#f{i}">Summary</a>'
                         + _pre(dict(initial=self.initial[name], current=d.evidence, **info)) + "</details>")
-        history = "<h2>Riwayat, draf & antrean</h2>"
+        history = "<h2>History, Drafts & Queue</h2>"
         for i, (k, r) in enumerate(sorted(self.history.items())):
             anchors.setdefault(k, f"h{i}")
             data = {field: v for field, v in r.items() if field not in ("review", "expected", "parts")}
@@ -245,9 +245,9 @@ class Session:
                              for k in keys if k in anchors)
             timeline.append(_pre(event) + links)
         for path, title, body in (
-                (self.log, "Open Technical Log", '<a href="integrity_report.html">Rekap</a>'
+                (self.log, "Open Technical Log", '<a href="integrity_report.html">Summary</a>'
                  + "".join(timeline) + "".join(logs)),
-                (self.report, "Integritas instalasi", '<a href="integrity_log.html">Open Technical Log</a>'
+                (self.report, "Installation Integrity", '<a href="integrity_log.html">Open Technical Log</a>'
                  + filters + "".join(cards))):
             html = "<!doctype html>" + _STYLE + f"<title>{title}</title><h1>{title}</h1>" + header
             write_bytes_atomic(story_config.checked(path), (html + body + history + _SCRIPT).encode())
@@ -290,9 +290,9 @@ class Session:
                     result=d.expected, base=d.base, unmapped=[])
                 d.local = d.jp = None
                 self.previews[key] = d
-                return "Muat ulang rekap dan tinjau hasil sebelum menerapkan."
+                return "Reload the summary and review results before applying."
             if action == REBUILD and self.previews[key].binding != d.binding:
-                raise ValueError("Pemetaan berubah. Tinjau ulang.")
+                raise ValueError("Mapping changed. Review again.")
             r = state.prepare(audit, d)
             self.previews.pop(key, None)
         return r["phase"] + (f" · {len(r['accepted'])}/{len(r['parts'])}" if r["parts"] else "")
@@ -348,7 +348,7 @@ class Session:
             self.events.append((state.now(), action, "Failed", str(exc)))
         results = self.events[start+1:]
         errors = [e for e in results if "Failed" in e]
-        self.message = f"{action} · {len(errors)} gagal\n" + "\n".join(
+        self.message = f"{action} · {len(errors)} failed\n" + "\n".join(
             " · ".join(map(str, e[2:])) for e in (errors or results)[:5])
         try:
             rows = tuple(bundle_integrity.check_integrity(audit, **self.selection))
@@ -366,8 +366,8 @@ class Session:
             print(self.summary)
             choices = {(f"{k} ({len(v)})", IMPACT.get(k, k)): k for k, v in groups.items() if v}
             choices[("Open Technical Log", str(self.log))] = "log"
-            choices[("Buka rekap", str(self.report))] = "report"
-            action = choose("Global Auto Repair · Nanti untuk kembali", choices)
+            choices[("Open Summary", str(self.report))] = "report"
+            action = choose("Global Auto Repair · Later to return", choices)
             if not action:
                 return
             if action in ("log", "report"):
@@ -375,7 +375,7 @@ class Session:
                 continue
             available = groups[action]
             print(", ".join(available))
-            answer = input("Episode (family/ID,...) atau * untuk semua, kosong untuk batal > ").strip()
+            answer = input("Episodes (family/ID,...) or * for all, blank to cancel > ").strip()
             keys = available if answer == "*" else [k.strip() for k in answer.split(",") if k.strip()]
             if not keys or set(keys) - set(available):
                 continue
@@ -385,7 +385,7 @@ class Session:
             print(self.describe(action, keys))
             if input(f"{action} [y/N] > ").strip().lower() != "y":
                 continue
-            if via == "web" and input("Publikasikan ke Web [y/N] > ").strip().lower() != "y":
+            if via == "web" and input("Publish to Web [y/N] > ").strip().lower() != "y":
                 continue
             self.run(audit, action, keys, via, via == "web")
             print(self.message, self.report, self.log, sep="\n")

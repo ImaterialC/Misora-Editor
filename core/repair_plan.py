@@ -175,8 +175,8 @@ def assess(audit, row, review=None):
                 raise ValueError("Review local edits before removing Global")
             if not any(kinds.values()):
                 d.action = "Empty"
-                d.reason = ("Tidak ditemukan teks Inggris yang bermanfaat untuk ditampilkan dalam game. "
-                            "G, L dan CDN JP terbukti tanpa teks.")
+                d.reason = ("No useful English text found for display in game. "
+                            "G, L, and CDN JP are verified empty of text.")
                 return d
             if "JP" not in kinds["J"]:
                 raise ValueError("CDN text cannot be classified")
@@ -190,7 +190,7 @@ def assess(audit, row, review=None):
             if not d.parts:
                 raise ValueError("No supported JP dialogue or active subtitle")
             d.action = "Replace"
-            d.reason = "Tidak ditemukan teks Inggris yang dapat ditampilkan dalam game. Gunakan seluruh CDN JP."
+            d.reason = "No English text displayable in game was found. Using the full CDN JP."
             return d
         if not kinds["L"] and kinds["G"]:
             raise ValueError("Installed file empty. Compare with Global.")
@@ -218,7 +218,7 @@ def assess(audit, row, review=None):
                 _select_parts(d, eligible)
                 if d.parts:
                     d.action, d.base = "Independent", "L"
-                    d.reason = f"Hanya JP independen. Konflik lain tetap untuk ditinjau. {reason}"
+                    d.reason = f"Independent JP only. Other conflicts remain for review. {reason}"
                     d.provenance = {k: ["Installed", [("Installed", k)]] for k in local}
                     return d
             raise ValueError(reason)

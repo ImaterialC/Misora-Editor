@@ -28,6 +28,7 @@ Applies to every coding agent. Read repository guidance explicitly.
 - Never use destructive blanket operations such as `reset --hard`, `clean`, blanket checkout, or discard unrelated work.
 - Never rewrite verbatim archives or historical source snapshots. Add a separately authored current note instead.
 - Do not invent missing fixtures, definitions, reproductions, QA results, or test outcomes.
+- Write all source code, UI/CLI text, HTML reports, commit messages, and documentation in English.
 
 ## Misora architecture boundaries
 - Keep one `tk.Tk()` root: `MisoraApp`. Dialogs use `Toplevel(parent=...)`.
