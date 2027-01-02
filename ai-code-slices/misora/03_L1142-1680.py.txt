@@ -1,0 +1,539 @@
+    def _close_splash_safely(self) -> None:
+        return lifecycle_prefs_kernel._close_splash_safely(self)
+
+    def withdraw(self) -> None:  # type: ignore[override]
+        return lifecycle_prefs_kernel.withdraw(self, __class__)
+
+    def deiconify(self) -> None:  # type: ignore[override]
+        return lifecycle_prefs_kernel.deiconify(self, __class__)
+
+    def _apply_windows_title_bar_theme(self, window: Any = None) -> None:
+        return theme_style_kernel._apply_windows_title_bar_theme(self, window)
+
+    def _on_toplevel_map_win_chrome(self, event: Any) -> None:
+        return theme_style_kernel._on_toplevel_map_win_chrome(self, event)
+
+    def _clamp_window_to_work_area(self) -> None:
+        return lifecycle_prefs_kernel._clamp_window_to_work_area(self)
+
+    def get_icon(self, name: str, size: Tuple[int, int] = (20, 20), dpi_aware: bool = False) -> Optional[tk.PhotoImage]:
+        return theme_style_kernel.get_icon(self, name, size, dpi_aware)
+
+    def _is_tk_clipboard_method_patched(self, *names: str) -> bool:
+        """Return True when tests/callers monkey-patch any named Tk clipboard method."""
+        orig_map = {
+            "clipboard_get": _ORIG_TK_CLIPBOARD_GET,
+            "clipboard_clear": _ORIG_TK_CLIPBOARD_CLEAR,
+            "clipboard_append": _ORIG_TK_CLIPBOARD_APPEND,
+        }
+        inst_vars = vars(self)
+        cls = type(self)
+        for name in names:
+            if name in inst_vars:
+                return True
+            if getattr(cls, name, None) is not orig_map.get(name):
+                return True
+        return False
+
+    def safe_clipboard_get(self) -> str:
+        """Read text from OS clipboard eagerly on Windows with Tk retry fallback and LF normalization."""
+        if sys.platform == "win32" and not self._is_tk_clipboard_method_patched("clipboard_get"):
+            try:
+                hwnd = int(self.winfo_id())
+            except Exception:
+                hwnd = 0
+            w32_val = win32_clipboard_get(hwnd=hwnd)
+            if w32_val is not None:
+                return w32_val
+        for _ in range(5):
+            try:
+                val = self.clipboard_get()
+                return val.replace("\r\n", "\n").replace("\r", "\n")
+            except tk.TclError:
+                time.sleep(0.05)
+            except Exception:
+                break
+        return ""
+
+    def safe_clipboard_set(self, text: str) -> bool:
+        """Write text eagerly to OS clipboard on Windows with Tk retry fallback."""
+        if sys.platform == "win32" and not self._is_tk_clipboard_method_patched("clipboard_clear", "clipboard_append"):
+            try:
+                # Drop Tk's local CLIPBOARD ownership synchronously without re-entering update().
+                self.tk.call("selection", "clear", "-selection", "CLIPBOARD")
+            except tk.TclError:
+                pass
+            except Exception:
+                pass
+            try:
+                self.update_idletasks()
+                hwnd = int(self.winfo_id())
+            except Exception:
+                hwnd = 0
+            if win32_clipboard_set(text, hwnd=hwnd):
+                return True
+            if getattr(self, "logger", None):
+                self.logger.warning("Clipboard", "safe_clipboard_set failed via Win32 CF_UNICODETEXT")
+            return False
+        last_exc: Optional[BaseException] = None
+        for _ in range(5):
+            try:
+                self.clipboard_clear()
+                self.clipboard_append(text)
+                self.update_idletasks()
+                return True
+            except tk.TclError as exc:
+                last_exc = exc
+                time.sleep(0.05)
+            except Exception as exc:
+                last_exc = exc
+                break
+        if getattr(self, "logger", None):
+            self.logger.warning("Clipboard", f"safe_clipboard_set failed after retries: {last_exc}")
+        return False
+
+    # -------------------------------------------------------------------------
+    # Global Exception Hooks & Exit Lifecycle
+    # -------------------------------------------------------------------------
+    def _install_exception_hooks(self) -> None:
+        return lifecycle_prefs_kernel._install_exception_hooks(self)
+
+    def report_callback_exception(self, exc, val, tb) -> None:  # type: ignore[override]
+        return lifecycle_prefs_kernel.report_callback_exception(self, exc, val, tb)
+
+    def _on_app_exit(self) -> None:
+        return lifecycle_prefs_kernel._on_app_exit(self)
+
+    _TK_VAR_ATTRS = (
+        "var_log_to_file", "var_xuat_safety_backup", "var_log_level",
+        "var_console_autoscroll", "var_continuous_view", "var_preview_compiled",
+        "var_show_edit_ribbon", "var_show_ngui_ribbon", "var_show_left_panel", "var_show_line_numbers",
+        "var_show_column_ruler", "var_case", "var_regex", "var_ignore_ws",
+        "var_inc_bundles", "var_inc_text", "folder_path_var",
+        "var_dialogue_box_sel",
+        "var_glossary_filter", "var_sync_xuat", "var_mtl_all_engine",
+        "var_box0_title", "var_box0_subtitle", "var_select_box_mode",
+        "search_var", "replace_var", "scope_var", "speaker_var",
+    )
+
+    def _teardown_app_resources(self) -> None:
+        return lifecycle_prefs_kernel._teardown_app_resources(self)
+
+    def _on_root_destroy(self, event: tk.Event) -> None:
+        return lifecycle_prefs_kernel._on_root_destroy(self, event)
+
+    def destroy(self) -> None:
+        return lifecycle_prefs_kernel.destroy(self, __class__)
+
+    # -------------------------------------------------------------------------
+    # Persistent Preferences & Contrast-Safe Theme Helpers (#2 & #13)
+    # -------------------------------------------------------------------------
+    def _cleanup_config_tmp_file(self, tmp_path: Path) -> bool:
+        return lifecycle_prefs_kernel._cleanup_config_tmp_file(self, tmp_path)
+
+    def _load_user_prefs(self) -> Dict[str, Any]:
+        return lifecycle_prefs_kernel._load_user_prefs(self)
+
+    @staticmethod
+    def _migrate_legacy_localhost_url(raw_url: str) -> str:
+        return lifecycle_prefs_kernel._migrate_legacy_localhost_url(raw_url)
+
+    def _cancel_mtl_box_requests(self) -> None:
+        return mtl_host_kernel._cancel_mtl_box_requests(self)
+
+    def _schedule_mecab_poll(self) -> None:
+        return lifecycle_prefs_kernel._schedule_mecab_poll(self)
+
+    def _poll_mecab_queue(self) -> None:
+        return lifecycle_prefs_kernel._poll_mecab_queue(self)
+
+    def _on_mecab_config_committed(self) -> None:
+        return lifecycle_prefs_kernel._on_mecab_config_committed(self)
+
+    def _save_user_prefs(self, silent: bool = False, *, mtl_config_override: Optional[MTLConfig] = None,
+                         mecab_config_override: Optional[MecabConfig] = None, glossary_config_override: Optional[GlossaryConfig] = None,
+                         adv_command_editing_override: Optional[bool] = None, story_workflow_updates: Optional[Mapping[str, Any]] = None) -> bool:
+        return lifecycle_prefs_kernel._save_user_prefs(self, silent, mtl_config_override, mecab_config_override, glossary_config_override, adv_command_editing_override, story_workflow_updates)
+
+    # -------------------------------------------------------------------------
+    # First-Run Setup Wizard & Unified CDN Folder (WISH-04)
+    # -------------------------------------------------------------------------
+    def get_cdn_folder(self) -> Optional[Path]:
+        return lifecycle_prefs_kernel.get_cdn_folder(self)
+
+    def set_cdn_folder(self, folder: Optional[Union[str, Path]]) -> Tuple[bool, str]:
+        return lifecycle_prefs_kernel.set_cdn_folder(self, folder)
+
+    def _maybe_open_first_run_wizard(self) -> bool:
+        return lifecycle_prefs_kernel._maybe_open_first_run_wizard(self)
+
+    def on_open_setup_wizard(self, *, first_run: bool = False,
+            from_options: bool = False) -> Optional[SetupWizardResult]:
+        return lifecycle_prefs_kernel.on_open_setup_wizard(self, first_run=first_run, from_options=from_options)
+
+    def _apply_setup_wizard_result(self, res: Optional[SetupWizardResult],
+            *, from_options: bool = False) -> bool:
+        return lifecycle_prefs_kernel._apply_setup_wizard_result(self, res, from_options=from_options)
+
+    def _detect_active_preset_name(self) -> str:
+        return theme_style_kernel._detect_active_preset_name(self)
+
+    @staticmethod
+    def _is_dark_color(hex_color: str) -> bool:
+        return theme_style_kernel._is_dark_color(hex_color)
+
+    def _is_light_theme(self) -> bool:
+        return theme_style_kernel._is_light_theme(self)
+
+    @staticmethod
+    def _shift_hex(hex_color: str, delta: int) -> str:
+        return theme_style_kernel._shift_hex(hex_color, delta)
+
+    def _tag_role(self, widget: tk.Widget, role: str) -> tk.Widget:
+        return theme_style_kernel._tag_role(self, widget, role)
+
+    @property
+    def dialogue_font_family(self) -> str:
+        return theme_style_kernel.get_dialogue_font_family(self)
+
+    @dialogue_font_family.setter
+    def dialogue_font_family(self, value: str) -> None:
+        return theme_style_kernel.set_dialogue_font_family(self, value)
+
+    @property
+    def dialogue_font_size(self) -> int:
+        return theme_style_kernel.get_dialogue_font_size(self)
+
+    @dialogue_font_size.setter
+    def dialogue_font_size(self, value: int) -> None:
+        return theme_style_kernel.set_dialogue_font_size(self, value)
+
+    def _get_available_font_families(self) -> Tuple[str, ...]:
+        return theme_style_kernel._get_available_font_families(self)
+
+    def _resolve_active_dialogue_font_parts(self) -> Tuple[str, Optional[str]]:
+        return theme_style_kernel._resolve_active_dialogue_font_parts(self)
+
+    def _get_dialogue_font_tuple(self, size: Optional[int] = None, *styles: str) -> Tuple[Any, ...]:
+        return theme_style_kernel._get_dialogue_font_tuple(self, size, *styles)
+
+    def _apply_theme_and_fonts_live(self, save: bool = True) -> None:
+        return theme_style_kernel._apply_theme_and_fonts_live(self, save)
+
+    def _apply_theme_preset(self, preset_name: str) -> None:
+        return theme_style_kernel._apply_theme_preset(self, preset_name)
+
+    def _sweep_cstyle_tags(self, widget: Optional[tk.Text]) -> None:
+        return theme_style_kernel._sweep_cstyle_tags(self, widget)
+
+    def _configure_editor_rich_tags(self, widget: tk.Text, d_fam: str, d_sz: int) -> None:
+        return theme_style_kernel._configure_editor_rich_tags(self, widget, d_fam, d_sz)
+
+    # -------------------------------------------------------------------------
+    # Native Windows Drag & Drop — Crash-Safe Single-HWND Subclassing (#1)
+    # -------------------------------------------------------------------------
+    def on_force_open_file(self) -> None:
+        return document_io_kernel.on_force_open_file(self)
+
+    def _process_opened_folder(self, folder: Path, source_label: str = "Folder") -> None:
+        return document_io_kernel._process_opened_folder(self, folder, source_label)
+
+    # -------------------------------------------------------------------------
+    # Environment & WCAG Contrast-Safe ttk Styling (#13, #4, #7)
+    # -------------------------------------------------------------------------
+    def _set_project_folder(self, folder: Union[str, Path]) -> None:
+        return document_io_kernel._set_project_folder(self, folder)
+
+    def _resolve_xuat_text_root(self, proj_dir: Optional[Path]) -> Optional[Path]:
+        return document_io_kernel._resolve_xuat_text_root(self, proj_dir)
+
+    def _detect_environment(self) -> None:
+        return lifecycle_prefs_kernel._detect_environment(self)
+
+    def _get_backup_dir(self) -> Path:
+        return persistence_kernel._get_backup_dir(self)
+
+    def _apply_styles(self) -> None:
+        return theme_style_kernel._apply_styles(self)
+
+    # -------------------------------------------------------------------------
+    # Menu Bar (Includes NGUI Glossary Top-Level Menu #6 & Debug Menu #14)
+    # -------------------------------------------------------------------------
+
+    # -------------------------------------------------------------------------
+    # Search & Replace Bar (Collapsible Notepad++ Style)
+    # -------------------------------------------------------------------------
+
+    # -------------------------------------------------------------------------
+    # Main Workspace (#4 Distinct Nav Buttons, #5/#6 Clean Header, #7 Inline Ribbon)
+    # -------------------------------------------------------------------------
+    # -------------------------------------------------------------------------
+    # Debug File Logging & Diagnostics (#14)
+    # -------------------------------------------------------------------------
+    def _on_debug_settings_changed(self) -> None:
+        return lifecycle_prefs_kernel._on_debug_settings_changed(self)
+
+    def _on_clear_debug_log_file(self) -> None:
+        return lifecycle_prefs_kernel._on_clear_debug_log_file(self)
+
+    # -------------------------------------------------------------------------
+    # Speaker Cyclic Jump & Focus-Safe Autocomplete (U-3, U-4)
+    # -------------------------------------------------------------------------
+    def _get_monitor_work_area(self, x: int, y: int) -> Tuple[int, int, int, int]:
+        return lifecycle_prefs_kernel._get_monitor_work_area(self, x, y)
+
+    def _assign_speaker_to_current_box(self, new_speaker: str) -> None:
+        return adv_host_kernel._assign_speaker_to_current_box(self, new_speaker)
+
+    def _append_speaker_attribute(self, attr_suffix: str) -> None:
+        return adv_host_kernel._append_speaker_attribute(self, attr_suffix)
+
+    def _prompt_append_speaker_attribute(self) -> None:
+        return adv_host_kernel._prompt_append_speaker_attribute(self)
+
+    # -------------------------------------------------------------------------
+    # Line Numbers Gutter & Column Ruler Synchronization (#12)
+    # -------------------------------------------------------------------------
+    @staticmethod
+    def _is_widget_packed(w: tk.Widget) -> bool:
+        return theme_style_kernel._is_widget_packed(w)
+
+    def _on_toggle_edit_ribbon(self) -> None:
+        return theme_style_kernel._on_toggle_edit_ribbon(self)
+
+    def _on_toggle_line_numbers(self) -> None:
+        return theme_style_kernel._on_toggle_line_numbers(self)
+
+    def _on_toggle_column_ruler(self) -> None:
+        return theme_style_kernel._on_toggle_column_ruler(self)
+
+    def _update_gutter_clean(self) -> None:
+        return theme_style_kernel._update_gutter_clean(self)
+
+    def _highlight_secret_whitespace(self, text_widget: tk.Text) -> None:
+        return theme_style_kernel._highlight_secret_whitespace(self, text_widget)
+
+    # -------------------------------------------------------------------------
+    # NGUI Attributes Ribbon Actions & Compiled Preview Compiler
+    # -------------------------------------------------------------------------
+    def _shortcut_wrap(self, open_tag: str, close_tag: str) -> str:
+        self.apply_ngui_wrapper(open_tag, close_tag)
+        return "break"
+
+    def _shortcut_undo(self) -> str:
+        self.on_undo()
+        return "break"
+
+    def _shortcut_redo(self) -> str:
+        self.on_redo()
+        return "break"
+
+    def apply_ngui_wrapper(self, open_tag: str, close_tag: str, default_inner: str = "") -> None:
+        """Ensure Raw Edit mode is active, then wrap selection or insert NGUI tags at caret."""
+        if not getattr(self, "is_box0_active", False) and self.current_doc and self.is_box_locked(self.current_box_idx):
+            self.show_toast(f"Dialogue Box #{self.current_box_idx + 1} is locked.")
+            return
+
+        if not self.current_doc and self.var_preview_compiled.get():
+            self.var_preview_compiled.set(False)
+            self._update_views()
+        else:
+            from ui.live_preview import is_legacy_mode, set_preview_mode
+            if is_legacy_mode(self):
+                set_preview_mode(self, "off", render=False)
+                self._auto_resize_dialogue_box()
+                self._update_top_header_title()
+        if self.var_continuous_view.get() and self.current_doc:
+            self.var_continuous_view.set(False)
+            self._on_toggle_continuous_view()
+        if self.var_continuous_view.get() and self.current_doc:
+            self.var_continuous_view.set(False)
+            self._on_toggle_continuous_view()
+        cur_target = self._get_active_text_widget()
+        if cur_target not in getattr(self, "_qe_seg_widgets", ()):
+            self._flush_quick_edit_session()
+        mutated = self._insert_text_wrapper(open_tag, close_tag, default_inner=default_inner)
+        target = mutated or self._get_active_text_widget()
+        if target:
+            self._commit_widget_edit(target)
+
+    def _hide_dialogue_preview_and_restore_editor(self) -> None:
+        return theme_style_kernel._hide_dialogue_preview_and_restore_editor(self)
+
+    def _render_dialogue_preview_frame(self, speaker: str, raw_text: str) -> None:
+        return theme_style_kernel._render_dialogue_preview_frame(self, speaker, raw_text)
+
+    def _on_toggle_preview_compiled(self) -> None:
+        """Cycle story Dialogue Preview (Off -> Split Bottom-Anchored -> Legacy Full -> Off) or toggle plain-text preview."""
+        if getattr(self, "var_continuous_view", None) and self.var_continuous_view.get():
+            from ui.live_preview import set_preview_mode
+            set_preview_mode(self, "off", render=False)
+            if getattr(self, "var_preview_compiled", None):
+                self.var_preview_compiled.set(False)
+            self._sync_preview_toggle_availability()
+            self._update_top_header_title()
+            self.lbl_status.config(text="All Script presents one clean read-only view (Preview is for Dialogue mode).")
+            return
+        if getattr(self, "is_box0_active", False):
+            from ui.live_preview import set_preview_mode
+            set_preview_mode(self, "off", render=False)
+            if getattr(self, "var_preview_compiled", None):
+                self.var_preview_compiled.set(False)
+            self._sync_preview_toggle_availability()
+            self._update_top_header_title()
+            self.lbl_status.config(text="Meta (Box 0) does not have a compiled game preview.")
+            return
+        self._flush_quick_edit_session()
+        if self.current_doc and self.current_doc.boxes:
+            from ui.live_preview import cycle_preview_mode
+            eff_mode, reason = cycle_preview_mode(self)
+            self._auto_resize_dialogue_box()
+            self._update_top_header_title()
+            if eff_mode == "split":
+                msg = "Preview: Split (Bottom-Anchored) — click Preview again for Full Legacy Preview."
+            elif eff_mode == "legacy":
+                if reason == "editor_full":
+                    msg = "Preview: Legacy Full (Auto — editor workspace full) — click Preview to turn off."
+                elif reason == "viewport_small":
+                    msg = "Preview: Legacy Full (Auto — window too small for split) — click Preview to turn off."
+                else:
+                    msg = "Preview: Legacy Full (Read-Only) — click Preview again to turn off."
+            else:
+                msg = "Dialogue Preview OFF."
+            self.lbl_status.config(text=msg)
+            return
+        if self.var_preview_compiled.get():
+            if hasattr(self, "txt_dialogue") and self.txt_dialogue.winfo_exists():
+                try:
+                    caret = self.txt_dialogue.index("insert")
+                except tk.TclError:
+                    caret = "1.0"
+                try:
+                    sel_range = (
+                        self.txt_dialogue.index("sel.first"),
+                        self.txt_dialogue.index("sel.last"),
+                    )
+                except tk.TclError:
+                    sel_range = None
+                try:
+                    y_top = float(self.txt_dialogue.yview()[0])
+                except Exception:
+                    y_top = 0.0
+                self._preview_saved_editor_state = (
+                    self.current_file_path,
+                    self.current_box_idx,
+                    getattr(self, "is_box0_active", False),
+                    caret,
+                    sel_range,
+                    y_top,
+                )
+            self.lbl_status.config(
+                text="Compiled Attribute Preview ON (read-only) — uncheck 'Compiled' to edit raw tags."
+            )
+        else:
+            self.lbl_status.config(
+                text="Raw NGUI Tag Edit Mode active."
+            )
+        self._update_top_header_title()
+        self._update_views()
+
+        if not self.var_preview_compiled.get():
+            saved = getattr(self, "_preview_saved_editor_state", None)
+            self._preview_saved_editor_state = None
+            if (
+                saved
+                and hasattr(self, "txt_dialogue")
+                and self.txt_dialogue.winfo_exists()
+                and saved[0] == self.current_file_path
+                and saved[1] == self.current_box_idx
+                and saved[2] == getattr(self, "is_box0_active", False)
+            ):
+                _, _, _, caret, sel_range, y_top = saved
+                try:
+                    self.txt_dialogue.mark_set("insert", caret)
+                    if sel_range:
+                        self.txt_dialogue.tag_remove("sel", "1.0", tk.END)
+                        self.txt_dialogue.tag_add("sel", sel_range[0], sel_range[1])
+                    self.txt_dialogue.yview_moveto(y_top)
+                except tk.TclError:
+                    pass
+
+    def _get_or_create_compiled_style_tag(self, widget: tk.Text, bold: bool, italic: bool, underline: bool,
+            strike: bool, sub_mode: int, fg_color: Optional[str], font_scale: float = 1.0) -> str:
+        return theme_style_kernel._get_or_create_compiled_style_tag(
+            self, widget, bold, italic, underline, strike, sub_mode, fg_color, font_scale)
+
+    def _insert_compiled_ngui_text(self, widget: tk.Text, insert_pos: str,
+            raw_text: str, base_tags: Tuple[str, ...] = ()) -> None:
+        return theme_style_kernel._insert_compiled_ngui_text(self, widget, insert_pos, raw_text, base_tags)
+
+    def _insert_text_wrapper(self, open_tag: str, close_tag: str, default_inner: str = "", *, replace_selection: bool = False) -> Optional[tk.Text]:
+        """Wrap the current selection (or insert at caret) in the active dialogue editor."""
+        self._current_edit_source = "format"
+        mutated: Optional[tk.Text] = None
+        try:
+            if self.is_box0_active and not self.var_continuous_view.get():
+                target = self.txt_box0_summary
+                try:
+                    sel_first = target.index("sel.first")
+                    sel_last = target.index("sel.last")
+                    selected_txt = default_inner if replace_selection else target.get(sel_first, sel_last)
+                    target.delete(sel_first, sel_last)
+                    target.insert(sel_first, f"{open_tag}{selected_txt}{close_tag}")
+                except tk.TclError:
+                    target.insert(tk.INSERT, f"{open_tag}{default_inner}{close_tag}")
+                self._on_box0_metadata_edited()
+                target.focus_set()
+                mutated = target
+                return mutated
+
+            if self.var_continuous_view.get():
+                if hasattr(self, "_card_widgets") and self.current_box_idx in self._card_widgets:
+                    target = self._get_card_text_widget(self.current_box_idx)
+                    try:
+                        sel_first = target.index("sel.first")
+                        sel_last = target.index("sel.last")
+                        selected_txt = default_inner if replace_selection else target.get(sel_first, sel_last)
+                        target.delete(sel_first, sel_last)
+                        target.insert(sel_first, f"{open_tag}{selected_txt}{close_tag}")
+                    except tk.TclError:
+                        target.insert(tk.INSERT, f"{open_tag}{default_inner}{close_tag}")
+                    target.focus_set()
+                    mutated = target
+                else:
+                    target = self.txt_continuous
+                    box_idx = self._find_continuous_box_at_index("insert")
+                    if box_idx is None:
+                        self._focus_continuous_box(self.current_box_idx, move_cursor=True)
+                    try:
+                        sel_first = target.index("sel.first")
+                        sel_last = target.index("sel.last")
+                        b1 = self._find_continuous_box_at_index(sel_first)
+                        b2 = self._find_continuous_box_at_index(sel_last)
+                        if b1 is not None and b1 == b2:
+                            selected_txt = default_inner if replace_selection else target.get(sel_first, sel_last)
+                            target.delete(sel_first, sel_last)
+                            target.insert(sel_first, f"{open_tag}{selected_txt}{close_tag}")
+                        else:
+                            target.insert(tk.INSERT, f"{open_tag}{default_inner}{close_tag}")
+                    except tk.TclError:
+                        target.insert(tk.INSERT, f"{open_tag}{default_inner}{close_tag}")
+                    self._sync_continuous_box_from_widget()
+                    target.focus_set()
+                    mutated = target
+            else:
+                target = self.txt_dialogue
+                try:
+                    sel_first = target.index("sel.first")
+                    sel_last = target.index("sel.last")
+                    selected_txt = default_inner if replace_selection else target.get(sel_first, sel_last)
+                    target.delete(sel_first, sel_last)
+                    target.insert(sel_first, f"{open_tag}{selected_txt}{close_tag}")
+                except tk.TclError:
+                    target.insert(tk.INSERT, f"{open_tag}{default_inner}{close_tag}")
+                target.focus_set()
+                mutated = target
+            return mutated
+        finally:
+            self._current_edit_source = "keyboard"
+

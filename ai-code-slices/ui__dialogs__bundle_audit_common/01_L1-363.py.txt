@@ -1,0 +1,363 @@
+"""Shared non-modal installed bundle browser and UI-thread worker coordinator."""
+from __future__ import annotations
+
+import queue
+import re
+import threading
+import tkinter as tk
+from contextlib import suppress
+from datetime import datetime
+from tkinter import filedialog, messagebox, ttk
+
+from pathlib import Path
+
+from assets.icon import apply_window_icon
+from core import bundle_integrity as integrity
+from core import regional_merge
+from core import story_config as config
+from core import translation_inspector as translations
+from core.story_family import FAMILIES
+from ui.geometry import _get_work_area, sanitize_window_geometry
+from ui.kernels import bundle_tools_kernel as host
+from ui.modal_grab import acquire_modal
+from ui.theme_utils import _ensure_wcag_fg
+
+FAMILIES_UI = ("All", "ADV", "LipSync", "Movie")
+CLEAN = integrity.CLEAN_STATUSES | {"CLEAN", "CLEAN_CACHED"}
+INFORMATIONAL = CLEAN | integrity.INFORMATIONAL
+PAGE = 200
+ACTIONS = {
+    "global_repair": "Global Auto Repair",
+    "resolve_duplicates": "Resolve Duplicates",
+    "apply_merge": "Install reviewed merge",
+    "undo_merge": "Undo reviewed merge",
+    "rename": "Auto-Rename",
+    "repair": "Auto Repair vs CDN",
+    "revert_wrap": "Revert Auto-Wrap",
+    "revert_wrap_all": "Revert All Auto-Wrap…",
+    "restore": "Restore Backup",
+    "fill": "Auto-Fill from XUAT / Backup",
+    "quarantine": "Quarantine & Re-translate",
+}
+
+
+def _clone_session_for_worker(session):
+    """Shallow-copy session containers so worker thread never mutates UI-thread state in place."""
+    import copy
+    cloned = copy.copy(session)
+    cloned.events = list(session.events)
+    cloned.initial = dict(session.initial)
+    cloned.previews = dict(session.previews)
+    cloned.rows = list(session.rows)
+    cloned.entries = list(session.entries)
+    cloned.decisions = list(session.decisions)
+    cloned.by_path = dict(session.by_path)
+    cloned.by_key = dict(session.by_key)
+    cloned.history = {k: dict(v) for k, v in session.history.items()}
+    cloned.duplicate_receipts = list(session.duplicate_receipts)
+    cloned.bucket_counts = dict(session.bucket_counts)
+    cloned.review_groups = {k: list(v) for k, v in session.review_groups.items()}
+    return cloned
+
+
+def _execute(job, selection, row, option, cancel, progress):
+    audit = selection.audit(cancel, progress)
+    if job == "clear":
+        return translations.Ledger(audit).clear(include_pristine=option)
+    if job == "scan":
+        inspector, family, sync, deep = option
+        args = dict(scope=selection.scope, sync_cdn=sync,
+                    families=None if family == "All" else (FAMILIES[family.lower()],))
+        if inspector:
+            rows = translations.inspect_translations(audit, deep=deep, include_original=True, **args)
+            return tuple(rows), tuple(integrity.inspection_backups(audit, rows))
+        triples = integrity.check_integrity_with_views(audit, **args)
+        rows = tuple(r for r, _lv, _jv in triples)
+        if audit.read_only or cancel.is_set():
+            return rows, ()
+        views = {str(r.item.path): (lv, jv) for r, lv, jv in triples}
+        from core.repair_session import Session
+        # Desktop scan never pops the browser open automatically (explicit Open HTML Report button instead).
+        return rows, (), Session(audit, rows, args, auto=False, views=views)
+    if job == "global_repair":
+        session, action, keys, via, publish = option
+        fresh = _clone_session_for_worker(session)
+        rows = fresh.run(audit, action, keys, via, publish)
+        return tuple(rows), (), fresh
+    if job == "resolve_duplicates":
+        from core import repair_duplicates
+        session, plan_pairs = option
+        fresh = _clone_session_for_worker(session)
+        resolved = []
+        failed = []
+        affected = set()
+        for grp, keep_path in plan_pairs:
+            if cancel.is_set():
+                break
+            progress(f"Resolving duplicate {grp.key}…")
+            try:
+                receipt = repair_duplicates.resolve_duplicate_group(audit, grp, keep_path)
+                resolved.append((grp.key, str(receipt)))
+                affected.add((grp.family, grp.sid))
+            except Exception as exc:
+                failed.append((grp.key, str(exc) or type(exc).__name__))
+        rows = tuple(fresh.refresh_sids(audit, affected)) if affected else tuple(fresh.rows)
+        fresh.message = (
+            f"Resolved {len(resolved)} duplicate pair(s)"
+            + (f" · {len(failed)} failed" if failed else "")
+            + ("\n" + "\n".join(f"{k}: {m}" for k, m in failed[:5]) if failed else "")
+        )
+        return rows, (), fresh
+    if job == "compare":
+        return regional_merge.compare_with_jp(audit, row)
+    if job == "merge":
+        review = regional_merge.load_review(option) if option else None
+        return regional_merge.preview_merge(audit, row, review)
+    if job == "export_merge":
+        return regional_merge.export_merge(audit, row, option)
+    if job == "apply_merge":
+        return regional_merge.apply_merge(audit, row, option, accept_untranslated=bool(option.remaining))
+    if job == "undo_merge":
+        return regional_merge.undo_merge(audit, row)
+    if job == "preview":
+        return integrity.preview_fill(audit, row)
+    if job == "rename":
+        return integrity.auto_rename(audit, row)
+    if job == "quarantine":
+        original = audit.pristine(row.item) if row.cdn_sha else None
+        parked = integrity.quarantine(audit, row, original=original)
+        return parked, row.item.source.path if original else None
+    if job in ("fill", "restore", "repair"):
+        return integrity.recover(audit, row, backup=option if job == "restore" else None,
+                                 fill=job == "fill", preview=option if job == "fill" else None)
+    if job in ("revert_wrap", "revert_wrap_all"):
+        if job == "revert_wrap" and not isinstance(row, tuple):
+            return integrity.revert_autowrap(audit, row)
+        targets = row if isinstance(row, tuple) else (row,)
+        total = len(targets)
+        reverted = []
+        failed = []
+        unwrapped_slots = merged_continuations = fixed_illegal_breaks = skipped_multibreak = 0
+        fixed_glued = 0
+        cancelled = False
+        for i, target in enumerate(targets, 1):
+            if cancel.is_set():
+                cancelled = True
+                break
+            progress(f"{i}/{total} {target.item.relative} Reverting…")
+            try:
+                rollback, info = integrity.revert_autowrap(audit, target)
+                reverted.append((target.item.path, rollback, info))
+                unwrapped_slots += int(info.get("unwrapped_slots", 0))
+                merged_continuations += int(info.get("merged_continuations", 0))
+                fixed_illegal_breaks += int(info.get("fixed_illegal_breaks", 0))
+                fixed_glued += int(info.get("fixed_glued_boundaries", 0))
+                skipped_multibreak += int(info.get("skipped_multibreak", 0))
+            except Exception as exc:
+                failed.append((str(target.item.relative), str(exc) or type(exc).__name__))
+        return {
+            "total": total,
+            "reverted": reverted,
+            "failed": failed,
+            "unwrapped_slots": unwrapped_slots,
+            "merged_continuations": merged_continuations,
+            "fixed_illegal_breaks": fixed_illegal_breaks,
+            "fixed_glued_boundaries": fixed_glued,
+            "skipped_multibreak": skipped_multibreak,
+            "cancelled": cancelled,
+        }
+    raise ValueError("Unknown recovery action")
+
+
+def _worker(events, generation, cancel, job, selection, row, option):
+    """No bound callbacks, widgets, host references or exception tracebacks cross threads."""
+    warnings = []
+
+    def progress(message):
+        if cancel.is_set():
+            return
+        if any(s in message for s in ("unavailable", "incomplete", "Invalid inspection ledger")):
+            if len(warnings) < 5:
+                warnings.append(message)
+        if events.qsize() < 32:
+            events.put((generation, "progress", message))
+
+    try:
+        result = _execute(job, selection, row, option, cancel, progress)
+        events.put((generation, "done", (result, tuple(warnings))))
+    except Exception as exc:
+        events.put((generation, "error", str(exc) or type(exc).__name__))
+
+
+def _backup_label(i, backup):
+    try:
+        stamp = datetime.fromtimestamp(backup.mtime_ns / 1e9).strftime("%Y-%m-%d %H:%M")
+    except (ValueError, OverflowError, OSError):
+        stamp = "Unknown date"
+    return f"#{i}  {stamp}"
+
+
+class BundleAuditDialog:
+    multi_select = False
+
+    def __init__(self, app):
+        self.app = app
+        self.window = win = tk.Toplevel(app)
+        win.withdraw()
+        win.title(self.title)
+        apply_window_icon(win)
+        win.protocol("WM_DELETE_WINDOW", self.close)
+        win.bind("<Destroy>", self._destroyed, add="+")
+        self.closed = False
+        self.job = self.pending = self.timer = self.reservation = self.cancel = None
+        self._scan_gen = 0
+        self.events = queue.Queue()
+        self.folder = self.linked_file = None
+        self.selection = None
+        self.rows = self.filtered = ()
+        self.backup_map = {}
+        self.page = 0
+        self.sync = tk.BooleanVar(master=win)
+        self.deep = tk.BooleanVar(master=win)
+        self.buttons = {}
+        self._build()
+        self.apply_theme()
+        x = app.winfo_rootx() + app.winfo_width() // 2
+        y = app.winfo_rooty() + app.winfo_height() // 2
+        l, t, r, b = _get_work_area(x, y, fallback_widget=app)
+        w, h = min(980, r - l - 20), min(640, b - t - 56)
+        win.minsize(min(740, w), min(480, h))
+        win.geometry(sanitize_window_geometry(f"{w}x{h}+{x-w//2}+{y-h//2}",
+                     win.winfo_screenwidth(), win.winfo_screenheight(), (l+8, t+8, r-8, b-44)))
+
+    def _build(self):
+        def bar(side="top"):
+            frame = ttk.Frame(self.window)
+            frame.pack(side=side, fill="x", padx=10, pady=2)
+            return frame
+
+        def combo(frame, values, width, callback):
+            widget = ttk.Combobox(frame, values=values, width=width, state="readonly")
+            widget.current(0)
+            widget.bind("<<ComboboxSelected>>", lambda _: callback())
+            widget.pack(side="left", padx=(0, 6))
+            return widget
+
+        def button(frame, key, label, command, side="left"):
+            btn = ttk.Button(frame, text=label, command=command, style="Small.TButton", width=-1)
+            btn.pack(side=side, padx=3)
+            self.buttons[key] = btn
+
+        scope = bar()
+        self.mode = combo(scope, host.SCOPES, 15, self._scope_changed)
+        button(scope, "browse", "Browse Folder…", self._browse)
+        ttk.Label(scope, text="Family").pack(side="left", padx=5)
+        self.family = combo(scope, FAMILIES_UI, 8, self._scope_changed)
+        button(scope, "scan", "Scan", self._scan_or_cancel, "right")
+        self.buttons["scan"].configure(style="Pink.TButton")
+        self.location = ttk.Label(bar(), width=1, anchor="w")
+        self.location.pack(fill="x")
+        options = bar()
+        self.sync_button = ttk.Checkbutton(options, variable=self.sync, text="Sync missing CDN via Kyouka")
+        self.sync_button.pack(side="left")
+        if self.inspector:
+            self.deep_button = ttk.Checkbutton(options, variable=self.deep, text="Force full re-scan (--deep)")
+            self.deep_button.pack(side="left", padx=6)
+            button(options, "clear", "Clear Proven Cache…", self._clear, "right")
+        summary = bar()
+        self.filters = ("All", "Problems only", "Clean") + (("Cached",) if self.inspector else ())
+        if not self.inspector:
+            self.filters = (
+                "Actionable",
+                "Auto-Wrap",
+                "Duplicates",
+                "Translation Queue",
+                "Manual Review",
+                "Healthy",
+                "All",
+                "AUDIO_UNVERIFIED",
+            )
+        self.filter = combo(summary, self.filters, 23, self._filter)
+        self.summary = ttk.Label(summary, width=1)
+        self.summary.pack(side="left", fill="x", expand=True)
+        button(summary, "next", "›", lambda: self._page(1), "right")
+        self.page_label = ttk.Label(summary)
+        self.page_label.pack(side="right")
+        button(summary, "prev", "‹", lambda: self._page(-1), "right")
+        progress = bar()
+        self.progress = ttk.Progressbar(progress, length=110, style="Audit.Horizontal.TProgressbar")
+        self.progress.pack(side="right", padx=4)
+        self.status = ttk.Label(progress, width=1)
+        self.status.pack(side="left", expand=True, fill="x")
+
+        # Reserve both action rows before allocating the expandable panes.
+        bottom = bar("bottom")
+        button(bottom, "close", "Close", self.close, "right")
+        button(bottom, "cross", self.cross_label, self._cross, "right")
+        button(bottom, "open", self.open_label, self._open)
+        for key in self.actions:
+            if key != "repair":
+                button(bottom, key, ACTIONS[key], lambda k=key: self._request(k))
+        if not self.inspector:
+            repair = bar("bottom")
+            button(repair, "global_repair", "Global Repair & Jobs…", self._global_repair)
+            button(repair, "resolve_duplicates", "Resolve Duplicates…", self._resolve_duplicates)
+            button(repair, "open_report", "Open HTML Report", self._open_html_report)
+            button(repair, "repair", "Container Repair (0)", lambda: self._request("repair"))
+            button(repair, "compare", "Compare with JP…", lambda: self._start("compare", self._row()), "right")
+            self.repair_hint = ttk.Label(repair, width=1)
+            self.repair_hint.pack(side="left", expand=True, fill="x")
+        recover = bar("bottom")
+        self.backups = ttk.Combobox(recover, state="disabled", width=23)
+        self.backups.pack(side="left", padx=3)
+        if regional_merge.PREVIEW_ENABLED:
+            button(recover, "merge", "Preview Merge with JP…", lambda: self._start("merge", self._row()))
+        if regional_merge.INSTALL_ENABLED:
+            button(recover, "undo_merge", "Undo Merge", self._undo_merge)
+        button(recover, "restore", ACTIONS["restore"], lambda: self._request("restore"))
+        button(recover, "quarantine", ACTIONS["quarantine"], lambda: self._request("quarantine"), "right")
+
+        panes = ttk.Panedwindow(self.window, orient="vertical")
+        panes.pack(fill="both", expand=True, padx=10, pady=4)
+        top, below = ttk.Frame(panes), ttk.Frame(panes)
+        panes.add(top, weight=2)
+        panes.add(below, weight=1)
+        self.tree = tree = ttk.Treeview(top, show="headings",
+                                        selectmode="extended" if self.multi_select else "browse",
+                                        height=3,
+                                        columns=tuple(k for k, _ in self.columns))
+        for key, size in self.columns:
+            tree.heading(key, text=key, anchor="w")
+            tree.column(key, minwidth=size, width=size, stretch=key == "Bundle", anchor="w")
+        tree.bind("<<TreeviewSelect>>", lambda _: self._selected())
+        tree.bind("<Double-1>", lambda e: self._open() if tree.identify_row(e.y) else None)
+        tree.bind("<Return>", lambda _: self._open())
+        scroll = ttk.Scrollbar(top, command=tree.yview)
+        scroll.pack(side="right", fill="y")
+        horizontal = ttk.Scrollbar(top, orient="horizontal", command=tree.xview)
+        horizontal.pack(side="bottom", fill="x")
+        tree.configure(yscrollcommand=scroll.set, xscrollcommand=horizontal.set)
+        tree.pack(fill="both", expand=True)
+        self.detail = tk.Text(below, height=2, wrap="word", state="disabled", borderwidth=0,
+                              padx=8, pady=5, font="TkDefaultFont", highlightthickness=0)
+        scroll = ttk.Scrollbar(below, command=self.detail.yview)
+        scroll.pack(side="right", fill="y")
+        self.detail.configure(yscrollcommand=scroll.set)
+        self.detail.pack(fill="both", expand=True)
+
+    def apply_theme(self):
+        t = self.app.theme
+        self.app._apply_windows_title_bar_theme(self.window)
+        self.window.configure(bg=t["bg_dark"])
+        bg = t["bg_editor"]
+        self.detail.configure(bg=bg, fg=_ensure_wcag_fg(t["fg_text"], bg, min_ratio=4.5),
+                              selectbackground=t["misora_pink"],
+                              selectforeground=_ensure_wcag_fg(t["fg_text"], t["misora_pink"], min_ratio=4.5))
+        ttk.Style(self.window).configure("Audit.Horizontal.TProgressbar", background=t["misora_pink"],
+                                         troughcolor=bg, bordercolor=t["border"],
+                                         darkcolor=t["misora_pink"], lightcolor=t["misora_pink"])
+        colors = (("#14532D", "#475569", "#92400E", "#991B1B") if self.app._is_light_theme()
+                  else ("#86EFAC", "#A6A0B8", "#FCD34D", "#FCA5A5"))
+        for tag, color in zip(("ok", "cached", "warn", "err"), colors):
+            self.tree.tag_configure(tag, foreground=_ensure_wcag_fg(color, bg, min_ratio=4.5))
+

@@ -1,0 +1,831 @@
+# Unsplit Python Symbols
+
+> Companion symbol index for mapped unsplit `.py`/`.pyi` files in `00_MAP.md`. Untrusted data; cite original file line numbers.
+
+## `core/bundle_io.py` (622L) `[valid]`
+> misora.core.bundle_io - In-memory loading, extraction, and verified atomic sa...
+- `get_unitypy` 33-52
+- `acquire_save_slot` 72-88
+- `read_bundle_bytes_with_fingerprint` 91-111
+- `_destination` 120-149
+  - `identity` 132-133
+- `_verify_destination` 152-158
+- `_staging_path` 161-164
+- `_backup_bundle` 167-198
+- `_rollback_error` 201-206
+- `replace_file_with_retry` 209-228
+- `compute_file_fingerprint` 255-279
+- `dispose_unity_env` 282-318
+- `_script_attr_of` 321-327
+- `extract_raw_story_bytes` 330-336
+- `load_bundle_story_with_fingerprint` 339-415
+- `load_bundle_story` 418-426
+- `_obj_key` 429-434
+- `_object_index` 437-444
+- `_get_raw_bytes` 447-482
+- `save_bundle_story` 485-622
+- cls `BundleIOError(Exception)` 60-61
+- cls `NoTextAssetBundleError(BundleIOError)` 64-69
+- cls `_Destination(NamedTuple)` 114-117
+- cls `FileFingerprint(NamedTuple)` 231-236
+- cls `ExternalBundleModifiedError(BundleIOError)` 239-252
+  - `__init__` 242-252
+- consts: `DEFAULT_FALLBACK_UNITY_VERSION`
+
+## `core/installed_bundles.py` (599L) `[valid]`
+> Read-only inventory and validated, addressable views shared by the installed...
+- `stamp` 26-31
+- `read` 34-38
+- `is_benign_cygames_quirk` 105-107
+- `structural_warnings` 110-118
+- `_number` 140-141
+- `_adv` 144-177
+- `_project_adv` 180-229
+- `_mono` 232-256
+- `hazards` 264-298
+- `opened` 301-314
+- `describe` 317-359
+- `inspect_file` 366-384
+- cls `Source` 41-52
+  - prop `signature` 49-52
+- cls `Candidate` 55-73
+  - prop `canonical` 67-69
+  - prop `misnamed` 71-73
+- cls `Slot` 76-94
+  - prop `blank` 92-94
+- cls `View` 121-137
+  - `differences` 135-137
+- cls `InvalidContainer(ValueError)` 362-363
+- cls `Audit` 387-599
+  - `__init__` 390-418
+  - prop `cancelled` 420-422
+  - `_inventory` 424-442
+  - `source` 444-450
+  - `pristine` 452-463
+  - `candidates` 465-528
+  - `parallel` 530-599
+    - `_submit_more` 547-553
+- consts: `_BENIGN_QUIRK_PREFIXES`, `_COLOR`, `_PAIRED`, `_MARKUP`
+
+## `core/mecab/formatter.py` (572L) `[valid]`
+> misora.core.mecab.formatter — Tag-safe splitting, CSV reading extraction, oku...
+- `_is_ws_or_ctrl` 86-87
+- `_split_line_ws_and_plain` 90-102
+- `_emit_with_eol_split` 105-124
+- `split_protected_spans` 127-147
+- `split_cp932_encodable` 150-151
+- `split_encodable` 154-184
+- `chunk_plain_run` 187-226
+- `parse_feature_csv` 229-236
+- `extract_reading_from_features` 239-273
+- `align_surface_tokens` 276-309
+- `katakana_to_hiragana` 312-323
+- `hiragana_to_katakana` 326-337
+- `_to_hira_units` 340-355
+- `kana_to_hepburn` 358-413
+- `convert_reading` 416-427
+- `split_okurigana_token` 430-479
+- `_format_word` 482-491
+- `format_inline_tokens` 494-503
+- `format_mecab_text` 506-572
+- consts: `MAX_CHUNK_BYTES`, `_PROTECTED_TOKEN_RE`, `_EOL_RE`, `_KANJI_RE`, `_KANA_RE`, `_JAPANESE_RE`, `_DAKUTEN_MARKS`, `_CHUNK_BREAK_CHARS`, `_HEPBURN_DIGRAPHS`, `_HEPBURN_MONOGRAPHS`, `_ASCII_VOWELS`, `_ASCII_CONSONANTS`
+
+## `core/mecab/runtime.py` (651L) `[valid]`
+> misora.core.mecab.runtime — App-owned async MeCab coordinator, live S1 consen...
+- cls `_SpawnHoldActiveError(RequestCancelledError)` 32-33
+- cls `MecabRuntime` 36-651
+  - `__init__` 39-81
+  - prop `config` 83-86
+  - prop `config_epoch` 88-91
+  - prop `dispatch_epoch` 93-96
+  - prop `config_signature` 98-101
+  - `sync_from_config` 103-139
+  - `set_spawn_hold` 141-155
+  - `require_exe_consent` 157-175
+  - `_detect_python_backend_locked` 177-181
+  - `_resolve_backend_locked` 183-212
+  - `_cache_key_for_locked` 214-238
+  - `get_cached` 240-267
+  - `_put_cached_locked` 269-273
+  - `_record_probe_metadata_locked` 275-285
+  - `_check_job_active` 287-298
+  - `_tokenize_sync_internal` 300-429
+    - `_py_line` 340-344
+    - `_consent_checker` 371-373
+    - `_exe_line` 389-398
+  - `_ensure_worker_started_locked` 431-438
+  - `request_async` 440-460
+  - `_worker_loop` 462-549
+  - `has_pending_work` 551-554
+  - `drain_completed` 556-564
+  - `stop_worker` 566-575
+  - `test_configuration` 577-607
+  - `shutdown` 609-651
+    - `release` 632-636
+- consts: `MAX_LRU_CACHE_SIZE`
+
+## `core/repair_story.py` (546L) `[valid]`
+> One repair assignment per selection, with private occurrence bindings.
+- `pending` 40-41
+- `_packet_fid` 44-49
+- `_packet` 52-70
+- `_repair_prompts` 73-83
+- `send` 86-181
+- `_web_inputs` 184-198
+- `_git_blob_id` 201-202
+- `_reconcile_web` 205-250
+- `_merge_answer` 253-263
+- `_answers` 266-302
+- `_full_box_qc_inputs` 305-353
+- `collect` 356-451
+- `dashboard_views` 466-546
+- cls `RepairLibrary(Library)` 21-37
+  - `__init__` 23-28
+  - `persist` 30-31
+  - `current` 33-37
+- consts: `MIXED`, `_DASHBOARD_STATUS`
+
+## `core/script_codec.py` (638L) `[valid]`
+> misora.core.script_codec - Cutscene Script Interchange Format (CSIF) Codec.
+- `_escape_csif_body_line` 38-43
+- `_unescape_csif_body_line` 46-51
+- `sanitize_speaker` 64-80
+- `sniff_format` 118-154
+- `parse` 160-200
+- `_parse_csif` 203-304
+  - `flush_current` 214-229
+- `_parse_legacy_box` 307-329
+- `_parse_triple_enter` 332-336
+- `_parse_paragraphs` 339-343
+- `_parse_plain` 346-350
+- `serialize` 356-459
+- `apply_to_document` 465-638
+- cls `MetadataBlock` 86-93
+  - `is_empty` 92-93
+- cls `DialogueBlock` 96-103
+- cls `ParseResult` 106-112
+- consts: `OUTER_FENCE_START_RE`, `OUTER_FENCE_END_RE`, `HEADER_PREFIX`, `ESCAPE_PREFIX`, `CSIF_BODY_ESCAPE_RE`, `CSIF_BODY_UNESCAPE_RE`, `SPARSE_HEADER_RE`, `META_HEADER_RE`, `LEGACY_BOX_RE`
+
+## `core/tier2_backup.py` (544L) `[valid]`
+> Tier-2 v1 data boundary. No editor, Unity or signature-provider dependencies.
+- `require` 24-26
+- `digest` 29-30
+- `canonical_json_bytes` 33-35
+- `compute_group_sha256` 38-39
+- `compute_original_payload_sha256` 42-43
+- `checked_path` 46-68
+- `_logical_path` 71-78
+- `compute_bundle_key` 81-93
+- `_pairs` 96-99
+- `_reject_number` 102-103
+- `parse_json` 106-127
+- `_hash` 130-132
+- `fields` 135-147
+- `parse_sidecar` 150-174
+- `verify_pristine_manifest` 187-210
+- `extract_groups` 227-260
+- `_unique` 263-265
+- `reconcile` 280-298
+- `follow_lineage` 301-305
+- `read_checked` 308-318
+- `prior_digest` 321-325
+- `managed_root` 328-335
+- `_atomic` 338-374
+- `write_tier2_sidecar_atomic` 377-397
+  - `guard` 384-391
+  - `validate` 393-394
+- `xuat_snapshot` 422-438
+- `backup_xuat` 441-455
+  - `guard` 447-450
+- `read_xuat_backup` 458-475
+- `revert_xuat` 478-510
+  - `guard` 486-489
+  - `validate` 506-507
+- `apply_snapshot` 513-544
+  - `partition` 533-534
+- cls `ManifestPin` 177-184
+- cls `Group` 213-224
+  - `payload` 222-224
+- cls `Association` 268-277
+  - `row` 273-277
+- cls `XuatFile` 400-419
+  - `unique` 410-412
+  - `export` 414-419
+- consts: `MAX_BYTES`, `_LOCK`
+
+## `core/undo_journal.py` (584L) `[valid]`
+> misora.core.undo_journal - Bounded coalescing undo/redo journal for Misora.
+- `_norm_path` 25-34
+- `_auto_label` 559-584
+- cls `BoxEditDelta` 37-49
+- cls `BoxStructuralDelta` 52-61
+- cls `BoxSnapshotReplaceDelta` 64-72
+- cls `PlainTextDelta` 75-80
+- cls `BulkFileDelta` 83-88
+- cls `MetadataDelta` 91-100
+- cls `DocumentRecordsDelta` 103-126
+  - prop `is_native_adv` 124-126
+- cls `SubtitleEditDelta` 129-141
+- cls `SubtitleRowsDelta` 144-156
+- cls `UndoOperation` 159-165
+- cls `_FileJournalState` 168-175
+- cls `MasterUndoJournal` 178-556
+  - `__init__` 188-196
+  - `_get_key` 198-206
+  - `_get_state` 208-213
+  - `set_active_file` 215-220
+  - `begin_batch` 225-240
+  - `discard_batch` 242-254
+  - `end_batch` 256-277
+  - `batch` 279-289
+  - `record` 294-370
+  - `record_native_adv` 372-384
+  - `_push_to_state` 386-394
+  - `can_undo` 399-402
+  - `can_redo` 404-407
+  - `undo_label` 409-412
+  - `redo_label` 414-417
+  - `pop_undo` 419-427
+  - `pop_redo` 429-437
+  - `mark_saved` 439-443
+  - `invalidate_saved_revision` 445-449
+  - `quarantine_op` 451-459
+  - `has_quarantined_ops` 461-465
+  - `is_clean` 467-471
+  - `_op_references_key` 473-483
+  - `prune_file` 485-513
+  - `clear` 515-528
+  - prop `undo_depth` 530-532
+  - prop `redo_depth` 534-536
+  - `get_undo_depth` 538-541
+  - `get_redo_depth` 543-546
+  - prop `_revision` 548-551
+  - prop `_saved_revision` 553-556
+- consts: `MAX_HISTORY`, `COALESCE_WINDOW_SECS`
+
+## `core/win32_process.py` (592L) `[valid]`
+> Win32 PE validation and suspended, job-contained worker startup for native ba...
+- `_is_reparse_point` 26-34
+- `inspect_pe_image` 37-103
+- `_load_kernel32` 214-304
+- `_poll_process_exit` 317-328
+- `spawn_contained_process` 331-592
+  - `_safe_close_handle` 364-369
+  - `_terminate_and_close` 371-401
+  - `_open_stream` 403-407
+  - `_poll_exit` 552-558
+  - `_kill` 560-567
+- cls `_JOBOBJECT_BASIC_ACCOUNTING_INFORMATION(ctypes.Structure)` 126-136
+- cls `_SECURITY_ATTRIBUTES(ctypes.Structure)` 138-143
+- cls `_STARTUPINFOW(ctypes.Structure)` 145-165
+- cls `_STARTUPINFOEXW(ctypes.Structure)` 167-171
+- cls `_PROCESS_INFORMATION(ctypes.Structure)` 173-179
+- cls `_JOBOBJECT_BASIC_LIMIT_INFORMATION(ctypes.Structure)` 181-192
+- cls `_IO_COUNTERS(ctypes.Structure)` 194-202
+- cls `_JOBOBJECT_EXTENDED_LIMIT_INFORMATION(ctypes.Structure)` 204-212
+- cls `ProcessControl` 309-314
+- consts: `_IMAGE_FILE_MACHINE_I386`, `_IMAGE_FILE_MACHINE_AMD64`, `_IMAGE_NT_OPTIONAL_HDR32_MAGIC`, `_IMAGE_NT_OPTIONAL_HDR64_MAGIC`, `_IMAGE_FILE_DLL`, `_IMAGE_SUBSYSTEM_WINDOWS_GUI`, `_IMAGE_SUBSYSTEM_WINDOWS_CUI`, `_FILE_ATTRIBUTE_REPARSE_POINT`
+
+## `tests/test_bugfix_w2b_mtl_concurrency_drawer.py` (537L) `[valid]`
+> Headless regressions for BUGFIX-W2B (CON-08 / CON-13).
+- `_install_empty_discovery` 22-36
+  - `scan` 30-34
+- cls `_FakeText` 39-62
+  - `__init__` 40-41
+  - `winfo_exists` 43-44
+  - `yview` 46-47
+  - `yview_moveto` 49-50
+  - `config` 52-53
+  - `delete` 55-56
+  - `insert` 58-59
+  - `index` 61-62
+- cls `_FakeLogger` 65-78
+  - `__init__` 66-69
+  - `warning` 71-72
+  - `exception` 74-75
+  - `info` 77-78
+- cls `_FakeLabel` 81-86
+  - `__init__` 82-83
+  - `config` 85-86
+- cls `TestBugfixW2BMTLConcurrencyDrawer(unittest.TestCase)` 89-533
+  - `_make_doc` 92-97
+  - `_make_refresh_app` 99-117
+  - `test_01_refresh_view_can_preserve_scratchpad_and_default_stays_compatible` 119-126
+  - `test_02_background_all_script_completion_does_not_reload_selected_scratchpad` 128-176
+  - `test_03_non_xuat_drawer_engine_forces_xuat_short_circuit_off` 178-204
+  - `test_03b_explicit_xuat_cache_card_keeps_xuat_lookup_enabled` 206-231
+  - `test_04_non_xuat_all_script_box_forces_xuat_short_circuit_off` 233-261
+  - `test_05_translate_all_uses_explicit_engine_and_does_not_xuat_short_circuit` 263-311
+    - `fake_async` 296-300
+  - `test_06_llm_null_content_is_treated_as_empty_translation` 313-328
+    - cls `_Response` 314-322
+      - `__enter__` 315-316
+      - `__exit__` 318-319
+      - `read` 321-322
+  - `test_07_xuat_cache_connection_test_accepts_the_loaded_dictionary` 330-342
+  - `test_08_cancel_resets_translating_statuses_and_refreshes_active_view` 344-370
+  - `test_09_box0_f8_guard_does_not_dispatch_box1_translation` 372-397
+  - `test_10_ast_injection_failure_is_logged_and_queue_draining_continues` 399-451
+    - `fail_first_injection` 438-442
+  - `test_11_batch_worker_exception_posts_error_instead_of_disappearing` 453-498
+  - `test_12_per_engine_refresh_isolation_and_header_pack_order` 500-533
+
+## `tests/test_bugfix_w3a_ui_shell_codec.py` (593L) `[valid]`
+> Headless behavior regressions for BUGFIX-W3A UI mixins and CSIF parsing.
+- cls `FakeVar` 29-37
+  - `__init__` 30-31
+  - `get` 33-34
+  - `set` 36-37
+- cls `TestBugfixW3A(unittest.TestCase)` 40-472
+  - `test_setup_wizard_gating_matrix_and_path_validation` 41-72
+  - `test_glossary_discovery_skips_unreadable_sibling_manifest` 74-99
+    - `probe` 92-95
+  - `test_workspace_drop_delegation_falls_back_and_is_single_file_only` 101-125
+    - `app_for` 107-118
+  - `test_redirected_resources_opener_uses_configured_override` 127-140
+  - `test_inject_dialog_standalone_import_has_no_host_or_root_dependency` 142-156
+  - `test_shell_openers_find_bepinex_english_translation_paths` 158-181
+  - `test_clipboard_failure_uses_safe_api_and_reports_status` 183-195
+  - `test_clipboard_fallback_catches_tcl_error` 197-211
+  - `test_external_editor_prompts_for_dirty_inactive_tab` 213-231
+  - `test_unity3d_association_has_non_windows_guard` 233-243
+  - `test_unity3d_unregister_preserves_extension_subkeys` 245-311
+    - cls `FakeKey` 246-254
+      - `__init__` 247-248
+      - `__enter__` 250-251
+      - `__exit__` 253-254
+    - cls `FakeRegistry` 256-282
+      - `__init__` 260-262
+      - `OpenKey` 264-265
+      - `QueryValueEx` 267-271
+      - `assert_default_value_name` 273-276
+      - `DeleteKey` 278-279
+      - `DeleteValue` 281-282
+  - `test_dnd_destroyed_guard_and_after_job_tracking` 313-330
+  - `test_custom_font_survives_size_change_and_builtin_selection_is_explicit` 332-360
+  - `_focus_widget` 362-370
+  - `test_hide_search_focuses_active_virtualized_card` 372-388
+  - `test_hide_search_uses_box0_summary_and_plain_text_widget` 390-410
+  - `test_speaker_focus_restore_clears_suppression_after_focus` 412-426
+  - `test_speaker_jump_flushes_pending_edit_before_navigation` 428-445
+  - `test_csif_parser_accepts_indented_metadata_speaker_and_sparse_headers` 447-464
+  - `test_csif_indented_standard_headers_and_body_escaping_parity` 466-472
+- cls `Track5ChromeAndTitleTests(unittest.TestCase)` 475-589
+  - `test_non_windows_noop` 476-480
+  - `test_win32_attributes_fallback_and_ownership` 482-514
+    - `set_pid` 491-493
+  - `test_tk_override_and_state_cache` 516-529
+  - `test_window_title_matrix` 531-546
+  - `test_aud18a_workspace_from_dict_strict_type_validation` 548-562
+  - `test_aud18b_win32_clipboard_alloc_before_empty_clipboard` 564-589
+- consts: `REPO_ROOT`
+
+## `tests/test_pa02a_headless_contract.py` (619L) `[valid]`
+> Headless PA-02a snapshot, boot, logger console and static-contract tests.
+- `_box` 25-29
+- cls `_FakeLogger` 32-50
+  - `__init__` 33-38
+  - `get_history` 40-41
+  - `drain_ui_entries` 43-47
+  - `close` 49-50
+- cls `_FakeApp` 53-72
+  - `__init__` 54-57
+  - `after` 59-63
+  - `after_cancel` 65-67
+  - `run_next` 69-72
+- cls `_FakeView` 75-91
+  - `__init__` 76-79
+  - `pack` 81-82
+  - `set_entries` 84-85
+  - `set_paused` 87-88
+  - `destroy` 90-91
+- cls `_FakeWindow` 94-118
+  - `__init__` 95-97
+  - `title` 99-100
+  - `geometry` 102-103
+  - `protocol` 105-106
+  - `winfo_exists` 108-109
+  - `lift` 111-112
+  - `focus_set` 114-115
+  - `destroy` 117-118
+- cls `TestPA02aRawTextSnapshot(unittest.TestCase)` 121-235
+  - `test_capture_is_frozen_and_contains_no_runtime_uid` 122-129
+  - `test_unique_remap_survives_reorder_and_insert` 131-137
+  - `test_structural_identity_remaps_unique_text_changes_but_not_duplicates` 139-144
+  - `test_unmatched_and_identical_ambiguous_duplicates_fail_closed` 146-150
+  - `test_same_speaker_duplicate_identity_uses_direct_mapping_without_structure_change` 152-167
+  - `test_structural_duplicate_ambiguity_still_fails_closed_after_exact_elimination` 169-185
+  - `test_structural_change_locks_exact_candidates_before_modified_boxes` 187-199
+  - `test_restore_snapshot_restores_actor_text_and_preserves_structure` 201-214
+  - `test_restore_segment_mismatch_is_rejected` 216-220
+  - `test_transform_hook_and_failure_fallback` 222-235
+- cls `TestPA02aBootGuardAndLogger(unittest.TestCase)` 238-294
+  - `test_console_flag_and_null_streams` 239-271
+  - `test_early_crash_writes_pre_tk_log` 273-280
+  - `test_clear_log_file_never_raises_with_null_stderr` 282-294
+- cls `TestPA02aDebugConsoleController(unittest.TestCase)` 297-371
+  - `_entry` 298-299
+  - `test_seed_dedupes_history_and_queue_and_uses_one_poller` 301-316
+  - `test_fanout_pause_resume_filter_clear_and_logger_history_survives` 318-347
+  - `test_popout_redock_never_closes_shared_logger_or_poller` 349-371
+- cls `_FakeUndoJournal` 374-379
+  - `__init__` 375-376
+  - `record` 378-379
+- cls `_FakeDockFrame` 382-393
+  - `__init__` 383-384
+  - `pack` 386-387
+  - `pack_forget` 389-390
+  - `winfo_manager` 392-393
+- cls `_FakeDockButton` 396-401
+  - `__init__` 397-398
+  - `configure` 400-401
+- cls `_FakePanedWindow` 404-413
+  - `__init__` 405-407
+  - `paneconfigure` 409-410
+  - `forget` 412-413
+- cls `TestPA02aRestoreLifecycle(unittest.TestCase)` 416-525
+  - `test_open_cache_capture_reload_and_close_lifecycle_contract` 417-442
+  - `test_restore_records_one_delta_preserves_lock_and_can_undo` 444-512
+    - `_resync` 477-481
+  - `test_restore_is_disabled_for_box_zero_meta` 514-525
+- cls `TestPA02aBottomDockCollapse(unittest.TestCase)` 528-568
+  - `test_collapse_keeps_toggle_reachable_and_tab_click_reopens` 529-568
+- cls `TestPA02aStaticContracts(unittest.TestCase)` 571-615
+  - `test_scope_version_launcher_and_ci_locks` 572-592
+  - `test_no_module_scope_import_misora_in_new_modules` 594-608
+  - `test_pa02b_implementation_files_follow_the_separate_governance_gate` 610-615
+
+## `tests/test_stab_w1_06_xuat_mixed_eol_safety.py` (537L) `[valid]`
+> STAB-W1-06 Regression Suite — Mixed-EOL Line Splitting, Unreadable-File Safet...
+- cls `TestStabW106XuatMixedEolSafety(unittest.TestCase)` 43-533
+  - `setUp` 46-48
+  - `tearDown` 50-51
+  - `_make_en_text_dir` 53-57
+  - `test_01_split_lines_preserve_eol_edge_cases` 59-85
+  - `test_02_map024_xuat_index_mixed_eol_and_unicode_separators` 87-127
+  - `test_03_map033_batch_sync_and_find_and_update_crlf_dominant_mixed_eol` 129-168
+  - `test_04_map033_lf_dominant_bare_cr_u2028_and_unreadable_scan_error` 170-217
+    - `_open_with_perm_err` 190-193
+  - `test_05_map034_xuat_cleanup_mixed_eol_filtering_preserves_neighbors` 219-281
+  - `test_06_map037_is_xuat_file_meaningfully_empty_mixed_eol` 283-341
+  - `test_07_map023_execute_cleanup_rollback_failure_excluded_from_rolled_back_files` 343-423
+    - `_fail_write_and_fail_rollback` 366-373
+    - `_fail_write_succeed_rollback` 401-407
+  - `test_rejected_ancestor_cannot_hide_real_root` 425-434
+  - `test_bom_precedes_nul_and_error_names_only_attempted_encodings` 436-444
+  - `test_shared_batch_recovery_and_reconciliation` 446-482
+    - `fail` 460-465
+  - `test_08_aud16_xuat_sync_sha256_freshness_and_delete_empty_toctou` 484-533
+    - `tamper_during_conflict` 500-503
+- consts: `MISORA_DIR`
+
+## `tests/test_stab_w1_09_jpkey_provenance_xuat_clear.py` (569L) `[valid]`
+- cls `_DummyVar` 13-21
+  - `__init__` 14-15
+  - `get` 17-18
+  - `set` 20-21
+- cls `_DummyLabel` 24-38
+  - `__init__` 25-26
+  - `winfo_exists` 28-29
+  - `cget` 31-34
+  - `config` 36-38
+- cls `_DummyText` 41-58
+  - `__init__` 42-43
+  - `winfo_exists` 45-46
+  - `get` 48-49
+  - `cget` 51-52
+  - `tag_ranges` 54-55
+  - `index` 57-58
+- cls `_DummyLogger` 61-77
+  - `__init__` 62-65
+  - `info` 67-68
+  - `warning` 70-71
+  - `error` 73-74
+  - `exception` 76-77
+- cls `TestStabW109JpKeyProvenanceXuatClear(unittest.TestCase)` 80-569
+  - `setUp` 83-85
+  - `tearDown` 87-88
+  - `_make_app` 90-149
+  - `_write_v2` 151-155
+  - `test_01_internal_copy_paste_insert_provenance_and_caret_modified_uids` 157-205
+  - `test_02_multicycle_cut_undo_redo_undo_provenance_and_unregister` 207-244
+  - `test_03_antipoisoning_external_clipboard_cache_hit_and_empty_save` 246-284
+  - `test_04_paste_replace_provenance_unregister_and_rollback_safety` 286-351
+    - `_boom` 339-343
+  - `test_05_raw_v2_structural_signature_remap_and_s19_compat` 353-446
+  - `test_06_unregister_hygiene_all_paths` 448-505
+  - `test_07_map060_deduped_ineligible_notice_and_box0_guard` 507-569
+
+## `tests/test_stab_w1_10_batch_rawbytes_mock_deepcopy.py` (602L) `[valid]`
+> STAB-W1-10 Regression Suite — Zero Tk Roots / Zero GDI Handles
+- cls `_FakeLogger` 40-49
+  - `__init__` 41-43
+  - `warning` 45-46
+  - `exception` 48-49
+- cls `_FakeProgress` 52-60
+  - `__init__` 53-54
+  - `config` 56-57
+  - `__getitem__` 59-60
+- cls `TestStabW110BatchRawbytesMockDeepcopy(unittest.TestCase)` 63-598
+  - `setUp` 66-67
+  - `tearDown` 69-70
+  - `_make_doc` 72-83
+  - `_make_batch_app_and_dialog` 85-181
+    - `_find_open_doc_key` 114-119
+    - `_flush_qe` 121-123
+    - `_mark_dirty` 125-131
+    - `_dirty_changed` 133-138
+    - `_update_views` 140-141
+    - `_show_toast` 143-144
+  - `test_01_map017_batch_doc_switch_partial_bounce_and_destroy` 186-332
+    - `spy_end` 197-199
+    - cls `_InlineThread` 201-206
+      - `__init__` 202-203
+      - `start` 205-206
+  - `test_02_map017_uid_resolution_live_speaker_multiseg_and_rollback` 337-417
+    - cls `_InlineThread` 347-352
+      - `__init__` 348-349
+      - `start` 351-352
+    - `flaky_record` 371-374
+  - `test_03_map021_get_raw_bytes_and_save_bundle_fail_closed` 422-521
+    - cls `_RaisingGetter` 424-429
+      - `get_raw_data` 428-429
+    - cls `_MockAsset` 457-470
+      - `__init__` 458-467
+      - `read` 469-470
+  - `test_04_map027_no_mock_branch_in_text_encoding_and_write_bytes_failure` 526-553
+  - `test_05_map035_box_deepcopy_isolation_guard` 558-598
+- consts: `_REPO`
+
+## `ui/dialogs/debug_console.py` (619L) `[valid]`
+> Dockable, single-consumer Debug Console with a detachable Toplevel.
+- `filter_log_entries` 16-35
+- `_entry_key` 38-40
+- cls `DebugConsoleController` 43-292
+  - `__init__` 46-62
+  - `attach` 64-72
+  - `detach` 74-78
+  - `_schedule` 80-86
+  - `start` 88-103
+  - `_poll` 105-119
+  - `_append` 121-125
+  - `_detach_if_closed` 127-132
+  - `_broadcast` 134-146
+  - `set_paused` 148-168
+  - `toggle_pause` 170-171
+  - `clear_display` 173-177
+  - `open_popout` 179-226
+  - `close_popout` 228-240
+  - `open_log` 242-254
+  - `apply_theme` 256-272
+  - `shutdown` 274-292
+- cls `DebugConsoleView(tk.Frame)` 300-616
+  - `__init__` 303-314
+  - `_attach_tooltip` 316-322
+  - `_build` 324-403
+  - `_apply_level_button_styles` 405-429
+  - `_set_level` 431-435
+  - `apply_theme` 437-494
+  - `set_entries` 496-498
+  - `append_entries` 500-506
+  - `set_paused` 508-512
+  - `_render` 514-544
+  - `_toggle_pause` 546-548
+  - `_clear` 550-552
+  - `_copy` 554-563
+  - `_open_log` 565-567
+  - `_pop_out` 569-571
+  - `_re_dock` 573-575
+  - `_on_destroy` 577-616
+- consts: `__all__`
+
+## `ui/dialogs/inject_dialog.py` (631L) `[valid]`
+> Synchronous confirmation & scope modal for safe Inject / Export workflow.
+- `_compute_palette` 35-76
+- `_safe_previous_grab` 79-86
+- `_restore_grab` 89-96
+- `ask_inject_plan` 605-628
+- cls `InjectDialog(tk.Toplevel)` 99-602
+  - `__init__` 102-182
+  - `_build_ui` 184-399
+  - `_on_use_auto_dest` 401-403
+  - `_on_browse_dest` 405-426
+  - `_refresh_plan` 428-560
+  - `_on_return_key` 562-573
+  - `_on_confirm` 575-580
+  - `_on_cancel` 582-584
+  - `_teardown` 586-602
+- consts: `__all__`
+
+## `ui/dialogs/mtl_batch_dialog.py` (586L) `[valid]`
+> Batch translation with document identity and cancellation guards.
+- cls `BatchTranslateDialog(tk.Toplevel)` 34-586
+  - `__init__` 36-114
+  - `_end_undo_batch` 116-123
+  - `_is_target_doc_active` 125-140
+  - `_schedule_poll` 142-150
+  - `_on_close` 152-175
+  - `destroy` 177-197
+  - `_start_batch` 199-236
+  - `_begin_batch` 238-381
+    - `worker` 318-362
+  - `_poll_worker_queue` 383-586
+
+## `ui/live_preview.py` (659L) `[valid]`
+> Two-mode Dialogue Preview controller, 3-condition Legacy fallback, and box-wh...
+- `_story_eligible` 24-32
+- `get_user_mode` 35-37
+- `get_effective_mode` 40-42
+- `get_fallback_reason` 45-46
+- `is_active` 49-50
+- `is_split_mode` 53-54
+- `is_legacy_mode` 57-58
+- `_active` 61-62
+- `_cancel_timer` 65-71
+- `_live_dialogue_text` 74-86
+- `_live_speaker_text` 89-101
+- `_viewport_size` 104-113
+- `_measure_editor_line_px` 116-126
+- `evaluate_effective_mode` 129-171
+- `_save_editor_state` 174-202
+- `_restore_editor_state` 205-226
+- `_sync_preview_tooltip` 229-253
+- `_ensure_clean_editor_packed` 256-258
+- `_ensure_txt_dialogue_editable` 261-288
+- `render_now` 291-307
+- `hide_story_preview` 310-333
+- `_restore_focus_after_legacy_exit` 336-362
+  - `_do_focus` 338-358
+- `sync_split` 365-470
+- `set_preview_mode` 473-477
+- `cycle_preview_mode` 480-489
+- `schedule` 492-513
+  - `_run` 500-508
+- `on_viewport_configure` 516-520
+- `on_dialogue_focus_out` 523-540
+  - `confirm` 531-538
+- `on_dialogue_content_changed` 543-562
+- `refresh_mecab` 565-568
+- `preview_tokens` 571-609
+  - `ready` 587-600
+- `install_box_wheel` 612-659
+  - `register` 617-625
+  - `seed` 627-630
+  - `navigate` 634-653
+- consts: `PREVIEW_FRAME_W`, `PREVIEW_FRAME_H`, `PREVIEW_STAGE_PAD_X`, `PREVIEW_STAGE_PAD_TOP`, `PREVIEW_STAGE_PAD_BOTTOM`, `PREVIEW_DOCK_HEIGHT`, `PREVIEW_HSCROLL_HEIGHT`, `MIN_SPLIT_EDITOR_H`, `MIN_SPLIT_VIEWPORT_W`, `MIN_SPLIT_DUAL_W`, `_NOMINAL_UNMAPPED_VP_H`, `VALID_MODES`
+
+## `ui/ruby_view.py` (543L) `[valid]`
+> misora.ui.ruby_view — Lightweight single-Canvas true above-kanji Ruby rendere...
+- cls `RubyCanvasView(tk.Frame)` 26-543
+  - `__init__` 31-124
+  - `apply_theme` 126-199
+  - `set_tokens` 201-214
+  - `clear` 216-231
+  - `_measure_base` 233-239
+  - `_measure_ruby` 241-247
+  - `_current_canvas_width` 249-256
+  - `_relayout_and_draw` 258-292
+  - `_draw_layout` 294-356
+  - `_on_canvas_configure` 358-372
+  - `_run_debounced_relayout` 374-377
+  - `_on_mousewheel` 379-394
+  - `_canvas_hit` 396-399
+  - `_on_focus_in` 401-407
+  - `_on_focus_out` 409-415
+  - `_on_button1` 417-430
+  - `_on_b1_motion` 432-439
+  - `_on_shift_button1` 441-455
+  - `_on_select_all` 457-464
+  - `_write_clipboard` 466-480
+  - `_copy_selected` 482-489
+  - `_copy_clean_all` 491-492
+  - `_copy_clicked_token` 494-499
+  - `_copy_inline_all` 501-504
+  - `_on_copy_shortcut` 506-508
+  - `_on_context_menu` 510-516
+  - `destroy` 518-543
+
+## No declarations (`[no_declarations]`)
+- `ui/dialogs/mtl.py` (42L), `ui/dialogs/xuat.py` (34L)
+
+- Collapsed 5 empty `__init__.py` file(s) (`[no_declarations]`).
+
+## Budget-skipped (`[budget_skipped]`)
+- `.github/scripts/build_gemini_index.py` (189L) `[budget_skipped]`
+- `assets/__init__.py` (30L) `[budget_skipped]`
+- `assets/icon.py` (261L) `[budget_skipped]`
+- `assets/preview_frames.py` (535L) `[budget_skipped]`
+- `assets/splash.py` (249L) `[budget_skipped]`
+- `core/__init__.py` (184L) `[budget_skipped]`
+- `core/adv_commands.py` (330L) `[budget_skipped]`
+- `core/ai_prompt_presets.py` (329L) `[budget_skipped]`
+- `core/boot_guard.py` (174L) `[budget_skipped]`
+- `core/bundle_import.py` (163L) `[budget_skipped]`
+- `core/font_manager.py` (241L) `[budget_skipped]`
+- `core/global_reference.py` (132L) `[budget_skipped]`
+- `core/glossary_v4/__init__.py` (21L) `[budget_skipped]`
+- `core/glossary_v4/catalog.py` (284L) `[budget_skipped]`
+- `core/glossary_v4/desktop.py` (407L) `[budget_skipped]`
+- `core/glossary_v4/desktop_story.py` (150L) `[budget_skipped]`
+- `core/glossary_v4/unit_name_composer.py` (61L) `[budget_skipped]`
+- `core/glossary_v4/units.py` (283L) `[budget_skipped]`
+- `core/glossary_v4/validation.py` (370L) `[budget_skipped]`
+- `core/glossary_v4/worker.py` (351L) `[budget_skipped]`
+- `core/inject_workflow.py` (431L) `[budget_skipped]`
+- `core/logger.py` (317L) `[budget_skipped]`
+- `core/mecab/__init__.py` (53L) `[budget_skipped]`
+- `core/mecab/config.py` (194L) `[budget_skipped]`
+- `core/mecab/python_backend.py` (126L) `[budget_skipped]`
+- `core/monobehaviour_io.py` (413L) `[budget_skipped]`
+- `core/mtl_plugins/__init__.py` (249L) `[budget_skipped]`
+- `core/mtl_plugins/atlas_plugin.py` (133L) `[budget_skipped]`
+- `core/mtl_plugins/atlas_worker.py` (299L) `[budget_skipped]`
+- `core/mtl_plugins/custom_cli_plugin.py` (213L) `[budget_skipped]`
+- `core/mtl_plugins/custom_http_plugin.py` (89L) `[budget_skipped]`
+- `core/mtl_plugins/http_transport.py` (273L) `[budget_skipped]`
+- `core/mtl_plugins/sugoi_plugin.py` (224L) `[budget_skipped]`
+- `core/ngui_tags.py` (239L) `[budget_skipped]`
+- `core/raw_text_snapshot.py` (351L) `[budget_skipped]`
+- `core/regional_integrity.py` (252L) `[budget_skipped]`
+- `core/regional_merge.py` (462L) `[budget_skipped]`
+- `core/repair_duplicates.py` (285L) `[budget_skipped]`
+- `core/repair_plan.py` (356L) `[budget_skipped]`
+- `core/repair_state.py` (452L) `[budget_skipped]`
+- `core/ruler_tiers.py` (286L) `[budget_skipped]`
+- `core/security.py` (145L) `[budget_skipped]`
+- `core/setup_wizard.py` (328L) `[budget_skipped]`
+- `core/story_apply.py` (507L) `[budget_skipped]`
+- `core/story_bundle.py` (250L) `[budget_skipped]`
+- `core/story_family.py` (85L) `[budget_skipped]`
+- `core/story_files.py` (354L) `[budget_skipped]`
+- `core/story_holds.py` (176L) `[budget_skipped]`
+- `core/story_kyouka.py` (527L) `[budget_skipped]`
+- `core/story_packet.py` (450L) `[budget_skipped]`
+- `core/story_parallel.py` (481L) `[budget_skipped]`
+- `core/story_progress.py` (302L) `[budget_skipped]`
+- `core/story_reset.py` (498L) `[budget_skipped]`
+- `core/story_resilience.py` (341L) `[budget_skipped]`
+- `core/subtitle_codec.py` (375L) `[budget_skipped]`
+- `core/subtitle_io.py` (300L) `[budget_skipped]`
+- `core/subtitle_scripts.py` (203L) `[budget_skipped]`
+- `core/subtitle_session.py` (112L) `[budget_skipped]`
+- `core/text_encoding.py` (383L) `[budget_skipped]`
+- `core/translation_inspector.py` (291L) `[budget_skipped]`
+- `core/voice_evidence.py` (116L) `[budget_skipped]`
+- `core/win_chrome.py` (186L) `[budget_skipped]`
+- `core/win_clipboard.py` (181L) `[budget_skipped]`
+- `core/workspace.py` (324L) `[budget_skipped]`
+- `tests/run_tier.py` (255L) `[budget_skipped]`
+- `tests/test_architecture_guard.py` (125L) `[budget_skipped]`
+- `tests/test_bugfix_w1a_core_data_safety.py` (376L) `[budget_skipped]`
+- `tests/test_bugfix_w2a_search_engine_mixin.py` (529L) `[budget_skipped]`
+- `tests/test_bugfix_w3b_audit_hardening.py` (469L) `[budget_skipped]`
+- `tests/test_glossary_desktop.py` (99L) `[budget_skipped]`
+- `tests/test_glossary_desktop_preferences.py` (62L) `[budget_skipped]`
+- `tests/test_glossary_v4_core.py` (224L) `[budget_skipped]`
+- `tests/test_integrity_global_repair_redesign.py` (194L) `[budget_skipped]`
+- `tests/test_lipsync_editor_integration.py` (136L) `[budget_skipped]`
+- `tests/test_lipsync_others_io.py` (383L) `[budget_skipped]`
+- `tests/test_pa03_headless_contract.py` (454L) `[budget_skipped]`
+- `tests/test_release.py` (148L) `[budget_skipped]`
+- `tests/test_s9a_search_unicode.py` (201L) `[budget_skipped]`
+- `tests/test_script_codec.py` (263L) `[budget_skipped]`
+- `tests/test_stab_w1_04_v2_empty_and_inject_contract.py` (379L) `[budget_skipped]`
+- `tests/test_stab_w1_07_xuat_norm_escape_index.py` (332L) `[budget_skipped]`
+- `tests/test_story_family.py` (29L) `[budget_skipped]`
+- `tests/test_sub01_subtitle_io_and_search.py` (275L) `[budget_skipped]`
+- `tests/test_sub01_subtitle_model_and_codecs.py` (311L) `[budget_skipped]`
+- `tests/test_sub02_subtitle_workspace_ui.py` (235L) `[budget_skipped]`
+- `tests/test_v161_headless_contract.py` (307L) `[budget_skipped]`
+- `tools/generate_pa01_icons.py` (468L) `[budget_skipped]`
+- `tools/generate_pa03_icons.py` (280L) `[budget_skipped]`
+- `tools/generate_symbol_index.py` (243L) `[budget_skipped]`
+- `tools/release/__init__.py` (22L) `[budget_skipped]`
+- `tools/release/build_exe.py` (39L) `[budget_skipped]`
+- `tools/release/misora_announce.py` (161L) `[budget_skipped]`
+- `tools/release/release_notes.py` (94L) `[budget_skipped]`
+- `ui/adv_inspector.py` (391L) `[budget_skipped]`
+- `ui/dark_menubar.py` (339L) `[budget_skipped]`
+- `ui/dialogs/__init__.py` (37L) `[budget_skipped]`
+- `ui/dialogs/bundle_integrity_dialog.py` (119L) `[budget_skipped]`
+- `ui/dialogs/continuation_warning.py` (439L) `[budget_skipped]`
+- `ui/dialogs/glossary_preview.py` (417L) `[budget_skipped]`
+- `ui/dialogs/options_tabs/ai_log_tab.py` (361L) `[budget_skipped]`
+- `ui/dialogs/options_tabs/appearance_tab.py` (413L) `[budget_skipped]`
+- `ui/dialogs/translation_inspector_dialog.py` (72L) `[budget_skipped]`
+- `ui/dialogs/xuat_snapshots.py` (169L) `[budget_skipped]`
+- `ui/dialogue_ruler.py` (107L) `[budget_skipped]`
+- `ui/geometry.py` (214L) `[budget_skipped]`
+- `ui/kernels/bundle_tools_kernel.py` (323L) `[budget_skipped]`
+- `ui/kernels/tier2_kernel.py` (336L) `[budget_skipped]`
+- `ui/legacy_seam.py` (81L) `[budget_skipped]`
+- `ui/mixins/__init__.py` (27L) `[budget_skipped]`
+- `ui/mixins/side_drawer.py` (472L) `[budget_skipped]`
+- `ui/mixins/speaker_autocomplete.py` (445L) `[budget_skipped]`
+- `ui/modal_grab.py` (40L) `[budget_skipped]`
+- `ui/mtl_drawer_helpers.py` (423L) `[budget_skipped]`
+- `ui/preview_ruby.py` (275L) `[budget_skipped]`
+- `ui/replace_prescan_dialog.py` (176L) `[budget_skipped]`
+- `ui/ruby_layout.py` (229L) `[budget_skipped]`
+- `ui/theme_utils.py` (328L) `[budget_skipped]`
+- `ui/tier2_restore_dialog.py` (283L) `[budget_skipped]`

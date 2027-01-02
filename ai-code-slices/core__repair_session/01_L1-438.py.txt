@@ -1,0 +1,438 @@
+"""Shared 4-tier integrity triage, targeted refresh, CSP-safe HTML reports, and repair session."""
+from __future__ import annotations
+
+from collections import Counter, defaultdict
+from dataclasses import dataclass
+from datetime import datetime
+from html import escape
+import json
+import os
+from pathlib import Path
+import secrets
+import webbrowser
+
+from . import bundle_integrity, global_reference, regional_merge
+from . import repair_duplicates as duplicates, repair_state as state, repair_story, story_config
+from .repair_plan import RULES, Decision, assess, assess_from_views
+from .story_family import FAMILIES
+from .story_files import ensure_safe_directory, write_bytes_atomic
+from .story_workflow import Library
+
+# Canonical 4-Tier / 9-Bucket Triage Constants (sum of primary buckets == total physical files)
+BUCKET_DUPLICATE_PAIR = "DUPLICATE_PAIR"
+BUCKET_NEEDS_REVIEW = "NEEDS_REVIEW"
+BUCKET_MISNAMED = "MISNAMED"
+BUCKET_CONTAINER_REPAIR = "CONTAINER_REPAIR"
+BUCKET_VERIFIED_NO_TEXT = "VERIFIED_NO_TEXT"
+BUCKET_JP_ONLY_GLOBAL = "JP_ONLY_GLOBAL"
+BUCKET_AUTO_WRAP = "AUTO_WRAP"
+BUCKET_UNTRANSLATED_JP = "UNTRANSLATED_JP"
+BUCKET_HEALTHY = "HEALTHY"
+
+ACTIONABLE_BUCKETS = (
+    BUCKET_NEEDS_REVIEW,
+    BUCKET_DUPLICATE_PAIR,
+    BUCKET_MISNAMED,
+    BUCKET_CONTAINER_REPAIR,
+    BUCKET_AUTO_WRAP,
+    BUCKET_JP_ONLY_GLOBAL,
+    BUCKET_UNTRANSLATED_JP,
+    BUCKET_VERIFIED_NO_TEXT,
+)
+ALL_BUCKETS = (*ACTIONABLE_BUCKETS, BUCKET_HEALTHY)
+
+BUCKET_LABELS = {
+    BUCKET_AUTO_WRAP: "Revert Auto-Wrap & Spacing",
+    BUCKET_MISNAMED: "Auto-Rename Misnamed",
+    BUCKET_CONTAINER_REPAIR: "Container Repair (vs CDN)",
+    BUCKET_VERIFIED_NO_TEXT: "Remove Verified No-Text",
+    BUCKET_JP_ONLY_GLOBAL: "Replace JP-Only Global",
+    BUCKET_UNTRANSLATED_JP: "Queue Untranslated JP",
+    BUCKET_DUPLICATE_PAIR: "Duplicate Episodes",
+    BUCKET_NEEDS_REVIEW: "Needs Manual Review",
+    BUCKET_HEALTHY: "Healthy",
+}
+
+REVIEW_CORRUPT = "Corrupt / Parse Error"
+REVIEW_CONTENT_HAZARD = "Content / Markup Hazard"
+REVIEW_MISSING_CDN = "Missing CDN Original"
+REVIEW_MISSING_CONTENT = "Missing / Blank Text"
+REVIEW_MAPPING_CONFLICT = "Genuine Mapping Conflict"
+
+# Repair Action Identifiers (100% English)
+REPAIR = "Auto Repair Global"
+REPLACE = "Replace JP-Only Global"
+EMPTY = "Remove Verified No-Text"
+QUEUE = "Queue Untranslated JP"
+SEND = "Dispatch Pending Repair Job"
+COLLECT = "Collect & Apply"
+RECOVER = "Recover Interrupted Installation"
+REQUEUE = "Re-queue QC Blocked"
+STOP = "Stop Running Job (keep valid results)"
+UNDO = "Undo Repair"
+SYNC = "Sync Missing CDN"
+EXPORT = "Export Mapping Review JSON"
+IMPORT = "Preview Mapping Review JSON"
+REBUILD = "Rebuild from CDN (Apply Mapping)"
+INDEPENDENT = "Queue Independent JP Only"
+CHECK = "Re-check No-Text Proof"
+
+ACTIONS = (
+    REPAIR, REPLACE, EMPTY, QUEUE, SEND, COLLECT, RECOVER, REQUEUE, STOP, UNDO, SYNC,
+    EXPORT, IMPORT, REBUILD, INDEPENDENT, CHECK,
+)
+LABELS = {
+    "Repair": REPAIR,
+    "Replace": REPLACE,
+    "Empty": EMPTY,
+    "Translate": QUEUE,
+    "Independent": INDEPENDENT,
+}
+IMPACT = {
+    REPAIR: "Fill missing lines from JP CDN. Installs immediately if complete, or stages a repair draft if JP remains.",
+    REPLACE: "Zero English text found; JP CDN has text. Back up and detach Global now, then optionally queue JP CDN.",
+    EMPTY: "Proven zero displayable text on Global, Installed, and JP CDN. Back up, remove, and persist proof.",
+    QUEUE: "Stage verified untranslated JP segments into one combined Auto Story repair job.",
+    SEND: "Dispatch one combined repair job for the selected pending episodes.",
+    COLLECT: "Collect worker replies, run full-box QC, save valid segments, and install completed episodes.",
+    RECOVER: "Verify installed file hashes after interruption; finish recording or return draft to Ready.",
+    REQUEUE: "Return QC Blocked episodes to Pending so rejected segments can be re-dispatched.",
+    STOP: "Return Running episodes to Pending (keeps accepted results; does not cancel external services).",
+    UNDO: "Cancel queued work, restore verified .bak backups if available, and revoke no-text proofs.",
+    SYNC: "Fetch missing CDN originals via Kyouka for the selected episodes.",
+    EXPORT: "Export mapping review template JSON for genuine conflicts.",
+    IMPORT: "Validate exported review JSON and preview mapping impact without touching installed files.",
+    REBUILD: "Apply approved review mapping from CDN and install if complete.",
+    INDEPENDENT: "Queue only unambiguously voiced JP lines; other mapping conflicts stay for review.",
+    CHECK: "Re-verify no-text proof hashes against config and CDN.",
+}
+_METADATA_ONLY_ACTIONS = frozenset({EXPORT, IMPORT, STOP, CHECK, SEND, REQUEUE})
+
+
+def _norm_path(path: Path | str) -> str:
+    return os.path.normcase(os.path.abspath(str(path)))
+
+
+def counts(items):
+    boxes, rows, segments = set(), set(), 0
+    for key, parts in items.items():
+        for part in parts.values():
+            segments += 1
+            if key.startswith("adv/"):
+                boxes.add((key, part["box"]))
+            else:
+                rows.add((key, part["record"]))
+    return f"{len(items)} episode(s) · {len(boxes)} boxes · {len(rows)} rows · {segments} segments"
+
+
+def _json_script_payload(obj) -> str:
+    data = json.dumps(obj, ensure_ascii=True, allow_nan=False, default=str)
+    return data.replace("<", r"\u003c").replace(">", r"\u003e").replace("&", r"\u0026")
+
+
+def _pre(value) -> str:
+    return "<pre>" + escape(json.dumps(value, ensure_ascii=False, indent=1, default=str)) + "</pre>"
+
+
+@dataclass(frozen=True)
+class TriageEntry:
+    path: str
+    key: str
+    row: object
+    decision: Decision
+    bucket: str
+    review_cause: str = ""
+    secondary_flags: tuple[str, ...] = ()
+    provenance: str = ""
+
+    @property
+    def is_actionable(self) -> bool:
+        return self.bucket != BUCKET_HEALTHY
+
+
+def classify_triage_entry(row, decision: Decision) -> TriageEntry:
+    """Assign exactly ONE primary bucket using strict top-down precedence + secondary_flags."""
+    item = row.item
+    provenance = decision.provenance_kind or getattr(row, "provenance", "")
+    flags: list[str] = []
+    if getattr(row, "audio_unverified", ()):
+        flags.append("AUDIO_UNVERIFIED")
+    if getattr(row, "can_revert_wrap", False):
+        flags.append(BUCKET_AUTO_WRAP)
+    if decision.action in ("Translate", "Repair") and decision.parts:
+        flags.append(BUCKET_UNTRANSLATED_JP)
+    elif decision.action == "Repair":
+        flags.append("GLOBAL_REPAIR")
+
+    bucket = BUCKET_HEALTHY
+    cause = ""
+
+    if item.duplicate:
+        bucket = BUCKET_DUPLICATE_PAIR
+    elif row.status in ("CORRUPT", "UNVERIFIED") or row.reason.startswith("PARSE_ERROR"):
+        bucket, cause = BUCKET_NEEDS_REVIEW, REVIEW_CORRUPT
+    elif row.status == "CONTENT_WARNING":
+        bucket, cause = BUCKET_NEEDS_REVIEW, REVIEW_CONTENT_HAZARD
+    elif row.cdn_missing and decision.action != "Healthy":
+        bucket, cause = BUCKET_NEEDS_REVIEW, REVIEW_MISSING_CDN
+    elif row.status == "MISSING_CONTENT":
+        bucket, cause = BUCKET_NEEDS_REVIEW, REVIEW_MISSING_CONTENT
+    elif item.misnamed and not row.protected:
+        bucket = BUCKET_MISNAMED
+    elif row.can_repair:
+        bucket = BUCKET_CONTAINER_REPAIR
+    elif decision.action == "Empty":
+        bucket = BUCKET_VERIFIED_NO_TEXT
+    elif decision.action == "Replace":
+        bucket = BUCKET_JP_ONLY_GLOBAL
+    elif getattr(row, "can_revert_wrap", False):
+        bucket = BUCKET_AUTO_WRAP
+    elif decision.action in ("Translate", "Repair") and (decision.parts or decision.action == "Repair"):
+        bucket = BUCKET_UNTRANSLATED_JP
+    elif decision.action in ("Review", "Independent") or row.status == "REVIEW":
+        bucket, cause = BUCKET_NEEDS_REVIEW, REVIEW_MAPPING_CONFLICT
+    else:
+        bucket = BUCKET_HEALTHY
+
+    secondary = tuple(f for f in flags if f != bucket)
+    return TriageEntry(
+        path=str(item.path),
+        key=decision.key,
+        row=row,
+        decision=decision,
+        bucket=bucket,
+        review_cause=cause,
+        secondary_flags=secondary,
+        provenance=provenance,
+    )
+
+
+def _compact_metrics_table(evidence: dict) -> str:
+    cols = [evidence.get(k, {}) for k in ("G", "L", "J")]
+    rows = []
+    for label, field_name in (
+        ("Boxes / Units", "logical"),
+        ("PRINT / Fields", "PRINT"),
+        ("Voice Cues", "VO"),
+        ("Languages", "languages"),
+    ):
+        cells = []
+        for col in cols:
+            if field_name not in col:
+                cells.append("<td>—</td>")
+            elif field_name == "languages":
+                lang = col[field_name]
+                text = ", ".join(f"{k}:{v}" for k, v in sorted(lang.items())) if lang else "empty"
+                cells.append(f"<td>{escape(text)}</td>")
+            else:
+                cells.append(f"<td>{escape(str(col[field_name]))}</td>")
+        rows.append(f"<tr><th>{label}</th>{''.join(cells)}</tr>")
+    return (
+        "<table class='metrics'><thead><tr><th>Metric</th><th>Global</th><th>Installed</th><th>JP CDN</th></tr></thead>"
+        "<tbody>" + "".join(rows) + "</tbody></table>"
+    )
+
+
+_REPORT_CSS = """
+*{box-sizing:border-box}
+body{font:15px/1.5 system-ui,-apple-system,Segoe UI,Roboto,sans-serif;color:#142336;background:#f3f6fb;margin:0;padding:24px}
+.wrap{max-width:1180px;margin:0 auto}
+header.top{background:#fff;border:1px solid #d9e2ef;border-radius:12px;padding:18px 20px;margin-bottom:16px}
+h1{margin:0 0 6px;font-size:22px;letter-spacing:-.02em}
+.meta{color:#50657d;font-size:13px;margin:0 0 12px}
+.kpis{display:flex;flex-wrap:wrap;gap:8px;margin:10px 0}
+.pill{border:1px solid #cbd7e6;background:#f7fafe;color:#142336;border-radius:999px;padding:6px 12px;font-size:13px;font-weight:600;cursor:pointer}
+.pill.active{background:#12549a;border-color:#12549a;color:#fff}
+.pill.ok{border-color:#86efac;background:#f0fdf4;color:#14532d}
+.pill.ok.active{background:#15803d;border-color:#15803d;color:#fff}
+.pill.warn{border-color:#fcd34d;background:#fffbeb;color:#92400e}
+.pill.warn.active{background:#b45309;border-color:#b45309;color:#fff}
+.pill.info{cursor:default;background:#f8fafc;color:#475569;font-weight:500}
+.toolbar{display:flex;flex-wrap:wrap;gap:8px;align-items:center;margin:12px 0}
+input[type=search],select{padding:7px 10px;border:1px solid #cbd7e6;border-radius:8px;font:inherit;background:#fff}
+input[type=search]{min-width:260px;flex:1}
+a{color:#12549a;text-decoration:none}
+a:hover{text-decoration:underline}
+.card{background:#fff;border:1px solid #d9e2ef;border-radius:10px;padding:14px 16px;margin:10px 0}
+.card-head{display:flex;flex-wrap:wrap;gap:8px;align-items:center;justify-content:space-between;margin-bottom:6px}
+.badge{display:inline-block;padding:2px 8px;border-radius:6px;font-size:12px;font-weight:700;background:#e2ecf8;color:#124074}
+.badge.rev{background:#fee2e2;color:#991b1b}
+.badge.dup{background:#fef3c7;color:#92400e}
+.badge.fix{background:#dcfce7;color:#166534}
+.badge.tl{background:#e0e7ff;color:#3730a3}
+.path{font-family:ui-monospace,Consolas,monospace;font-size:12.5px;color:#475569;word-break:break-all}
+.verdict{margin:6px 0;font-weight:500}
+.pair-grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(300px,1fr));gap:10px;margin-top:8px}
+.pair-box{border:1px solid #e2e8f0;border-radius:8px;padding:10px;background:#fafcff}
+table.metrics,table.healthy{width:100%;border-collapse:collapse;margin-top:8px;font-size:13px}
+table.metrics th,table.metrics td,table.healthy th,table.healthy td{padding:5px 8px;border:1px solid #e2e8f0;text-align:left;vertical-align:top}
+table.metrics th,table.healthy th{background:#f8fafc;font-weight:600}
+.pager{display:flex;gap:8px;align-items:center;margin:10px 0}
+.pager button{padding:5px 10px;border:1px solid #cbd7e6;border-radius:6px;background:#fff;cursor:pointer}
+.pager button:disabled{opacity:.45;cursor:default}
+pre{white-space:pre-wrap;overflow-wrap:anywhere;font-size:12.5px;background:#f8fafc;border:1px solid #e2e8f0;border-radius:8px;padding:10px}
+.empty{padding:24px;text-align:center;color:#50657d;background:#fff;border:1px dashed #cbd7e6;border-radius:10px}
+"""
+
+_REPORT_JS = """
+const healthyData = JSON.parse(document.getElementById('healthy-data').textContent || '[]');
+const pills = [...document.querySelectorAll('.pill[data-filter]')];
+const cards = [...document.querySelectorAll('.card[data-bucket]')];
+const searchEl = document.getElementById('q');
+const familyEl = document.getElementById('family');
+const actionPane = document.getElementById('actionable-pane');
+const healthyPane = document.getElementById('healthy-pane');
+const healthyBody = document.getElementById('healthy-body');
+const healthyMeta = document.getElementById('healthy-meta');
+const prevBtn = document.getElementById('h-prev');
+const nextBtn = document.getElementById('h-next');
+const PAGE = 100;
+let activeFilter = 'ACTIONABLE';
+let healthyPage = 0;
+
+function renderHealthy() {
+  const q = (searchEl.value || '').trim().toLowerCase();
+  const fam = familyEl.value || '';
+  const matched = healthyData.filter(row => {
+    if (fam && row[1] !== fam) return false;
+    if (q && !row.join(' ').toLowerCase().includes(q)) return false;
+    return true;
+  });
+  const totalPages = Math.max(1, Math.ceil(matched.length / PAGE));
+  if (healthyPage >= totalPages) healthyPage = totalPages - 1;
+  if (healthyPage < 0) healthyPage = 0;
+  const start = healthyPage * PAGE;
+  const slice = matched.slice(start, start + PAGE);
+  healthyBody.replaceChildren();
+  for (const r of slice) {
+    const tr = document.createElement('tr');
+    for (const val of [r[0], r[1] + '/' + r[2], r[3] || '—', r[4]]) {
+      const td = document.createElement('td');
+      td.textContent = val;
+      tr.appendChild(td);
+    }
+    healthyBody.appendChild(tr);
+  }
+  healthyMeta.textContent = matched.length + ' healthy file(s) · Page ' + (healthyPage + 1) + ' / ' + totalPages;
+  prevBtn.disabled = healthyPage <= 0;
+  nextBtn.disabled = healthyPage + 1 >= totalPages;
+}
+
+function apply() {
+  const q = (searchEl.value || '').trim().toLowerCase();
+  const fam = familyEl.value || '';
+  const showHealthy = activeFilter === 'HEALTHY';
+  actionPane.hidden = showHealthy;
+  healthyPane.hidden = !showHealthy;
+  if (showHealthy) {
+    renderHealthy();
+    return;
+  }
+  for (const c of cards) {
+    const matchBucket = activeFilter === 'ACTIONABLE' || c.dataset.bucket === activeFilter;
+    const matchFam = !fam || c.dataset.family === fam;
+    const matchQ = !q || c.textContent.toLowerCase().includes(q);
+    c.hidden = !(matchBucket && matchFam && matchQ);
+  }
+}
+
+for (const p of pills) {
+  p.addEventListener('click', () => {
+    activeFilter = p.dataset.filter;
+    for (const other of pills) other.classList.toggle('active', other === p);
+    healthyPage = 0;
+    apply();
+  });
+}
+searchEl.addEventListener('input', () => { healthyPage = 0; apply(); });
+familyEl.addEventListener('change', () => { healthyPage = 0; apply(); });
+prevBtn.addEventListener('click', () => { healthyPage--; renderHealthy(); });
+nextBtn.addEventListener('click', () => { healthyPage++; renderHealthy(); });
+function jump() {
+  const id = location.hash.slice(1);
+  if (!id) return;
+  const el = document.getElementById(id);
+  if (el) {
+    activeFilter = 'ACTIONABLE';
+    for (const p of pills) p.classList.toggle('active', p.dataset.filter === 'ACTIONABLE');
+    apply();
+    el.scrollIntoView();
+  }
+}
+window.addEventListener('hashchange', jump);
+apply();
+jump();
+"""
+
+
+class Session:
+    def __init__(self, audit, rows, selection, *, auto=False, views=None):
+        self.name = datetime.now().strftime("%Y%m%d-%H%M%S-") + secrets.token_hex(4)
+        self.folder = audit.state / "IntegrityReports" / self.name
+        self.report = self.folder / "integrity_report.html"
+        self.log = self.folder / "integrity_log.html"
+        self.selection = dict(selection, sync_cdn=False)
+        self.root = audit.resources
+        self.state_dir = audit.state
+        self.events = []
+        self.initial = {}
+        self.previews = {}
+        self.revision = 0
+        self.message = ""
+        self.rows: list = []
+        self.entries: list[TriageEntry] = []
+        self.decisions: list[Decision] = []
+        self.by_path: dict[str, TriageEntry] = {}
+        self.by_key: dict[str, Decision] = {}
+        self.duplicate_groups: tuple[duplicates.DuplicateGroup, ...] = ()
+        self.duplicate_receipts: list[tuple[Path, dict]] = []
+        self.bucket_counts: dict[str, int] = {}
+        self.review_groups: dict[str, list[TriageEntry]] = {}
+        self.audio_unverified_count: int = 0
+        self.history: dict[str, dict] = {}
+        self.journal_warnings: list[str] = []
+        self.complete = True
+        self.summary = ""
+        self.refresh(audit, rows, views=views)
+        if auto and not audit.cancelled:
+            self.message += self.open(self.report)
+
+    def open(self, path):
+        try:
+            if webbrowser.open(path.resolve().as_uri()):
+                return ""
+        except (OSError, webbrowser.Error):
+            pass
+        return f"\nFailed to open browser.\n{self.report}\n{self.log}"
+
+    def _assess_row(self, audit, row, views_map):
+        pair = views_map.get(_norm_path(row.item.path)) if views_map else None
+        local_v, jp_v = pair if pair else (None, None)
+        d = assess_from_views(audit, row, view=local_v, jp=jp_v)
+        preview = self.previews.get(d.key)
+        if preview and d.action in {"Review", "Independent"}:
+            revised = assess_from_views(audit, row, view=local_v, jp=jp_v, review=preview.review)
+            if revised.action in ("Translate", "Repair") and revised.binding == preview.binding:
+                d = revised
+                d.reason = "Manual mapping preview · " + d.reason
+                d.evidence["preview"] = preview.evidence["preview"]
+        d.local = d.jp = None
+        return d
+
+    def _rebuild_indices(self, audit):
+        self.rows = [e.row for e in self.entries]
+        self.decisions = [e.decision for e in self.entries]
+        self.by_path = {_norm_path(e.path): e for e in self.entries}
+        # Only non-duplicate keys go into by_key so duplicate pairs never silently overwrite each other.
+        self.by_key = {e.key: e.decision for e in self.entries if not e.row.item.duplicate}
+        self.duplicate_groups = duplicates.group_duplicates(self.rows)
+        counts_map = Counter(e.bucket for e in self.entries)
+        self.bucket_counts = {b: counts_map.get(b, 0) for b in ALL_BUCKETS}
+        rev_groups: dict[str, list[TriageEntry]] = defaultdict(list)
+        for e in self.entries:
+            if e.bucket == BUCKET_NEEDS_REVIEW:
+                rev_groups[e.review_cause or REVIEW_MAPPING_CONFLICT].append(e)
+        self.review_groups = dict(rev_groups)
+        self.audio_unverified_count = sum(1 for e in self.entries if getattr(e.row, "audio_unverified", ()))
+        self._reload_journals(audit)
+

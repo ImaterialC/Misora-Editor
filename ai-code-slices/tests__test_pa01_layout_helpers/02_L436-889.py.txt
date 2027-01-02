@@ -1,0 +1,454 @@
+    def test_right_rail_stays_visible_when_drawer_closed_across_wide_and_narrow(self):
+        left = FakeWidget()
+        right = FakeWidget()
+        v_paned = FakeWidget(manager="pack")
+        transitions = []
+        app = SimpleNamespace(
+            _dock_collapsed=False,
+            _side_drawer_visible=False,
+            _side_drawer_tab="mtl",
+            left_rail=left,
+            right_rail=right,
+            v_paned=v_paned,
+            winfo_width=lambda: 1280,
+            _set_left_panel_visible=lambda visible: (transitions.append(("left", visible)), setattr(app, "_dock_collapsed", not visible)),
+            _close_side_drawer=lambda: (transitions.append(("right-close",)), setattr(app, "_side_drawer_visible", False), sync_right_rail_visibility(app)),
+            _open_side_drawer=lambda tab: (transitions.append(("right-open", tab)), setattr(app, "_side_drawer_visible", True), sync_right_rail_visibility(app)),
+        )
+
+        # Wide startup with drawer closed: right_rail must be packed before v_paned
+        self.assertFalse(apply_pa01_responsive_panels(app, 1280))
+        self.assertEqual(right.winfo_manager(), "pack")
+        self.assertIs(right.pack_calls[-1]["before"], v_paned)
+
+        # Wide -> narrow -> wide with drawer closed keeps right_rail visible throughout
+        self.assertTrue(apply_pa01_responsive_panels(app, 946))
+        self.assertEqual(right.winfo_manager(), "pack")
+        self.assertFalse(app._pa01_restore_right_on_wide)
+
+        self.assertFalse(apply_pa01_responsive_panels(app, 1280))
+        self.assertEqual(right.winfo_manager(), "pack")
+        self.assertFalse(app._side_drawer_visible)
+        self.assertEqual([t for t in transitions if t[0] == "right-open"], [])
+
+        # Wide open -> hides right_rail; wide close -> restores right_rail
+        app._open_side_drawer("mtl")
+        self.assertEqual(right.winfo_manager(), "")
+        app._close_side_drawer()
+        self.assertEqual(right.winfo_manager(), "pack")
+
+    def test_collapse_left_panel_if_narrow_only_collapses_below_threshold(self):
+        calls = []
+        wide_app = SimpleNamespace(
+            _dock_collapsed=False,
+            _pa01_narrow_mode=False,
+            winfo_width=lambda: 1280,
+            _set_left_panel_visible=lambda visible: (calls.append(visible), setattr(wide_app, "_dock_collapsed", not visible)),
+        )
+        self.assertFalse(is_pa01_narrow_mode(wide_app))
+        self.assertFalse(collapse_left_panel_if_narrow(wide_app))
+        self.assertEqual(calls, [])
+        self.assertFalse(wide_app._dock_collapsed)
+
+        narrow_app = SimpleNamespace(
+            _dock_collapsed=False,
+            _pa01_narrow_mode=True,
+            winfo_width=lambda: 946,
+            _set_left_panel_visible=lambda visible: (calls.append(visible), setattr(narrow_app, "_dock_collapsed", not visible)),
+        )
+        self.assertTrue(is_pa01_narrow_mode(narrow_app))
+        self.assertTrue(collapse_left_panel_if_narrow(narrow_app))
+        self.assertEqual(calls, [False])
+        self.assertTrue(narrow_app._dock_collapsed)
+        self.assertFalse(collapse_left_panel_if_narrow(narrow_app))
+        self.assertEqual(calls, [False])
+
+        unrealized_narrow = SimpleNamespace(
+            _dock_collapsed=False,
+            _pa01_narrow_mode=True,
+            winfo_width=lambda: 1,
+            _set_left_panel_visible=lambda visible: (calls.append(("unrealized", visible)), setattr(unrealized_narrow, "_dock_collapsed", not visible)),
+        )
+        self.assertTrue(is_pa01_narrow_mode(unrealized_narrow))
+        self.assertTrue(collapse_left_panel_if_narrow(unrealized_narrow))
+        self.assertEqual(calls[-1], ("unrealized", False))
+
+    def test_text_select_all_targets_active_editor_and_preserves_widget_api(self):
+        class TextWidget:
+            def __init__(self):
+                self.calls = []
+
+            def winfo_exists(self):
+                return True
+
+            def focus_set(self):
+                self.calls.append(("focus",))
+
+            def tag_add(self, *args):
+                self.calls.append(("tag_add", *args))
+
+            def mark_set(self, *args):
+                self.calls.append(("mark_set", *args))
+
+            def see(self, *args):
+                self.calls.append(("see", *args))
+
+        widget = TextWidget()
+        app = SimpleNamespace(_get_active_text_widget=lambda: widget)
+        select_active_editor_text(app)
+        self.assertIn(("tag_add", "sel", "1.0", "end-1c"), widget.calls)
+        self.assertIn(("mark_set", "insert", "end-1c"), widget.calls)
+        self.assertIn(("focus",), widget.calls)
+
+    def test_voice_cue_is_ellipsized_but_tooltip_keeps_full_source(self):
+        class Tooltip:
+            text = ""
+
+        label = FakeWidget(text="")
+        label._tooltip = Tooltip()
+        segs = FakeWidget(text="")
+
+        app = SimpleNamespace(lbl_voice_cue=label, lbl_segs_badge=segs)
+        full_cue = "vo_adv_a_very_long_voice_cue_identifier_that_should_be_ellipsized"
+        update_voice_cue_badge(app, full_cue, 3)
+
+        self.assertTrue(label.options["text"].startswith("🔊 "))
+        self.assertIn("…", label.options["text"])
+        self.assertTrue(label.options["text"].endswith("(3 segs)"))
+        self.assertIn(full_cue, label._tooltip.text)
+        self.assertEqual(segs.options["text"], "")
+
+    def test_segmented_view_mode_uses_readable_selected_and_unselected_colors(self):
+        toggle = FakeWidget(text="Dialogue")
+        app = SimpleNamespace(
+            theme={"bg_editor": "#f4f4f4", "fg_text": "#202020", "bg_panel": "#ffffff"},
+            var_continuous_view=SimpleNamespace(get=lambda: False),
+            cb_dialogue_mode=toggle,
+            cb_cont=toggle,
+        )
+        sync_pa01_view_segments(app)
+        self.assertEqual(toggle.options["bg"], "#673b90")
+        self.assertEqual(toggle.options["fg"], "#ffffff")
+        self.assertEqual(toggle.options["text"], "Dialogue")
+        self.assertEqual(toggle.options["relief"], "flat")
+
+        app.var_continuous_view = SimpleNamespace(get=lambda: True)
+        sync_pa01_view_segments(app)
+        self.assertEqual(toggle.options["bg"], "#673b90")
+        self.assertEqual(toggle.options["fg"], "#ffffff")
+        self.assertEqual(toggle.options["text"], "All Script")
+        self.assertEqual(toggle.options["relief"], "flat")
+
+    def test_nav_counter_format_and_three_mode_select_toggle_helpers(self):
+        self.assertEqual(format_box_counter_text(0, 4, is_box0=True, compact=False), "Meta")
+        self.assertEqual(format_box_counter_text(0, 4, is_box0=True, compact=True), "Meta")
+        self.assertEqual(format_box_counter_text(0, 4, is_box0=False, compact=False), "Box 1 / 4")
+        self.assertEqual(format_box_counter_text(0, 4, is_box0=False, compact=True), "1/4")
+
+        # Row 1 capsule and footer helpers: Row 1 keeps text even when _pa01_compact_mode=True;
+        # footer shortens below 760 and restores at >= 760.
+        lbl_counter = FakeWidget(text="Box 0 / 0")
+        cb_xuat = FakeWidget(text="Also update matching XUAT .txt dictionary on Save")
+        btn_rev = FakeWidget(text=" Revert Box")
+        btn_sav = FakeWidget(text=" Inject / Export... (Ctrl+Shift+S)")
+        nav_app = SimpleNamespace(
+            _pa01_compact_mode=True,
+            _pa01_nav_state=(0, 4, False),
+            lbl_box_counter=lbl_counter,
+            cb_sync_xuat=cb_xuat,
+            btn_revert=btn_rev,
+            btn_save=btn_sav,
+        )
+        sync_pa01_nav_capsule(nav_app)
+        self.assertEqual(lbl_counter.options["text"], "Box 1 / 4")
+        self.assertEqual(lbl_counter.options["width"], 11)
+        self.assertTrue(sync_pa01_footer_labels(nav_app, 620))
+        self.assertEqual(cb_xuat.options["text"], "Sync XUAT")
+        self.assertEqual(btn_rev.options["text"], "Revert")
+        self.assertEqual(btn_sav.options["text"], "Inject")
+        self.assertFalse(sync_pa01_footer_labels(nav_app, 768))
+        self.assertEqual(cb_xuat.options["text"], "Also update matching XUAT .txt dictionary on Save")
+        self.assertEqual(btn_rev.options["text"], " Revert Box")
+        self.assertEqual(btn_sav.options["text"], " Inject / Export... (Ctrl+Shift+S)")
+
+        events = []
+        btn = FakeWidget(text="Select")
+        btn._tooltip = SimpleNamespace(set_text=lambda t: setattr(btn._tooltip, "text", t), text="")
+        doc = SimpleNamespace(boxes=[object(), object()], has_metadata=lambda: True)
+        app = SimpleNamespace(
+            theme=THEME_PRESETS["Misora Purple & White"],
+            current_doc=doc,
+            _selected_boxes=set(),
+            btn_box_select_toggle=btn,
+            _on_select_all_boxes=lambda: (
+                events.append("all"),
+                app._selected_boxes.update({-1, 0, 1}),
+            ),
+            _on_deselect_all_boxes=lambda: (
+                events.append("none"),
+                app._selected_boxes.clear(),
+            ),
+        )
+        self.assertEqual(get_pa01_select_state(app), ("none", 0, 3))
+        sync_pa01_box_select_toggle(app)
+        self.assertEqual(btn._tooltip.text, "Select All Dialogue Boxes — 0 selected")
+
+        app._selected_boxes = {0}
+        self.assertEqual(get_pa01_select_state(app), ("partial", 1, 3))
+        sync_pa01_box_select_toggle(app)
+        self.assertEqual(
+            btn._tooltip.text,
+            "Some selected — 1/3 dialogue boxes selected (click to select all dialogue boxes)",
+        )
+        self.assertNotIn("One selected", btn._tooltip.text)
+
+        toggle_pa01_box_selection(app)
+        self.assertEqual(events[-1], "all")
+        self.assertEqual(get_pa01_select_state(app), ("all", 3, 3))
+        sync_pa01_box_select_toggle(app)
+        self.assertEqual(
+            btn._tooltip.text,
+            "Deselect All Dialogue Boxes — All 3/3 dialogue boxes selected",
+        )
+
+        toggle_pa01_box_selection(app)
+        self.assertEqual(events[-1], "none")
+        self.assertEqual(get_pa01_select_state(app), ("none", 0, 3))
+
+    def test_box0_summary_57d_5l_measurement_and_tooltip_helper(self):
+        self.assertEqual(BOX0_SUMMARY_MAX_DIGITS, 57)
+        self.assertEqual(BOX0_SUMMARY_MAX_LINES, 5)
+        d, lines, ov = measure_box0_summary_metrics("Short summary.", lambda s: len(s) * 10, 540)
+        self.assertEqual((d, lines, ov), (14, 1, False))
+        d2, lines2, ov2 = measure_box0_summary_metrics("\n".join(["Hello"] * 6), lambda s: len(s) * 10, 540)
+        self.assertEqual((d2, lines2, ov2), (5, 6, True))
+
+        called = []
+        w1 = FakeWidget()
+        w1._tooltip = SimpleNamespace(set_text=lambda t: called.append(t), text="")
+        set_tooltip_text(w1, "via_method")
+        self.assertEqual(called, ["via_method"])
+
+        w2 = FakeWidget()
+        w2._tooltip = SimpleNamespace(text="")
+        set_tooltip_text(w2, "via_attr")
+        self.assertEqual(w2._tooltip.text, "via_attr")
+
+    def test_summary_preserves_spaces_and_mixed_palette_contrast(self):
+        from ui.theme_utils import get_all_script_card_palette, best_contrast_fg
+
+        self.assertEqual(measure_box0_summary_metrics(" " * 80, len, 54), (57, 2, False))
+        self.assertEqual(measure_box0_summary_metrics(" x ", len, 54)[0], 3)
+        for bg in ("#888888", "#7a7a7a"):
+            theme = dict.fromkeys(("fg_text", "bg_panel", "accent_blue", "highlight_bg"), bg)
+            pal = get_all_script_card_palette(theme, is_active=False, is_selected=True)
+            self.assertGreaterEqual(wcag_contrast_ratio(bg, best_contrast_fg(bg)), 4.5)
+            self.assertGreaterEqual(wcag_contrast_ratio(pal["card_bg"], pal["fg"]), 4.5)
+            self.assertNotEqual(pal["rail_bg"], pal["card_bg"])
+
+    def test_box_cluster_palette_is_theme_aware_and_wcag_accessible(self):
+        light_pal = get_pa01_box_cluster_palette(THEME_PRESETS["Misora Purple & White"], is_light=True)
+        dark_pal = get_pa01_box_cluster_palette(THEME_PRESETS["Misora Classic (Dark)"], is_light=False)
+        self.assertNotEqual(light_pal["cluster_bg"], dark_pal["cluster_bg"])
+        self.assertNotEqual(light_pal["cluster_bg"], "#4b2e68")
+        for name, theme in THEME_PRESETS.items():
+            pal = get_pa01_box_cluster_palette(theme)
+            self.assertGreaterEqual(wcag_contrast_ratio(pal["btn_fg"], pal["btn_bg"]), 4.5, name)
+            self.assertGreaterEqual(wcag_contrast_ratio(pal["cluster_fg"], pal["cluster_bg"]), 4.5, name)
+
+    def test_unrealized_sentinel_width_does_not_trigger_compact_or_narrow_mode(self):
+        btn = FakeWidget(text="All", image="photo", klass="TButton")
+        app = SimpleNamespace(
+            _pa01_adaptive_button_names=("btn",),
+            _pa01_compact_mode=False,
+            _pa01_narrow_mode=False,
+            btn=btn,
+            winfo_width=lambda: 1,
+        )
+        self.assertFalse(apply_pa01_adaptive_controls(app))
+        self.assertFalse(apply_pa01_responsive_panels(app))
+        self.assertEqual(btn.config_calls, [])
+
+
+class TestV153DialogueResize(unittest.TestCase):
+    """V153-STEP1 calibrated Normal resize profile (core/ruler_tiers.py)."""
+
+    @staticmethod
+    def _widths():
+        from core.ruler_tiers import measure_resize_widths, PROFILE_CALIBRATED_S23_NORMAL
+
+        return measure_resize_widths(lambda s: len(s) * 10, PROFILE_CALIBRATED_S23_NORMAL)
+
+    def test_measure_resize_widths_and_invalid_measure(self):
+        from core.ruler_tiers import (
+            PROFILE_CALIBRATED_S23_NORMAL, PROFILE_LEGACY_54,
+            compute_tier_reference_widths, measure_resize_widths,
+        )
+
+        widths = self._widths()
+        self.assertEqual(widths, {57: 570, 60: 600, 67: 670, 72: 720, 96: 960, 115: 1150, 144: 1440})
+
+        # Non-monotonic or non-positive measurements invalidate the whole profile.
+        self.assertEqual(measure_resize_widths(lambda s: 0, PROFILE_CALIBRATED_S23_NORMAL), {})
+        self.assertEqual(
+            measure_resize_widths(lambda s: -len(s), PROFILE_CALIBRATED_S23_NORMAL), {})
+        decreasing = iter([1000, 500, 400, 300, 200, 100, 50])
+        self.assertEqual(
+            measure_resize_widths(lambda s: next(decreasing), PROFILE_CALIBRATED_S23_NORMAL), {})
+        # Non-decreasing (flat) measurements remain valid; only regressions invalidate.
+        flat = measure_resize_widths(lambda s: 10, PROFILE_CALIBRATED_S23_NORMAL)
+        self.assertEqual(flat, {d: 10 for d in (57, 60, 67, 72, 96, 115, 144)})
+
+        legacy = measure_resize_widths(lambda s: len(s) * 10, PROFILE_LEGACY_54)
+        self.assertEqual(legacy, compute_tier_reference_widths(lambda s: len(s) * 10))
+
+    def test_profile_validation(self):
+        from core.ruler_tiers import (
+            PROFILE_LEGACY_54, ResizeStepSpec, RulerCalibrationProfile,
+        )
+
+        with self.assertRaises(ValueError):
+            RulerCalibrationProfile("empty", ())
+        with self.assertRaises(ValueError):
+            RulerCalibrationProfile("bad", (ResizeStepSpec(1, 1, 0, 1, 1),))
+        with self.assertRaises(ValueError):
+            RulerCalibrationProfile("bad", (ResizeStepSpec(1, 1, 10, 1, 6),))
+        with self.assertRaises(ValueError):
+            RulerCalibrationProfile("bad", (ResizeStepSpec(1, 1, 10, 1, 1),
+                                             ResizeStepSpec(1, 1, 9, 1, 1)))
+        with self.assertRaises(ValueError):
+            RulerCalibrationProfile("legacy-54", (ResizeStepSpec(1, 1, 10, 1, 1),))
+        self.assertEqual(PROFILE_LEGACY_54.profile_id, "legacy-54")
+
+    def test_horizontal_boundaries_exact_and_pm1(self):
+        from core.ruler_tiers import PROFILE_CALIBRATED_S23_NORMAL, evaluate_dialogue_resize
+
+        widths = self._widths()
+        edges = [(570, 1), (571, 2), (600, 2), (601, 3), (670, 3), (671, 4),
+                 (720, 4), (721, 5), (960, 5), (961, 6), (1150, 6), (1151, 7),
+                 (1440, 7), (1441, None)]
+        for px, expected in edges:
+            with self.subTest(px=px):
+                result = evaluate_dialogue_resize(px, 1, widths, PROFILE_CALIBRATED_S23_NORMAL)
+                self.assertEqual(result.horiz_step, expected)
+        # 145 digits x 3 lines stays out of range: no cap, no predicted step.
+        result = evaluate_dialogue_resize(1450, 3, widths, PROFILE_CALIBRATED_S23_NORMAL)
+        self.assertEqual(result.range_status, "out-of-range")
+        self.assertIsNone(result.selected_step)
+        self.assertIsNone(result.effective_limit_digits)
+        self.assertIsNone(result.q)
+
+    def test_vertical_boundaries_and_selected_step(self):
+        from core.ruler_tiers import PROFILE_CALIBRATED_S23_NORMAL, evaluate_dialogue_resize
+
+        widths = self._widths()
+        for lines, expected_v in ((1, 1), (3, 1), (4, 3), (5, 5), (6, 7), (7, None)):
+            with self.subTest(lines=lines):
+                result = evaluate_dialogue_resize(100, lines, widths, PROFILE_CALIBRATED_S23_NORMAL)
+                self.assertEqual(result.vert_step, expected_v)
+        # Width step 1 + 5 lines -> selected is the 96x5 fitted row.
+        result = evaluate_dialogue_resize(100, 5, widths, PROFILE_CALIBRATED_S23_NORMAL)
+        self.assertEqual((result.horiz_step, result.vert_step, result.selected_step), (1, 5, 5))
+        self.assertEqual((result.effective_limit_digits, result.effective_cap_w, result.q), (96, 960, 13))
+        self.assertTrue(result.vertical_pressure)
+        self.assertFalse(result.width_pressure)
+        self.assertEqual(result.tier, 5)
+        # 7 lines can never fit -> out-of-range even at minimal width.
+        result = evaluate_dialogue_resize(10, 7, widths, PROFILE_CALIBRATED_S23_NORMAL)
+        self.assertEqual(result.range_status, "out-of-range")
+        self.assertIsNone(result.selected_step)
+
+    def test_confidence_gates(self):
+        from core.adv_commands import resolve_document_adv_state
+        from core.ruler_tiers import PROFILE_CALIBRATED_S23_NORMAL, evaluate_dialogue_resize
+        from core.story_ast import Record, StoryDocument
+
+        widths = self._widths()
+        # No ADV state at all still yields an estimate marked estimated.
+        plain = evaluate_dialogue_resize(100, 2, widths, PROFILE_CALIBRATED_S23_NORMAL)
+        self.assertEqual(plain.confidence, "estimated")
+        self.assertEqual(plain.selected_step, 1)
+
+        doc = StoryDocument([Record(cmd_id=6, cmd_name="print", args=["A", "hi"])])
+        state = resolve_document_adv_state(doc)[0]
+        assumed = evaluate_dialogue_resize(100, 2, widths, PROFILE_CALIBRATED_S23_NORMAL, state)
+        self.assertEqual(assumed.confidence, "assumed")
+        self.assertEqual(assumed.assumptions, ("Size ~23", "Window ~Normal"))
+        self.assertEqual(assumed.selected_step, 1)
+
+        doc2 = StoryDocument([
+            Record(cmd_id=36, cmd_name="situation", args=["38"]),
+            Record(cmd_id=6, cmd_name="print", args=["A", "hi"]),
+        ])
+        state2 = resolve_document_adv_state(doc2)[0]
+        inherited = evaluate_dialogue_resize(100, 2, widths, PROFILE_CALIBRATED_S23_NORMAL, state2)
+        self.assertEqual(inherited.confidence, "uncalibrated")
+        self.assertIsNone(inherited.selected_step)
+        self.assertIsNone(inherited.effective_limit_digits)
+        self.assertTrue(any("38" in r for r in inherited.reasons))
+
+        inline = evaluate_dialogue_resize(
+            100, 2, widths, PROFILE_CALIBRATED_S23_NORMAL, state, inline_size=True)
+        self.assertIsNone(inline.selected_step)
+        self.assertIn("Inline size tag", inline.reasons)
+
+    def test_unavailable_inputs_and_legacy_adapter(self):
+        from core.ruler_tiers import (
+            PROFILE_CALIBRATED_S23_NORMAL, PROFILE_LEGACY_54,
+            compute_dialogue_tier, evaluate_dialogue_resize,
+        )
+
+        widths = self._widths()
+        for bad_px, bad_lines, bad_widths in (
+            (-1, 1, widths), ("x", 1, widths), (100, 0, widths),
+            (100, 1, {}), (100, 1, {57: 570}),
+        ):
+            with self.subTest(px=bad_px, lines=bad_lines):
+                result = evaluate_dialogue_resize(bad_px, bad_lines, bad_widths, PROFILE_CALIBRATED_S23_NORMAL)
+                self.assertEqual(result.range_status, "unavailable")
+                self.assertIsNone(result.selected_step)
+
+        legacy_widths = {54: 540, 59: 590, 66: 660, 74: 740}
+        got = evaluate_dialogue_resize(700, 4, legacy_widths, PROFILE_LEGACY_54)
+        want = compute_dialogue_tier(700, 4, legacy_widths)
+        self.assertEqual(got.range_status, "legacy")
+        self.assertEqual(got.confidence, "legacy")
+        self.assertEqual((got.tier, got.horiz_tier, got.vert_tier),
+                         (want.tier, want.horiz_tier, want.vert_tier))
+        self.assertEqual(got.effective_limit_digits, want.effective_limit_digits)
+
+    def test_adv_inspector_describe_and_help_text(self):
+        from core.adv_commands import TEXT_SIZE, resolve_document_adv_state
+        from core.ruler_tiers import PROFILE_CALIBRATED_S23_NORMAL, evaluate_dialogue_resize
+        from core.story_ast import Record, StoryDocument
+        from ui.adv_inspector import describe_sources, ruler_help
+
+        doc = StoryDocument([
+            Record(cmd_id=36, cmd_name="situation", args=["38"]),
+            Record(cmd_id=6, cmd_name="print", args=["A", "hi"]),
+            Record(cmd_id=10, cmd_name="touch", args=[]),
+            Record(cmd_id=6, cmd_name="print", args=["B", "yo"]),
+        ])
+        states = resolve_document_adv_state(doc)
+        text = describe_sources(states[1], TEXT_SIZE)
+        self.assertIn("36 TEXT_SIZE", text)
+        self.assertIn("38", text)
+        self.assertIn("projected boxes #1–#2", text)
+
+        widths = self._widths()
+        result = evaluate_dialogue_resize(100, 2, widths, PROFILE_CALIBRATED_S23_NORMAL, states[1])
+        metrics = {
+            "resize_result": result,
+            "adv_state": states[1],
+            "lines": [{"pixel_width": 100}],
+            "line_count": 2,
+        }
+        help_text = ruler_help(metrics)
+        self.assertIn("Normal reference", help_text)
+        self.assertIn("57×3", help_text)
+        self.assertIn("Size 38 · Inherited", help_text)
+        self.assertIn("Visibility unknown", help_text)
+
+
+if __name__ == "__main__":
+    unittest.main()

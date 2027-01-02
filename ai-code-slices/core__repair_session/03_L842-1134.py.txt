@@ -1,0 +1,293 @@
+    def _one(self, audit, action, key, cache):
+        r = self.history.get(key)
+        if action == UNDO:
+            state.undo(audit, r)
+        elif action == RECOVER:
+            state.recover_install(audit, r)
+        elif action == REQUEUE:
+            state.requeue_qc_blocked(audit, r)
+        elif action == CHECK:
+            state.verify(audit, r)
+            if state._proofs(audit.config_path).get(r["proof_id"]) != r["proof"]:
+                raise ValueError("Proof missing from config")
+        elif action == STOP:
+            r["phase"] = "Pending"
+            state.save(audit, r)
+        elif action == COLLECT:
+            repair_story.collect(audit, r, cache)
+        elif action == QUEUE and r and r["phase"] == "Pending CDN Translation":
+            _, _, r["draft"] = state.stage(audit, r)
+            r["phase"] = "Pending"
+            state.save(audit, r)
+        else:
+            d = self.by_key[key]
+            if action == EXPORT:
+                path = self._review(audit, key)
+                write_bytes_atomic(path, d.review, overwrite=True)
+                return str(path)
+            if action == IMPORT:
+                d = assess(audit, d.row, regional_merge.load_review(self._review(audit, key)))
+                if d.action not in ("Translate", "Repair"):
+                    raise ValueError(d.reason)
+                d.evidence["preview"] = dict(
+                    installed={s.key: regional_merge._value(s) for s in d.local.slots},
+                    result=d.expected, base=d.base, unmapped=[])
+                d.local = d.jp = None
+                self.previews[key] = d
+                return "Mapping preview updated. Review before applying."
+            if action == REBUILD and self.previews[key].binding != d.binding:
+                raise ValueError("Mapping changed. Review again.")
+            r = state.prepare(audit, d)
+            self.previews.pop(key, None)
+        return r["phase"] + (f" · {len(r['accepted'])}/{len(r['parts'])}" if r.get("parts") else "")
+
+    def _apply(self, audit, action, keys, via, publish):
+        current = {r["key"]: r for r in state.records(audit.state, audit.resources, strict=False)}
+        cache, libraries, ready = {}, {}, []
+        for key in keys:
+            if audit.cancelled:
+                raise ValueError("Cancelled")
+            try:
+                if current.get(key) != self.history.get(key):
+                    raise ValueError("Repair state changed. Refresh first.")
+                if action not in {CHECK, EXPORT, IMPORT, STOP, REQUEUE}:
+                    family, sid = key.split("/")
+                    if family not in libraries:
+                        if not audit.paths.work_dir or not audit.paths.cdn_root:
+                            raise ValueError("Configure work_dir and cdn_root")
+                        lib = Library(audit.paths, False, FAMILIES[family], interactive=True)
+                        lib.scan(inspect_ids=set())
+                        libraries[family] = lib
+                    lib = libraries[family]
+                    if lib.corrupt_runs or sid in lib.busy:
+                        raise ValueError("Active or unreadable Auto Story job")
+                if action == SEND:
+                    ready.append(current[key])
+                    continue
+                result = self._one(audit, action, key, cache)
+                self.events.append((state.now(), action, key, result))
+            except Exception as exc:
+                if action == SEND:
+                    raise
+                self.events.append((state.now(), action, key, "Failed", str(exc)))
+        if ready:
+            dest = repair_story.send(audit, ready, via, publish=publish)
+            self.events.append((state.now(), action, via, dest))
+
+    def run(self, audit, action, keys, via="agent", publish=False):
+        if action == SEND and via not in {"agent", "zip", "hybrid", "web"}:
+            raise ValueError(f"Invalid dispatch transport: {via!r}. Choose agent, zip, hybrid, or web.")
+        allowed = self.groups().get(action, ())
+        if (not keys or len(set(keys)) != len(keys) or set(keys) - set(allowed)
+                or audit.read_only or _norm_path(audit.resources) != _norm_path(self.root)):
+            raise ValueError("Invalid or stale selection")
+        start = len(self.events)
+        self.events.append((state.now(), action, list(keys), self.describe(action, keys)))
+        try:
+            if action == SYNC:
+                audit.candidates(ids={k.split("/")[1] for k in keys}, sync_cdn=True,
+                                 families=tuple({FAMILIES[k.split("/")[0]] for k in keys}))
+            else:
+                with story_config.lock(ensure_safe_directory(audit.state)):
+                    self._apply(audit, action, keys, via, publish)
+        except Exception as exc:
+            self.events.append((state.now(), action, "Failed", str(exc)))
+        results = self.events[start + 1:]
+        errors = [e for e in results if "Failed" in e]
+        self.message = f"{action} · {len(errors)} failed\n" + "\n".join(
+            " · ".join(map(str, e[2:])) for e in (errors or results)[:5])
+        try:
+            if action in _METADATA_ONLY_ACTIONS:
+                self.refresh_metadata(audit)
+                return tuple(self.rows)
+            affected = {tuple(k.split("/", 1)) for k in keys if "/" in k}
+            return tuple(self.refresh_sids(audit, affected))
+        except Exception as exc:
+            self.complete = False
+            self.events.append((state.now(), "Refresh failed", str(exc)))
+            self.render()
+            raise
+
+
+def _prompt_transport() -> tuple[str, bool] | None:
+    """Validate dispatch transport upfront before confirmation or locking."""
+    while True:
+        raw = input("Dispatch mode [agent / zip / hybrid / web] (default: agent, 0 to cancel) > ").strip().lower()
+        if raw == "0":
+            return None
+        via = raw or "agent"
+        if via not in {"agent", "zip", "hybrid", "web"}:
+            print("Invalid transport. Enter agent, zip, hybrid, or web.")
+            continue
+        if via == "web":
+            if input("Confirm publishing repair job to GitHub Web board [y/N] > ").strip().lower() != "y":
+                return None
+            return via, True
+        return via, False
+
+
+def _pick_keys(label: str, available: list[str]) -> list[str]:
+    sample = ", ".join(available[:10]) + (f" … (+{len(available) - 10} more)" if len(available) > 10 else "")
+    print(f"\n{label} ({len(available)} episode(s)): {sample}")
+    mode = input("Select [A] All (default) | [S] Specific IDs | [0] Cancel > ").strip().lower()
+    if mode == "0":
+        return []
+    if mode in ("", "a", "all", "*"):
+        return list(available)
+    if mode in ("s", "select"):
+        print("Available:", ", ".join(available))
+        raw = input("Enter comma-separated family/ID (or bare ID) > ").strip()
+        picked = []
+        by_sid = {k.split("/", 1)[1]: k for k in available if "/" in k}
+        for token in (t.strip() for t in raw.split(",") if t.strip()):
+            if token in available:
+                picked.append(token)
+            elif token in by_sid:
+                picked.append(by_sid[token])
+            else:
+                print(f"Unknown or ineligible ID: {token}")
+                return []
+        return list(dict.fromkeys(picked))
+    return []
+
+
+def manage_active_jobs_cli(audit, choose) -> int:
+    """Zero-scan (<50 ms) Repair Job & Duplicate Undo manager."""
+    while True:
+        warnings: list[str] = []
+        recs = {r["key"]: r for r in state.records(audit.state, audit.resources, strict=False, warnings=warnings)}
+        dup_receipts = [
+            (p, d) for p, d in duplicates.list_duplicate_receipts(
+                audit.state, audit.resources, strict=False, warnings=warnings
+            )
+            if d.get("phase") == "Archived"
+        ]
+        if warnings:
+            for w in warnings[:5]:
+                print("Warning:", w)
+        by_phase: dict[str, list[str]] = defaultdict(list)
+        undoable: list[str] = []
+        for k, r in sorted(recs.items()):
+            ph = r.get("phase", "")
+            by_phase[ph].append(k)
+            if ph != "Undone":
+                undoable.append(k)
+
+        summary = state.summarize_jobs(audit.state, audit.resources)
+        print("\n" + "=" * 66)
+        print("  ACTIVE REPAIR JOBS (Instant · No Bundle Scan)")
+        print("=" * 66)
+        print("  Status:", summary.one_line() or "No active repair jobs.")
+        if dup_receipts:
+            print(f"  Duplicate archive receipts (undoable): {len(dup_receipts)}")
+        print("-" * 66)
+
+        options = {}
+        if by_phase["Pending"]:
+            options[(f"Dispatch Pending Repair Job ({len(by_phase['Pending'])})", IMPACT[SEND])] = (SEND, by_phase["Pending"])
+        if by_phase["Pending CDN Translation"]:
+            options[(f"Queue Detached JP CDN ({len(by_phase['Pending CDN Translation'])})", IMPACT[QUEUE])] = (
+                QUEUE, by_phase["Pending CDN Translation"]
+            )
+        collectable = by_phase["Running"] + by_phase["Ready"]
+        if collectable:
+            options[(f"Collect & Apply ({len(collectable)})", IMPACT[COLLECT])] = (COLLECT, collectable)
+        qc_blocked = by_phase["QC Blocked"] + by_phase["Review"]
+        if qc_blocked:
+            options[(f"Re-queue QC Blocked ({len(qc_blocked)})", IMPACT[REQUEUE])] = (REQUEUE, qc_blocked)
+        if by_phase["Installing"]:
+            options[(f"Recover Interrupted Installation ({len(by_phase['Installing'])})", IMPACT[RECOVER])] = (
+                RECOVER, by_phase["Installing"]
+            )
+        if by_phase["Running"]:
+            options[(f"Stop Running Job ({len(by_phase['Running'])})", IMPACT[STOP])] = (STOP, by_phase["Running"])
+        if by_phase["Verified No Text"]:
+            options[(f"Re-check No-Text Proofs ({len(by_phase['Verified No Text'])})", IMPACT[CHECK])] = (
+                CHECK, by_phase["Verified No Text"]
+            )
+        if undoable:
+            options[(f"Undo Repair ({len(undoable)})", IMPACT[UNDO])] = (UNDO, undoable)
+        if dup_receipts:
+            options[(f"Undo Duplicate Archive ({len(dup_receipts)})", "Restore archived duplicate bundles from .bak.")] = (
+                "__undo_dup__", dup_receipts
+            )
+        if not options:
+            print("  No active repair jobs or undoable receipts.")
+            return 0
+
+        picked = choose("Manage Repair Jobs", options)
+        if not picked:
+            return 0
+        action, payload = picked
+        if action == "__undo_dup__":
+            for idx, (rpath, data) in enumerate(payload, 1):
+                print(f"  {idx}. {data['family']}/{data['sid']} · archived {len(data['archived'])} copy(ies) · {data['created']}")
+            ans = input("Restore [A] All | number | [0] Cancel > ").strip().lower()
+            if ans == "0" or not ans:
+                continue
+            targets = payload if ans in ("a", "all", "*") else (
+                [payload[int(ans) - 1]] if ans.isdigit() and 1 <= int(ans) <= len(payload) else []
+            )
+            if not targets:
+                continue
+            if input(f"Restore {len(targets)} duplicate archive receipt(s) from .bak [y/N] > ").strip().lower() != "y":
+                continue
+            for rpath, data in targets:
+                try:
+                    restored = duplicates.undo_duplicate_resolution(audit, rpath)
+                    print(f"Restored {data['family']}/{data['sid']}: {', '.join(str(p) for p in restored)}")
+                except Exception as exc:
+                    print(f"Undo failed for {data['family']}/{data['sid']}: {exc}")
+            continue
+
+        keys = _pick_keys(action, payload)
+        if not keys:
+            continue
+        via, publish = "agent", False
+        if action == SEND:
+            chosen = _prompt_transport()
+            if chosen is None:
+                continue
+            via, publish = chosen
+        if input(f"Confirm {action} for {len(keys)} episode(s) [y/N] > ").strip().lower() != "y":
+            continue
+        cache = {}
+        try:
+            with story_config.lock(ensure_safe_directory(audit.state)):
+                if action == SEND:
+                    dest = repair_story.send(audit, [recs[k] for k in keys], via, publish=publish)
+                    print("Dispatched:", dest)
+                else:
+                    for key in keys:
+                        r = recs[key]
+                        try:
+                            if action == QUEUE:
+                                _, _, r["draft"] = state.stage(audit, r)
+                                r["phase"] = "Pending"
+                                state.save(audit, r)
+                                print(f"Queued {key} (Pending)")
+                            elif action == COLLECT:
+                                repair_story.collect(audit, r, cache)
+                                print(f"Collected {key} -> {r['phase']}")
+                            elif action == REQUEUE:
+                                state.requeue_qc_blocked(audit, r)
+                                print(f"Re-queued {key} -> Pending")
+                            elif action == RECOVER:
+                                state.recover_install(audit, r)
+                                print(f"Recovered {key} -> {r['phase']}")
+                            elif action == STOP:
+                                r["phase"] = "Pending"
+                                state.save(audit, r)
+                                print(f"Stopped {key} -> Pending")
+                            elif action == CHECK:
+                                state.verify(audit, r)
+                                if state._proofs(audit.config_path).get(r["proof_id"]) != r["proof"]:
+                                    raise ValueError("Proof missing from config")
+                                print(f"Verified proof OK: {key}")
+                            elif action == UNDO:
+                                state.undo(audit, r)
+                                print(f"Undone: {key}")
+                        except Exception as exc:
+                            print(f"{action} failed for {key}: {exc}")
+        except Exception as exc:
+            print(f"{action} failed:", exc)

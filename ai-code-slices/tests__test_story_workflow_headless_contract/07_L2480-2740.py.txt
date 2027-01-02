@@ -1,0 +1,261 @@
+class StoryPhase2WorkflowTests(unittest.TestCase):
+    def test_mixed_install_quarantine_retry_and_resolution(self) -> None:
+        with tempfile.TemporaryDirectory() as td:
+            tmp = Path(td)
+            helper = StoryWorkflowLifecycleAndRoutesTests()
+            cdn, tl, work, cfg, _db, _bundles = helper._setup_workspace(tmp)
+            docs = {
+                "1000001": _make_doc([(0, ["題名"]), (6, ["ヒヨリ", "おはよう"])]),
+                "1000002": _make_doc([(0, ["別の題名"]), (6, ["ヒヨリ", "おはよう"]),
+                                      (6, ["ヒヨリ", "ありがとう"]), (6, ["ヒヨリ", "さようなら"])]),
+            }
+            base = ["--cdn-root", str(cdn), "--translation-root", str(tl),
+                    "--work-dir", str(work), "--config", str(cfg), "--no-db", "--no-open"]
+            installed = []
+
+            def fake_install(sid, source, output, binding, addresses, restored, wrap, journal, occupied,
+                             *, run_id=None, report_movie=None):
+                output.mkdir(parents=True, exist_ok=True)
+                dest = output / ADV.filename(sid)
+                payload = ("installed-" + sid).encode()
+                dest.write_bytes(payload)
+                installed.append(sid)
+                story_worker.save(journal, {"sha": _sha256(payload), "file": dest.name,
+                                             "state": "installed", "sid": sid,
+                                             "source_sha": binding["sha"], "run": run_id})
+
+            with mock.patch("core.story_workflow.opened", helper._fake_opened_ctx(docs)), \
+                    mock.patch("core.story_apply.install", side_effect=fake_install):
+                self.assertEqual(story_workflow.main([
+                    "new", "--via", "agent", "--ids", "1000001,1000002", *base,
+                ]), 0)
+                (run,) = _run_ids(work)
+                record = story_worker.read(work / ".local" / f"{run}.json")
+                for sid, binding in record["bindings"].items():
+                    packet = story_worker.read(work / "jobs" / run / f"{sid}.packet")
+                    lines = list(packet["lines"])
+                    answer = {
+                        key: " ".join(story_worker.MASK.findall(packet["lines"][key]["text"]))
+                        + f" English line {i}"
+                        for i, key in enumerate(lines, 1)
+                    }
+                    if sid == "1000002":
+                        answer[lines[1]] = " ".join(story_worker.MASK.findall(
+                            packet["lines"][lines[1]]["text"])) + " @end"
+                    result = {"version": 4, "lines": answer}
+                    target = work / "exchange" / run / "results" / f"{binding['file']}.json"
+                    target.write_bytes(story_worker.encode(result))
+                self.assertEqual(story_workflow.main(["apply", "--run", run, *base]), 2)
+                self.assertEqual(installed, ["1000001"])
+                ledger = story_worker.read(work / ".local" / "isolation.json")
+                case = ledger["adv:1000002"]
+                self.assertEqual(case["state"], "open")
+                # Pure-masked label slot is auto-resolved host-side, so preserved count is len(lines) - 1.
+                self.assertEqual(len(case["preserved_lines"]), len(lines) - 1)
+                self.assertEqual(len(case["isolated_slots"]), 1)
+
+                self.assertEqual(story_workflow.main([
+                    "retry-isolated", "--ids", "1000002", "--via", "hybrid", "--batch-size", "1", *base,
+                ]), 0)
+                retries = [r for r in _run_ids(work) if r != run]
+                self.assertEqual(len(retries), 1)
+                retry = retries[0]
+                retry_record = story_worker.read(work / ".local" / f"{retry}.json")
+                binding = retry_record["bindings"]["1000002"]
+                self.assertEqual(set(retry_record["batches"]), {"b01"})
+                exchange = work / "exchange" / retry / "b01"
+                state = story_worker.read(exchange / "results" / f".ckpt_{binding['file']}.json")
+                self.assertEqual(len(state["t"]), len(case["preserved_lines"]))
+                self.assertEqual(len(state["hints"]), 1)
+                out = StringIO()
+                with redirect_stdout(out):
+                    story_worker.run_worker(exchange)
+                rows = [json.loads(line) for line in out.getvalue().splitlines()]
+                current = [row[0] for row in rows if row[0].isdigit()]
+                self.assertEqual(len(current), 1)
+                self.assertIn("hint", next(row[1] for row in rows if row[0] == current[0]))
+                self.assertEqual(len(next(row[1] for row in rows if row[0] == "prev")), 1)
+                retry_packet = story_worker.read(work / "jobs" / retry / f"{binding['file']}.packet")
+                retry_answer = {
+                    key: " ".join(story_worker.MASK.findall(value["text"])) + " Resolved line"
+                    for key, value in retry_packet["lines"].items()
+                }
+                (exchange / "results" / f"{binding['file']}.json").write_bytes(
+                    story_worker.encode({"version": 4, "lines": retry_answer}))
+                self.assertEqual(story_workflow.main(["apply", "--run", retry, *base]), 0)
+                ledger = story_worker.read(work / ".local" / "isolation.json")
+                self.assertEqual(ledger["adv:1000002"]["state"], "resolved")
+
+    def test_retry_parser_launcher_option_and_wrap_override_font_order(self) -> None:
+        lib = SimpleNamespace(isolations={"1000001": {}}, retry_isolated=mock.Mock(return_value=0))
+        with mock.patch.object(story_workflow, "choose", return_value="agent"):
+            story_workflow._menu(lib, False, {}, "6")
+        lib.retry_isolated.assert_called_once_with(via="agent", no_db=False)
+        with tempfile.TemporaryDirectory() as td:
+            from types import ModuleType
+            fake_image = SimpleNamespace(truetype=mock.Mock(return_value=SimpleNamespace(getlength=lambda s: len(s))))
+            fake_pil = ModuleType("PIL")
+            fake_pil.ImageFont = fake_image
+            with mock.patch.dict(sys.modules, {"PIL": fake_pil}), \
+                    mock.patch("core.story_apply.Path", return_value=SimpleNamespace(resolve=lambda: Path(td))), \
+                    mock.patch("core.word_wrap.wrap_text", return_value=SimpleNamespace(wrapped_text="wrapped")):
+                wrapped = story_apply.wrapper(True)
+                self.assertEqual(wrapped("text"), "wrapped")
+                first = Path(fake_image.truetype.call_args.args[0])
+                self.assertEqual(first, Path(td).parents[1] / "assets" / "fonts" / "Nunito-Bold.ttf")
+
+            cdn, tl, work = (Path(td) / name for name in ("cdn", "tl", "work"))
+            cdn.mkdir(); tl.mkdir()
+            cfg = Path(td) / "config.json"
+            cfg.write_text('{"story_workflow":{"word_wrap":false}}', encoding="utf-8")
+            overrides = {"cdn_root": str(cdn), "translation_root": str(tl), "work_dir": str(work)}
+            args = SimpleNamespace(word_wrap="on", no_db=False)
+            self.assertTrue(story_workflow._resolve(args, cfg, overrides, ADV)[2])
+            args.word_wrap = "off"
+            self.assertFalse(story_workflow._resolve(args, cfg, overrides, ADV)[2])
+
+    def test_check_line_and_glossary_v4_gasp_particle_and_ruby_rules(self) -> None:
+        from core.glossary_v4.masking import PROTECTED_SPAN_RE
+        from core.glossary_v4.worker import _protected_spans_match
+
+        for src, dst in (("[rub:]職業[/rub]", "[rub:]Class[/rub]"),
+                         ("参照 https://example.com/ミラ", "See https://example.com/ミラ")):
+            self.assertIsNone(story_worker.check_line(src, dst))
+            self.assertTrue(_protected_spans_match(PROTECTED_SPAN_RE, src, dst))
+        src, dst = "[rub:ジョブ]職業[/rub]", "[rub:]Class[/rub]"
+        self.assertEqual(story_worker.check_line(src, dst), "tags/variables")
+        self.assertFalse(_protected_spans_match(PROTECTED_SPAN_RE, src, dst))
+
+        # Pure gasp/pause and token+particle fragments must pass Gate-1.
+        self.assertIsNone(story_worker.check_line("……っ！", "...!"))
+        self.assertIsNone(story_worker.check_line("っ！！", "!!"))
+        self.assertIsNone(story_worker.check_line("{0}は、", "{0},"))
+        self.assertIsNone(story_worker.check_line("{0}が", "{0}"))
+
+        # Genuine empty truncations of meaningful JP must still fail.
+        self.assertEqual(story_worker.check_line("の？", "..."), "empty translation")
+        self.assertEqual(story_worker.check_line("こんにちは", "...!"), "empty translation")
+
+        # Translated ruby, consolidated emphasis dots, and ruby/token reordering must pass both gates.
+        self.assertIsNone(story_worker.check_line("[rub:ジョブ]職業[/rub]の特性", "The [rub:Job]Class[/rub]'s nature"))
+        self.assertTrue(_protected_spans_match(PROTECTED_SPAN_RE, "[rub:ジョブ]職業[/rub]の特性", "The [rub:Job]Class[/rub]'s nature"))
+        src_dots = "[rub:・]貴[/rub][rub:・]方[/rub][rub:・]を[/rub]"
+        dst_dots = "[rub:・]I believe in you.[/rub]"
+        self.assertIsNone(story_worker.check_line(src_dots, dst_dots))
+        self.assertTrue(_protected_spans_match(PROTECTED_SPAN_RE, src_dots, dst_dots))
+        src_swap = "[rub:あちら]『現実』[/rub]側の{0}"
+        dst_swap = "with {0} on [rub:over there]reality[/rub]"
+        self.assertIsNone(story_worker.check_line(src_swap, dst_swap))
+        self.assertTrue(_protected_spans_match(PROTECTED_SPAN_RE, src_swap, dst_swap))
+
+        # Dropped, invented, unbalanced, empty, or hallucinated JP ruby must fail.
+        self.assertEqual(story_worker.check_line("[rub:ジョブ]職業[/rub]", "Class"), "tags/variables")
+        self.assertFalse(_protected_spans_match(PROTECTED_SPAN_RE, "[rub:ジョブ]職業[/rub]", "Class"))
+        self.assertEqual(story_worker.check_line("職業", "[rub:Job]Class[/rub]"), "tags/variables")
+        self.assertFalse(_protected_spans_match(PROTECTED_SPAN_RE, "職業", "[rub:Job]Class[/rub]"))
+        self.assertEqual(story_worker.check_line("[rub:ジョブ]職業[/rub]", "[rub:謎]Class[/rub]"), "tags/variables")
+        self.assertEqual(story_worker.check_line("[rub:ジョブ]職業[/rub]", "[rub:Job]Class"), "tags/variables")
+
+    def test_api_collect_compares_both_replies_and_blocks_divergence(self):
+        from core import story_web
+
+        run = "20261230-aaaaaaaaaa"
+        prefix = f"Misora/{run}/0123456789"
+        lib = mock.Mock()
+        lib.current.return_value = {"exchange": prefix, "bindings": {"1000001": {}}}
+        with (mock.patch.object(story_web, "_select_transport", return_value=("api", "owner/repo")),
+              mock.patch.object(story_web, "GitHubBoard") as factory):
+            board = factory.return_value
+            board.head_sha.return_value = "a" * 40
+            board.worker_branch_refs.return_value = {"b01": "b" * 40}
+            board.list_tree_blobs.side_effect = lambda ref, _: {f"{prefix}/results/x.json": (ref, 99)}
+            board.read_blob.side_effect = lambda sha, _: story_worker.encode({"version": 4, "lines": {"1": sha}})
+            for status, want in (("behind", "main"), ("ahead", f"misora/{run}/b01"), ("diverged", None)):
+                board.request.return_value = {"status": status}
+                blocked = {}
+                hits = list(story_web._web_results(lib, run, {"x.json": "1000001"}, blocked=blocked))
+                self.assertEqual([h[2] for h in hits], [want] if want else [])
+                self.assertEqual(bool(blocked), want is None)
+
+    def test_remote_misora_prune_and_reset_all_integration(self) -> None:
+        from core import story_web
+        if not story_web.has_git_cli():
+            self.skipTest("git CLI not available")
+        with tempfile.TemporaryDirectory() as td:
+            root = Path(td)
+            remote = root / "remote.git"
+            work = root / "seed"
+            remote.mkdir()
+            work.mkdir()
+            env = {**os.environ, "GIT_TERMINAL_PROMPT": "0"}
+            def git(cwd, *args):
+                return subprocess.run(
+                    ["git", "-C", str(cwd), *args],
+                    check=True, capture_output=True, text=True, env=env,
+                ).stdout.strip()
+            git(remote, "init", "--bare", "--initial-branch=main")
+            git(work, "init", "--initial-branch=main")
+            git(work, "config", "user.name", "Test")
+            git(work, "config", "user.email", "test@local.invalid")
+            (work / "README.md").write_text("keep me\n", encoding="utf-8")
+            for rid in ("20261230-aaaaaaaaaa", "20261230-bbbbbbbbbb"):
+                p = work / "Misora" / rid / "0123456789" / "WORKER_RULES.md"
+                p.parent.mkdir(parents=True, exist_ok=True)
+                p.write_text(f"rules {rid}\n", encoding="utf-8")
+            git(work, "add", ".")
+            git(work, "commit", "-m", "seed")
+            git(work, "remote", "add", "origin", str(remote))
+            git(work, "push", "origin", "main")
+
+            found = story_web.list_remote_misora_runs("owner/repo", remote_url=str(remote))
+            self.assertEqual(found, ("20261230-aaaaaaaaaa", "20261230-bbbbbbbbbb"))
+
+            head, trees = story_web.inspect_remote_misora_runs("owner/repo", remote_url=str(remote))
+            self.assertEqual(head, git(work, "rev-parse", "HEAD"))
+            self.assertEqual(tuple(sorted(trees)), found)
+            sha1, removed1 = story_web.prune_remote_misora_runs(
+                "owner/repo", runs=("20261230-aaaaaaaaaa",), remote_url=str(remote),
+            )
+            self.assertTrue(sha1)
+            self.assertEqual(removed1, ("20261230-aaaaaaaaaa",))
+            self.assertEqual(
+                story_web.list_remote_misora_runs("owner/repo", remote_url=str(remote)),
+                ("20261230-bbbbbbbbbb",),
+            )
+
+            with self.assertRaisesRegex(ValueError, "Remote main changed"):
+                story_web.prune_remote_misora_runs(
+                    "owner/repo", runs=found[1:], remote_url=str(remote), expected_head_sha=head)
+            sha2, removed2 = story_web.prune_remote_misora_runs(
+                "owner/repo", all_runs=True, remote_url=str(remote),
+            )
+            self.assertTrue(sha2)
+            self.assertEqual(removed2, ("20261230-bbbbbbbbbb",))
+            self.assertEqual(story_web.list_remote_misora_runs("owner/repo", remote_url=str(remote)), ())
+            # Non-Misora files in the repository must remain completely untouched.
+            tree = git(remote, "ls-tree", "-r", "--name-only", "refs/heads/main").splitlines()
+            self.assertEqual(tree, ["README.md"])
+
+    def test_dashboard_stale_run_guard_and_query_url(self) -> None:
+        from core import story_dashboard
+        html = story_dashboard.render_unified([{
+            "run": "20261230-caef09a54e", "family": "ADV Story", "mode": "Hybrid",
+            "episodes": [], "batches": [], "complete": False,
+        }])
+        self.assertIn('id="staleBanner"', html)
+        self.assertIn("was reset or removed", html)
+        self.assertIn('new URLSearchParams(location.search).get("run")', html)
+
+        opened = []
+        with mock.patch.object(story_dashboard.webbrowser, "open", side_effect=lambda u: opened.append(u) or True):
+            ok = story_dashboard.open_dashboard(
+                Path("latest_dashboard.html"), enabled=True,
+                url="http://127.0.0.1:8765/", active_run="20261230-caef09a54e",
+            )
+        self.assertTrue(ok)
+        self.assertEqual(len(opened), 1)
+        self.assertIn("run=20261230-caef09a54e", opened[0])
+        self.assertIn("ts=", opened[0])
+
+if __name__ == "__main__":
+    unittest.main()

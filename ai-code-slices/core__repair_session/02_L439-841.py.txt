@@ -1,0 +1,403 @@
+    def _reload_journals(self, audit):
+        self.history = {}
+        self.journal_warnings = []
+        families, ids = self.selection.get("families"), self.selection.get("ids")
+        scope = self.selection.get("scope")
+        for r in state.records(audit.state, audit.resources, strict=False, warnings=self.journal_warnings):
+            if (
+                (not families or FAMILIES[r["family"]] in families)
+                and (ids is None or r["sid"] in ids)
+                and (not scope or Path(r["path"]).is_relative_to(scope))
+            ):
+                self.history[r["key"]] = r
+        self.duplicate_receipts = duplicates.list_duplicate_receipts(
+            audit.state, audit.resources, strict=False, warnings=self.journal_warnings
+        )
+
+    def refresh(self, audit, rows, *, views=None):
+        views_map = {_norm_path(k): v for k, v in views.items()} if views else None
+        self.entries = []
+
+        def inspect(row):
+            d = self._assess_row(audit, row, views_map)
+            return classify_triage_entry(row, d)
+
+        for entry in audit.parallel(
+            rows,
+            inspect,
+            summary=lambda e: e.row,
+            timeout_factory=lambda row, err: classify_triage_entry(row, Decision(row, reason=str(err))),
+        ):
+            self.entries.append(entry)
+            self.initial.setdefault(
+                entry.path, (entry.row.status, entry.decision.reason, entry.decision.evidence)
+            )
+        self.complete = not audit.cancelled
+        self._rebuild_indices(audit)
+        self.revision += 1
+        self.events.append((state.now(), "Scan", len(self.entries), self.complete))
+        self.render()
+
+    def refresh_metadata(self, audit):
+        """0-scan refresh for metadata-only actions (EXPORT, IMPORT, STOP, CHECK, SEND, REQUEUE)."""
+        self._reload_journals(audit)
+        # Re-classify entries whose preview state may have changed without re-opening bundles.
+        updated: list[TriageEntry] = []
+        for e in self.entries:
+            preview = self.previews.get(e.key)
+            if preview and not e.row.item.duplicate and e.decision.action in {"Review", "Independent"}:
+                d = assess_from_views(audit, e.row, review=preview.review)
+                if d.action in ("Translate", "Repair") and d.binding == preview.binding:
+                    d.reason = "Manual mapping preview · " + d.reason
+                    d.evidence["preview"] = preview.evidence["preview"]
+                    d.local = d.jp = None
+                    updated.append(classify_triage_entry(e.row, d))
+                    continue
+            updated.append(e)
+        self.entries = updated
+        self._rebuild_indices(audit)
+        self.revision += 1
+        self.render()
+
+    def refresh_sids(self, audit, family_sids: set[tuple[str, str]]):
+        """Targeted <1s refresh re-inspecting ONLY affected (family, sid) groups."""
+        if not family_sids:
+            self.refresh_metadata(audit)
+            return list(self.rows)
+        affected_keys = {f"{fam}/{sid}" for fam, sid in family_sids}
+        kept = [e for e in self.entries if e.key not in affected_keys]
+        by_fam: dict[str, set[str]] = defaultdict(set)
+        for fam, sid in family_sids:
+            by_fam[fam].add(sid)
+
+        new_entries: list[TriageEntry] = []
+        scope = self.selection.get("scope")
+        for fam_name, sids in by_fam.items():
+            triples = bundle_integrity.check_integrity_with_views(
+                audit, families=(FAMILIES[fam_name],), ids=sids, scope=scope
+            )
+            views_map = {_norm_path(row.item.path): (lv, jv) for row, lv, jv in triples}
+            for row, _lv, _jv in triples:
+                d = self._assess_row(audit, row, views_map)
+                entry = classify_triage_entry(row, d)
+                new_entries.append(entry)
+                self.initial.setdefault(
+                    entry.path, (row.status, d.reason, d.evidence)
+                )
+        self.entries = sorted((*kept, *new_entries), key=lambda e: str(e.row.item.relative).casefold())
+        self.complete = not audit.cancelled
+        self._rebuild_indices(audit)
+        self.revision += 1
+        self.events.append((state.now(), "Targeted Refresh", sorted(affected_keys), self.complete))
+        self.render()
+        return list(self.rows)
+
+    def _review(self, audit, key):
+        d = self.by_key.get(key)
+        digest = d.row.sha[:12] if d and d.row.sha else "unknown"
+        return story_config.checked(audit.state / "repair_reviews" / (key.replace("/", "-") + "-" + digest + ".json"))
+
+    def _review_exists(self, key) -> bool:
+        d = self.by_key.get(key)
+        if not d or not d.row.sha:
+            return False
+        path = self.state_dir / "repair_reviews" / (key.replace("/", "-") + "-" + d.row.sha[:12] + ".json")
+        return path.is_file()
+
+    def groups(self):
+        groups = {action: [] for action in ACTIONS}
+        if not self.complete:
+            return groups
+        for k, d in self.by_key.items():
+            if self.history.get(k, {}).get("phase") not in (None, "Undone", "Installed"):
+                continue
+            if "preview" in d.evidence:
+                groups[REBUILD].append(k)
+                if self._review_exists(k):
+                    groups[IMPORT].append(k)
+                continue
+            if d.action in LABELS:
+                groups[LABELS[d.action]].append(k)
+            if d.action in {"Review", "Independent"}:
+                if d.review:
+                    groups[EXPORT].append(k)
+                    if self._review_exists(k):
+                        groups[IMPORT].append(k)
+                if d.row.item.global_sha and not d.row.cdn_sha:
+                    groups[SYNC].append(k)
+        for k, r in self.history.items():
+            phase = r["phase"]
+            if phase != "Undone":
+                groups[UNDO].append(k)
+            for action in {
+                "Pending": (SEND,),
+                "Running": (COLLECT, STOP),
+                "Ready": (COLLECT,),
+                "Installing": (RECOVER,),
+                "QC Blocked": (REQUEUE,),
+                "Review": (REQUEUE,),
+                "Pending CDN Translation": (QUEUE,),
+                "Verified No Text": (CHECK,),
+            }.get(phase, ()):
+                groups[action].append(k)
+        return groups
+
+    def parts(self, key):
+        r = self.history.get(key)
+        if r and r["phase"] not in {"Undone", "Installed"}:
+            return repair_story.pending(r)
+        return self.by_key[key].parts if key in self.by_key else {}
+
+    def describe(self, action, keys):
+        total = counts({k: self.parts(k) for k in keys})
+        return f"{total}\n{IMPACT.get(action, action)}"
+
+    def target_paths_for_keys(self, keys) -> tuple[Path, ...]:
+        """Return all filesystem paths affected by keys (including detached repair records)."""
+        paths: list[Path] = []
+        seen: set[str] = set()
+        for key in keys:
+            candidates = []
+            if key in self.by_key:
+                candidates.append(self.by_key[key].row.item.path)
+            rec = self.history.get(key)
+            if rec and rec.get("path"):
+                candidates.append(Path(rec["path"]))
+            for p in candidates:
+                norm = _norm_path(p)
+                if norm not in seen:
+                    seen.add(norm)
+                    paths.append(p)
+        return tuple(paths)
+
+    def bucket_entries(self, bucket: str) -> list[TriageEntry]:
+        return [e for e in self.entries if e.bucket == bucket]
+
+    def actionable_count(self) -> int:
+        return sum(self.bucket_counts.get(b, 0) for b in ACTIONABLE_BUCKETS)
+
+    def render(self):
+        total_files = len(self.entries)
+        healthy_n = self.bucket_counts.get(BUCKET_HEALTHY, 0)
+        actionable_n = self.actionable_count()
+        dup_pairs_n = len(self.duplicate_groups)
+        groups = self.groups()
+        pending_n = len(groups[SEND])
+
+        summary_bits = [f"Scanned {total_files:,}", f"Healthy {healthy_n:,}", f"Actionable {actionable_n:,}"]
+        if dup_pairs_n:
+            summary_bits.append(f"Duplicate pairs {dup_pairs_n:,}")
+        if pending_n:
+            summary_bits.append(f"Pending dispatch {pending_n:,}")
+        if self.audio_unverified_count:
+            summary_bits.append(f"Audio info {self.audio_unverified_count:,}")
+        self.summary = " · ".join(summary_bits)
+
+        nonce = secrets.token_urlsafe(18)
+        csp = (
+            f"default-src 'none'; base-uri 'none'; form-action 'none'; "
+            f"style-src 'nonce-{nonce}'; script-src 'nonce-{nonce}'"
+        )
+
+        # Build filter pills
+        pill_html = [
+            f'<button type="button" class="pill active" data-filter="ACTIONABLE">Actionable ({actionable_n:,})</button>'
+        ]
+        for b in ACTIONABLE_BUCKETS:
+            cnt = self.bucket_counts.get(b, 0)
+            if not cnt:
+                continue
+            label = f"{BUCKET_LABELS[b]} ({dup_pairs_n:,} pairs)" if b == BUCKET_DUPLICATE_PAIR else f"{BUCKET_LABELS[b]} ({cnt:,})"
+            cls = "pill warn" if b in (BUCKET_NEEDS_REVIEW, BUCKET_DUPLICATE_PAIR) else "pill"
+            pill_html.append(f'<button type="button" class="{cls}" data-filter="{escape(b)}">{escape(label)}</button>')
+        pill_html.append(
+            f'<button type="button" class="pill ok" data-filter="HEALTHY">Healthy ({healthy_n:,})</button>'
+        )
+        if self.audio_unverified_count:
+            pill_html.append(
+                f'<span class="pill info">Audio banks absent locally: {self.audio_unverified_count:,} (info only)</span>'
+            )
+
+        # Render Actionable Cards (NO raw <pre> JSON dumps; paired cards for duplicates)
+        cards_html: list[str] = []
+        log_entries_html: list[str] = []
+        healthy_rows: list[list[str]] = []
+        healthy_log_rows: list[str] = []
+        anchors: dict[str, str] = {}
+
+        # 1. Duplicate Pairs rendered as side-by-side cards
+        for idx, grp in enumerate(self.duplicate_groups):
+            aid = f"dup-{idx}"
+            anchors[grp.key] = aid
+            box_html = []
+            for r in grp.rows:
+                rec_tag = " · Recommended keep" if (grp.recommended_keep and _norm_path(r.item.path) == _norm_path(grp.recommended_keep)) else ""
+                untr = sum(1 for f in getattr(r, "findings", ()) if getattr(f, "status", "") == "UNTRANSLATED_JP")
+                box_html.append(
+                    "<div class='pair-box'>"
+                    f"<div class='path'>{escape(str(r.item.relative))}</div>"
+                    f"<div><strong>{escape(r.provenance or 'Unknown')}</strong>{escape(rec_tag)}</div>"
+                    f"<div class='meta'>Size {r.size:,} B · SHA {escape(r.sha[:12] if r.sha else '—')} · Untranslated JP {untr}</div>"
+                    "</div>"
+                )
+            cards_html.append(
+                f'<article class="card" id="{aid}" data-bucket="{BUCKET_DUPLICATE_PAIR}" data-family="{escape(grp.family)}">'
+                f'<div class="card-head"><div><span class="badge dup">Duplicate Pair · {escape(grp.pattern)}</span> '
+                f'<strong>{escape(grp.key)}</strong></div>'
+                f'<a href="integrity_log.html#{aid}">Technical Log →</a></div>'
+                '<div class="verdict">PrincessRedirector loads only one file per ID — archive redundant copies to .bak to avoid shadowing.</div>'
+                f'<div class="pair-grid">{"".join(box_html)}</div></article>'
+            )
+            log_entries_html.append(
+                f'<details id="{aid}" open><summary>Duplicate Pair · {escape(grp.key)} ({escape(grp.pattern)})</summary>'
+                f'<a href="integrity_report.html#{aid}">← Summary</a>'
+                + _pre([{"path": str(r.item.path), "sha": r.sha, "size": r.size, "provenance": r.provenance, "status": r.status} for r in grp.rows])
+                + "</details>"
+            )
+
+        # 2. All non-duplicate entries ordered by bucket priority
+        bucket_rank = {b: i for i, b in enumerate(ALL_BUCKETS)}
+        non_dup = [e for e in self.entries if e.bucket != BUCKET_DUPLICATE_PAIR]
+        non_dup.sort(key=lambda e: (bucket_rank.get(e.bucket, 99), e.review_cause, e.key, e.path))
+
+        for idx, e in enumerate(non_dup):
+            row, d = e.row, e.decision
+            item = row.item
+            aid = f"f-{idx}"
+            anchors.setdefault(e.key, aid)
+            if e.bucket == BUCKET_HEALTHY:
+                healthy_rows.append([str(item.relative), item.family.name, item.sid, e.provenance, row.status])
+                healthy_log_rows.append(
+                    f"<tr><td>{escape(str(item.relative))}</td><td>{escape(e.provenance)}</td>"
+                    f"<td>{escape(row.status)}</td><td><code>{escape(row.sha[:12])}</code></td>"
+                    f"<td><code>{escape((row.cdn_sha or '—')[:12])}</code></td></tr>"
+                )
+                continue
+
+            badge_cls = (
+                "rev" if e.bucket == BUCKET_NEEDS_REVIEW else
+                "tl" if e.bucket in (BUCKET_JP_ONLY_GLOBAL, BUCKET_UNTRANSLATED_JP) else "fix"
+            )
+            badge_text = f"{BUCKET_LABELS[e.bucket]}" + (f" · {e.review_cause}" if e.review_cause else "")
+            sec = f" · Also: {', '.join(e.secondary_flags)}" if e.secondary_flags else ""
+            verdict = d.reason or row.reason or BUCKET_LABELS[e.bucket]
+            if len(verdict) > 320:
+                verdict = verdict[:317] + "..."
+            cards_html.append(
+                f'<article class="card" id="{aid}" data-bucket="{escape(e.bucket)}" data-family="{escape(item.family.name)}">'
+                f'<div class="card-head"><div><span class="badge {badge_cls}">{escape(badge_text)}</span> '
+                f'<strong>{escape(e.key)}</strong> <span class="meta">{escape(e.provenance)}{escape(sec)}</span></div>'
+                f'<a href="integrity_log.html#{aid}">Technical Log →</a></div>'
+                f'<div class="path">{escape(str(item.relative))}</div>'
+                f'<div class="verdict">{escape(verdict)}</div>'
+                f'{_compact_metrics_table(d.evidence)}</article>'
+            )
+            tech = dict(
+                path=e.path,
+                bucket=e.bucket,
+                review_cause=e.review_cause,
+                provenance=e.provenance,
+                status=row.status,
+                action=d.action,
+                TruthVersion=getattr(item.source, "version", None),
+                manifest=getattr(item.source, "signature", None),
+                sha_installed=row.sha,
+                sha_global=item.global_sha or None,
+                sha_jp=row.cdn_sha,
+                cdn_warning=row.cdn_warning,
+                audio_unverified=row.audio_unverified,
+                secondary_flags=e.secondary_flags,
+                base=d.base,
+                outside=d.outside,
+                remaining_parts=len(self.parts(e.key)),
+                phase=self.history.get(e.key, {}).get("phase"),
+                evidence=d.evidence,
+                reason=d.reason,
+            )
+            log_entries_html.append(
+                f'<details id="{aid}"><summary>{escape(badge_text)} · {escape(e.key)} · {escape(row.status)}</summary>'
+                f'<a href="integrity_report.html#{aid}">← Summary</a>'
+                + _pre(tech)
+                + "</details>"
+            )
+
+        actionable_body = (
+            "".join(cards_html)
+            if cards_html
+            else '<div class="empty">All installed bundles are healthy. No repairs needed.</div>'
+        )
+
+        # History & Active Repair Jobs section
+        history_cards = []
+        for k, r in sorted(self.history.items()):
+            rem = len(repair_story.pending(r))
+            history_cards.append(
+                f"<tr><td>{escape(k)}</td><td><strong>{escape(r['phase'])}</strong></td>"
+                f"<td>{escape(r.get('action', ''))}</td><td>{rem}</td>"
+                f"<td>{escape(r.get('updated', r.get('created', '')))}</td></tr>"
+            )
+        history_html = (
+            "<section class='card'><h2>Repair Jobs & History</h2>"
+            "<table class='healthy'><thead><tr><th>Episode</th><th>Phase</th><th>Action</th><th>Pending Segments</th><th>Updated</th></tr></thead>"
+            "<tbody>" + "".join(history_cards) + "</tbody></table></section>"
+            if history_cards else ""
+        )
+
+        fam_options = "".join(f'<option value="{escape(f)}">{escape(f.upper())}</option>' for f in sorted(FAMILIES))
+        report_html = (
+            "<!doctype html><html lang='en'><head><meta charset='utf-8'>"
+            "<meta name='viewport' content='width=device-width, initial-scale=1'>"
+            f"<meta http-equiv='Content-Security-Policy' content=\"{csp}\">"
+            f"<title>Misora Installation Integrity</title><style nonce='{nonce}'>{_REPORT_CSS}</style></head><body>"
+            "<div class='wrap'><header class='top'>"
+            "<h1>Misora Installation Integrity</h1>"
+            f"<p class='meta'>{escape(self.name)} · {RULES} · rev #{self.revision} · {escape(state.now())} · "
+            f"{'Complete scan' if self.complete else 'Interrupted scan'} · "
+            f"<a href='integrity_log.html'>Open Technical Log →</a></p>"
+            f"<div class='path'>{escape(str(self.root))}</div>"
+            f"<div class='kpis'>{''.join(pill_html)}</div>"
+            "<div class='toolbar'>"
+            "<input id='q' type='search' placeholder='Filter by episode ID, path, provenance, or reason…'>"
+            f"<select id='family'><option value=''>All families</option>{fam_options}</select>"
+            "</div></header>"
+            f"<main id='actionable-pane'>{actionable_body}{history_html}</main>"
+            "<section id='healthy-pane' hidden>"
+            "<div class='pager'><button type='button' id='h-prev'>‹ Prev</button>"
+            "<span id='healthy-meta' class='meta'></span>"
+            "<button type='button' id='h-next'>Next ›</button></div>"
+            "<table class='healthy'><thead><tr><th>Relative Path</th><th>Episode</th><th>Provenance</th><th>Status</th></tr></thead>"
+            "<tbody id='healthy-body'></tbody></table></section>"
+            f"<script id='healthy-data' type='application/json' nonce='{nonce}'>{_json_script_payload(healthy_rows)}</script>"
+            f"<script nonce='{nonce}'>{_REPORT_JS}</script></div></body></html>"
+        )
+
+        timeline_html = "".join(
+            f"<div class='card'><div class='meta'>{escape(str(ev[0]))} · <strong>{escape(str(ev[1]))}</strong></div>"
+            f"{_pre(ev[2:])}</div>"
+            for ev in self.events
+        )
+        healthy_log_section = (
+            "<details><summary>Healthy File Digests (" + f"{len(healthy_log_rows):,}" + ")</summary>"
+            "<table class='healthy'><thead><tr><th>Path</th><th>Provenance</th><th>Status</th><th>Installed SHA</th><th>JP SHA</th></tr></thead>"
+            "<tbody>" + "".join(healthy_log_rows) + "</tbody></table></details>"
+            if healthy_log_rows else ""
+        )
+        log_html = (
+            "<!doctype html><html lang='en'><head><meta charset='utf-8'>"
+            "<meta name='viewport' content='width=device-width, initial-scale=1'>"
+            f"<meta http-equiv='Content-Security-Policy' content=\"{csp}\">"
+            f"<title>Misora Technical Integrity Log</title><style nonce='{nonce}'>{_REPORT_CSS}</style></head><body>"
+            "<div class='wrap'><header class='top'>"
+            "<h1>Misora Technical Integrity Log</h1>"
+            f"<p class='meta'>{escape(self.name)} · {RULES} · rev #{self.revision} · {escape(state.now())} · "
+            "<a href='integrity_report.html'>← Back to Integrity Report</a></p>"
+            f"<div class='path'>{escape(str(self.root))}</div>"
+            f"<p>{escape(self.summary)}</p></header>"
+            f"<h2>Action Timeline</h2>{timeline_html}"
+            f"<h2>Non-Healthy Technical Evidence ({len(log_entries_html):,})</h2>{''.join(log_entries_html)}"
+            f"{history_html}{healthy_log_section}</div></body></html>"
+        )
+
+        write_bytes_atomic(story_config.checked(self.log), log_html.encode("utf-8"))
+        write_bytes_atomic(story_config.checked(self.report), report_html.encode("utf-8"))
+

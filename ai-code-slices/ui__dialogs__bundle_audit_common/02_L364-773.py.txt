@@ -1,0 +1,410 @@
+    def show(self, scope=None):
+        self.window.deiconify()
+        self.window.lift()
+        self.window.focus_set()
+        if self.job:
+            if scope:
+                messagebox.showinfo(self.title, "Wait for this job to finish before switching scopes.",
+                                    parent=self.window)
+            return
+        if scope:
+            mode, self.folder, family, self.linked_file = scope
+            self.mode.configure(values=host.SCOPES + ((host.LINKED_FILE,) if self.linked_file else ()))
+            self.mode.set(mode)
+            self.family.set(family)
+            self._scope_changed()
+        elif not self.rows:
+            self._scope_changed()
+
+    def _browse(self):
+        folder = filedialog.askdirectory(parent=self.window, mustexist=True)
+        if folder:
+            self.folder = folder
+            self.mode.set(host.SCOPES[2])
+            self._scope_changed()
+
+    def _scope_changed(self):
+        self.invalidate("Scan reads saved files on disk. Unsaved edits are excluded.")
+        self._resolve()
+
+    def _resolve(self):
+        try:
+            self.selection = host.selection(self.app, self.mode.get(), self.folder, self.linked_file)
+        except (OSError, ValueError, RuntimeError, config.StoryError) as exc:
+            self.selection = None
+            self.location.configure(text=str(exc))
+        else:
+            s = self.selection
+            note = ("Read-only folder · cache off" if not s.installed else
+                    "Offline · no CDN configured" if not s.paths.cdn_root else
+                    "Local CDN · Kyouka unset" if not s.paths.kyouka_root else "CDN configured")
+            self.location.configure(text=f"{note}   ·   {s.scope}")
+        if not self.selection or not self.selection.sync_available:
+            self.sync.set(False)
+        self._controls()
+        return self.selection
+
+    def _cross(self):
+        mode, linked = self.mode.get(), None
+        if mode in (host.SCOPES[1], host.LINKED_FILE) and self.selection:
+            mode, linked = host.LINKED_FILE, self.selection.scope
+        elif mode == host.LINKED_FILE:
+            mode = host.SCOPES[1]
+        host.open_dialog(self.app, inspect=not self.inspector,
+                         scope=(mode, self.folder, self.family.get(), linked))
+
+    def invalidate(self, message, *, rename=None):
+        self.repair_session = None
+        self.rows = ()
+        self.backup_map.clear()
+        self.filter.configure(values=self.filters)
+        self.filter.set(self.filters[0])
+        self._filter()
+        self.status.configure(text=message)
+        if rename and self.linked_file == rename[0]:
+            self.linked_file = rename[-1]
+            self._resolve()
+
+    def _filter(self):
+        option = self.filter.get()
+        session = getattr(self, "repair_session", None)
+        if not self.inspector and session is not None:
+            import os as _os
+            by_path = session.by_path
+
+            def _bucket_of(r):
+                entry = by_path.get(_os.path.normcase(_os.path.abspath(str(r.item.path))))
+                return entry.bucket if entry is not None else ""
+
+            if option == "All":
+                self.filtered = tuple(self.rows)
+            elif option == "Actionable":
+                self.filtered = tuple(r for r in self.rows if _bucket_of(r) != "HEALTHY")
+            elif option == "Auto-Wrap":
+                self.filtered = tuple(r for r in self.rows if _bucket_of(r) == "AUTO_WRAP")
+            elif option == "Duplicates":
+                self.filtered = tuple(r for r in self.rows if _bucket_of(r) == "DUPLICATE_PAIR")
+            elif option == "Translation Queue":
+                self.filtered = tuple(
+                    r for r in self.rows if _bucket_of(r) in ("JP_ONLY_GLOBAL", "UNTRANSLATED_JP")
+                )
+            elif option == "Manual Review":
+                self.filtered = tuple(r for r in self.rows if _bucket_of(r) == "NEEDS_REVIEW")
+            elif option == "Healthy":
+                self.filtered = tuple(r for r in self.rows if _bucket_of(r) == "HEALTHY")
+            elif option == "AUDIO_UNVERIFIED":
+                self.filtered = tuple(r for r in self.rows if r.audio_unverified)
+            else:
+                self.filtered = tuple(r for r in self.rows if r.status == option)
+        else:
+            self.filtered = tuple(
+                r for r in self.rows if
+                option == "All"
+                or (option in ("Problems only", "Actionable") and r.status not in INFORMATIONAL)
+                or (option == "Auto-Wrap" and getattr(r, "can_revert_wrap", False))
+                or (option == "Duplicates" and r.item.duplicate)
+                or (option == "AUDIO_UNVERIFIED" and r.audio_unverified)
+                or (option in ("Clean", "Healthy") and r.status in INFORMATIONAL)
+                or (option == "Cached" and r.status == "CLEAN_CACHED")
+                or r.status == option
+            )
+        if not self.inspector:
+            installed = self.selection and self.selection.installed
+            self.repair_count = sum(r.can_repair for r in self.rows) if installed else 0
+            self.buttons["repair"].configure(text=f"Container Repair ({self.repair_count})")
+            dup_pairs = len(session.duplicate_groups) if session is not None else 0
+            if "resolve_duplicates" in self.buttons:
+                self.buttons["resolve_duplicates"].configure(
+                    text=f"Resolve Duplicates ({dup_pairs})…" if dup_pairs else "Resolve Duplicates…"
+                )
+        summary = self.counts(self.rows)
+        self.summary.configure(text=summary if self.rows else "No results")
+        self.page = 0
+        self._page(0)
+
+    def _page(self, delta):
+        pages = max(1, (len(self.filtered) + PAGE - 1) // PAGE)
+        self.page = max(0, min(self.page + delta, pages - 1))
+        self.page_label.configure(text=f"{self.page+1}/{pages}")
+        self.tree.delete(*self.tree.get_children())
+        start = self.page * PAGE
+        for i, row in enumerate(self.filtered[start:start + PAGE], start):
+            tag = ("cached" if row.status == "CLEAN_CACHED" else "ok" if row.status in INFORMATIONAL
+                   else "err" if row.status in self.errors else "warn")
+            self.tree.insert("", "end", iid=str(i), values=self.values(row), tags=(tag,))
+        if self.filtered:
+            self.tree.selection_set(str(start))
+            self.tree.focus(str(start))
+            self.tree.see(str(start))
+        self._selected()
+
+    def _selected_rows(self):
+        return tuple(self.filtered[int(k)] for k in self.tree.selection())
+
+    def _row(self):
+        selected = self._selected_rows()
+        return selected[0] if len(selected) == 1 else None
+
+    def _selected(self):
+        selected = self._selected_rows()
+        lines = []
+        labels = []
+        if len(selected) > 1:
+            eligible = [
+                r for r in selected
+                if "revert_wrap" in self.allowed(r) and r.sha and not r.item.duplicate
+            ]
+            lines.append(f"{len(selected):,} bundles selected   ·   {len(eligible):,} eligible for Revert Auto-Wrap")
+            if eligible:
+                w = sum(getattr(r, "wrapped_slots", 0) for r in eligible)
+                c = sum(getattr(r, "continuation_boxes", 0) for r in eligible)
+                o = sum(getattr(r, "overflow_boxes", 0) for r in eligible)
+                il = sum(getattr(r, "illegal_break_slots", 0) for r in eligible)
+                lines.append(f"Wrapped slots: {w}   ·   PA-04 splits: {c}   ·   >3L boxes: {o}   ·   Illegal breaks: {il}")
+                lines.append(f"Boxes missing spaces: {sum(getattr(r, 'glued_multiseg_boxes', 0) for r in eligible)}")
+            for r in selected[:12]:
+                lines.append(f"  {r.item.relative}   [{r.status}]")
+            if len(selected) > 12:
+                lines.append(f"  … and {len(selected) - 12:,} more")
+        elif len(selected) == 1:
+            row = selected[0]
+            item = row.item
+            lines = [str(item.path), f"{item.family.name.upper()}   ·   {item.sid}   ·   {row.status}",
+                     row.reason, f"Installed SHA-256   {row.sha or 'Unavailable'}"]
+            if item.source:
+                lines.append(f"CDN   {item.source.path}   ·   TruthVersion {item.source.version or 'unknown'}")
+            if row.cdn_sha:
+                lines.append(f"Pristine SHA-256   {row.cdn_sha}")
+            lines.extend(self.details(row))
+            for i, backup in enumerate(self._backups(row), 1):
+                label = _backup_label(i, backup)
+                labels.append(label)
+                remaining = "" if backup.remaining is None else f" · {backup.remaining} issues remaining"
+                lines.append(f"Verified backup {label} · {backup.size:,} bytes{remaining}\n{backup.path}")
+        self.backups.configure(values=labels)
+        self.backups.set(labels[0] if labels else "No verified backup")
+        self.detail.configure(state="normal")
+        self.detail.delete("1.0", "end")
+        self.detail.insert("1.0", "\n".join(s for s in lines if s))
+        self.detail.configure(state="disabled")
+        self.detail.yview_moveto(0)
+        self._controls()
+
+    def _backups(self, row):
+        return self.backup_map.get(row.item.path, ()) if self.inspector else row.backups
+
+    def _controls(self):
+        busy = bool(self.job)
+        s = self.selection
+        selected = self._selected_rows()
+        row = selected[0] if len(selected) == 1 else None
+        if len(selected) > 1:
+            allowed = set()
+            if s and s.installed and any(
+                "revert_wrap" in self.allowed(r) and r.sha and not r.item.duplicate
+                for r in selected
+            ):
+                allowed.add("revert_wrap")
+        else:
+            allowed = self.allowed(row) if row and s else set()
+            if not s or not s.installed or not row or not row.sha or row.item.duplicate:
+                allowed.difference_update(ACTIONS)
+            if row and s and s.installed and row.sha and not row.item.duplicate and not row.item.misnamed:
+                if not row.protected and self._backups(row):
+                    allowed.add("restore")
+            if row and s and s.installed and not self.inspector and regional_merge.can_compare(row):
+                allowed.add("compare")
+            if row and s and s.installed and row.sha and row.item.global_sha and not row.item.misnamed:
+                if regional_merge.PREVIEW_ENABLED and regional_merge.can_compare(row):
+                    allowed.add("merge")
+                if regional_merge.INSTALL_ENABLED and not row.item.duplicate:
+                    allowed.add("undo_merge")
+        if not self.inspector:
+            if not self.rows:
+                hint = "Scan installed bundles to find repairable files."
+            elif not s or not s.installed:
+                hint = "External folders are read-only."
+            elif not self.repair_count:
+                hint = integrity.NO_AUTO_REPAIR
+            elif "repair" in allowed:
+                hint = "Repair only the selected container. Keep the aligned script."
+            else:
+                hint = "Select one REPAIRABLE result to repair it."
+            self.repair_hint.configure(text=hint)
+        if s and s.installed and getattr(self, "repair_session", None):
+            allowed.add("global_repair")
+            allowed.add("open_report")
+            if self.repair_session.duplicate_groups:
+                allowed.add("resolve_duplicates")
+        if s and s.installed and any(getattr(r, "can_revert_wrap", False) for r in self.rows):
+            allowed.add("revert_wrap_all")
+        for k in ("close", "browse", "cross"):
+            allowed.add(k)
+        if s and s.installed:
+            allowed.add("clear")
+        if self.page:
+            allowed.add("prev")
+        if (self.page + 1) * PAGE < len(self.filtered):
+            allowed.add("next")
+        cancellable_job = (
+            self.job in ("scan", "preview", "compare", "merge", "export_merge", "revert_wrap_all")
+            or (self.job == "revert_wrap" and isinstance(self.pending, tuple))
+        )
+        if busy:
+            allowed = {"close"}
+        if self.job is None or cancellable_job:
+            allowed.add("scan")
+        for key, button in self.buttons.items():
+            button.configure(state="normal" if key in allowed else "disabled")
+        self.buttons["scan"].configure(text="Cancel" if cancellable_job else
+                                       "Re-scan" if self.rows else "Scan")
+        for combo in (self.mode, self.family, self.filter):
+            combo.configure(state="disabled" if busy else "readonly")
+        self.backups.configure(state="readonly" if "restore" in allowed else "disabled")
+        self.sync_button.configure(state="normal" if not busy and s and s.sync_available else "disabled")
+        if self.inspector:
+            self.deep_button.configure(state="disabled" if busy else "normal")
+
+    def _open(self):
+        row = self._row()
+        if row and not self.job and "open" in self.allowed(row):
+            findings = getattr(row, "findings", ())
+            host.open_bundle_and_jump(self.app, row.item.path, target=findings[0] if findings else None,
+                                      sha=row.sha)
+
+    def _scan_or_cancel(self):
+        if self.job:
+            self.cancel.set()
+            self.status.configure(text="Cancelling after the current operation…")
+            return
+        if any(d.job for d in host.dialogs(self.app)):
+            self.status.configure(text="Another bundle tool is busy. Wait for it to finish.")
+            return
+        self.invalidate("Choose an installed location or browse a folder.")
+        if self._resolve():
+            self._start("scan", option=(self.inspector, self.family.get(), self.sync.get(), self.deep.get()))
+
+    def _clear(self):
+        if not self.selection or not self.selection.installed:
+            return
+        answer = messagebox.askyesnocancel("Clear proven cache",
+            f"Clear verified bundles for {self.selection.paths.work_dir}?\n\n"
+            "Yes — Also clear pristine empty-slot proofs.\n"
+            "No — Keep pristine proofs.\nCancel — Keep both caches.", parent=self.window)
+        if answer is not None:
+            self._start("clear", option=answer)
+
+    def _open_html_report(self):
+        session = getattr(self, "repair_session", None)
+        if not session:
+            return
+        warning = session.open(session.report)
+        if warning:
+            messagebox.showwarning("Open HTML Report", warning, parent=self.window)
+
+    def _style_child_modal(self, dialog, *listboxes):
+        t = self.app.theme
+        self.app._apply_windows_title_bar_theme(dialog)
+        dialog.configure(bg=t["bg_dark"])
+        bg = t["bg_editor"]
+        fg = _ensure_wcag_fg(t["fg_text"], bg, min_ratio=4.5)
+        sel_bg = t["misora_pink"]
+        sel_fg = _ensure_wcag_fg(t["fg_text"], sel_bg, min_ratio=4.5)
+        for lb in listboxes:
+            lb.configure(bg=bg, fg=fg, selectbackground=sel_bg, selectforeground=sel_fg,
+                         highlightthickness=1, highlightbackground=t["border"], relief="flat")
+
+    def _resolve_duplicates(self):
+        from core import repair_duplicates as dups
+
+        session = getattr(self, "repair_session", None)
+        if not session or not session.duplicate_groups or self.job:
+            return
+        groups = session.duplicate_groups
+        dialog = tk.Toplevel(self.window)
+        dialog.title(f"Resolve Duplicate Episodes ({len(groups)} pair(s))")
+        apply_window_icon(dialog)
+        dialog.transient(self.window)
+        dialog.protocol("WM_DELETE_WINDOW", dialog.destroy)
+        dialog.bind("<Escape>", lambda _e: dialog.destroy())
+
+        body = ttk.Frame(dialog, padding=14)
+        body.pack(fill="both", expand=True)
+        ttk.Label(
+            body,
+            text=(
+                f"{len(groups)} duplicate episode group(s) detected. "
+                "PrincessRedirector loads only one file per ID — archive redundant copies to .bak (undoable)."
+            ),
+            wraplength=640,
+        ).pack(anchor="w", pady=(0, 8))
+
+        listbox = tk.Listbox(body, selectmode="extended", exportselection=False, height=12, width=82)
+        scroll = ttk.Scrollbar(body, command=listbox.yview)
+        listbox.configure(yscrollcommand=scroll.set)
+        frame = ttk.Frame(body)
+        frame.pack(fill="both", expand=True)
+        listbox.pack(in_=frame, side="left", fill="both", expand=True)
+        scroll.pack(in_=frame, side="right", fill="y")
+
+        for grp in groups:
+            paths_str = "  vs  ".join(str(r.item.relative) for r in grp.rows)
+            rec = " [Rec: Auto/Misora]" if (
+                grp.pattern == dups.PATTERN_AUTO_MISORA_VS_LEGACY_GLOBAL and grp.recommended_keep
+            ) else ""
+            listbox.insert("end", f"{grp.key}  [{grp.pattern}]{rec}  —  {paths_str}")
+
+        choice_var = tk.StringVar(master=dialog, value="auto")
+        mode_frame = ttk.Frame(body)
+        mode_frame.pack(fill="x", pady=8)
+        ttk.Radiobutton(
+            mode_frame, text="Keep Auto/Misora (or canonical for Byte-Identical)", variable=choice_var, value="auto"
+        ).pack(side="left", padx=(0, 12))
+        ttk.Radiobutton(
+            mode_frame, text="Keep Legacy_Global (for Auto/Misora vs Legacy_Global)", variable=choice_var, value="legacy"
+        ).pack(side="left")
+
+        bottom = ttk.Frame(body)
+        bottom.pack(fill="x")
+
+        def select_all():
+            listbox.selection_set(0, "end")
+
+        def apply_dups():
+            idxs = listbox.curselection()
+            if not idxs:
+                return
+            mode = choice_var.get()
+            plan = []
+            skipped = 0
+            for i in idxs:
+                grp = groups[i]
+                if grp.pattern == dups.PATTERN_BYTE_IDENTICAL and grp.recommended_keep:
+                    plan.append((grp, grp.recommended_keep))
+                elif grp.pattern == dups.PATTERN_AUTO_MISORA_VS_LEGACY_GLOBAL:
+                    keep = grp.auto_misora_row.item.path if mode == "auto" else grp.legacy_global_row.item.path
+                    plan.append((grp, keep))
+                else:
+                    skipped += 1
+            if not plan:
+                messagebox.showinfo(
+                    "Resolve Duplicates",
+                    "Selected duplicate group(s) are ambiguous and require pair-by-pair review in CLI Option 7.",
+                    parent=dialog,
+                )
+                return
+            note = f"Resolve {len(plan)} duplicate pair(s) by archiving redundant copies to .bak (with Undo receipt)?"
+            if skipped:
+                note += f"\n\n{skipped} ambiguous group(s) will be skipped."
+            if not messagebox.askyesno("Resolve Duplicates", note, parent=dialog, default="no"):
+                return
+            target_paths = tuple(r.item.path for grp, _kp in plan for r in grp.rows)
+            dialog.destroy()
+            self._start("resolve_duplicates", target_paths, (session, tuple(plan)))
+
+        ttk.Button(bottom, text="Select All", command=select_all).pack(side="left")
+        ttk.Button(bottom, text="Archive Redundant Copies…", command=apply_dups).pack(side="right")
+        ttk.Button(bottom, text="Close", command=dialog.destroy).pack(side="right", padx=6)
+        self._style_child_modal(dialog, listbox)
+        acquire_modal(dialog)
+

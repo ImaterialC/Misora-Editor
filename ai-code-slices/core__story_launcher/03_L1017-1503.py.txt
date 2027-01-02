@@ -1,0 +1,487 @@
+def _active_run_summary_line(lib, record) -> str:
+    run = record["run"]
+    rows = episodes(lib, run)
+    counts = Counter(r["status"] for r in rows)
+    total = len(rows)
+    via = record.get("via", "queued")
+    gh_state = record.get("web_publish_state")
+    if via == "hybrid":
+        if gh_state == "published":
+            mode_tag = "hybrid · GitHub live"
+        elif gh_state == "partial":
+            mode_tag = "hybrid · GitHub partial"
+        else:
+            mode_tag = "hybrid · local only"
+    else:
+        mode_tag = via
+    parts = [f"{counts['Installed']}/{total} installed"]
+    if counts["Ready"]:
+        parts.append(f"{counts['Ready']} READY")
+    translating = [r for r in rows if r["status"] == "Translating"]
+    if translating:
+        sample = translating[0]
+        parts.append(f"{len(translating)} translating ({sample['id']}: {sample['reason']})")
+    if counts["Pending"]:
+        parts.append(f"{counts['Pending']} pending")
+    if counts["Isolated"]:
+        parts.append(f"{counts['Isolated']} iso")
+    if counts["Held"]:
+        parts.append(f"{counts['Held']} held")
+    return f"  • {_TYPES[lib.family.name]:<7} {run} [{mode_tag}]  " + " · ".join(parts)
+
+
+def _inbox_zip_count(work_dir: Path | None) -> int:
+    if not work_dir:
+        return 0
+    try:
+        inbox = work_dir / "inbox"
+        if inbox.is_dir():
+            return sum(1 for p in inbox.glob("*.zip") if p.is_file())
+    except OSError:
+        pass
+    return 0
+
+
+def _show_runs(libraries, *, paths=None, sources=None, no_db=False, config_path=None, health=None, warnings=()):
+    base_paths = paths or libraries[0].paths
+    src_map = sources or {}
+    health_map = health or {}
+    ver = _app_version()
+    title = f"MISORA STORY v{ver} - Main Menu" if ver else "MISORA STORY - Main Menu"
+    print("\n" + "=" * 66)
+    print(f"  {title}")
+    print(f"  {_ALL_TYPES}")
+    print("=" * 66)
+
+    def _path_row(label, key, value, *, fallback_status=""):
+        src = src_map.get(key, "")
+        src_tag = f"[{src}]" if src else ""
+        h = health_map.get(key)
+        badge = h.badge() if h is not None else (f"[{fallback_status}]" if fallback_status else "")
+        text = str(value) if value else "- (not configured)"
+        print(f"  {label:<12} {src_tag:<9} {text}  {badge}".rstrip())
+
+    print("  Workspace & Paths")
+    _path_row("CDN root", "cdn_root", base_paths.cdn_root)
+    _path_row("TL project", "translation_root", base_paths.translation_root)
+    if base_paths.translation_root:
+        out_dir = base_paths.translation_root / _RESOURCES / base_paths.output_subdir
+        gloss_dir = base_paths.translation_root / "docs" / "glossary"
+        print(f"    Output     [fixed]   {out_dir}")
+        g_health = health_map.get("glossary")
+        g_badge = g_health.badge() if g_health is not None else ""
+        print(f"    Glossary   [auto]    {gloss_dir}  {g_badge}".rstrip())
+    _path_row("Work dir", "work_dir", base_paths.work_dir)
+    # UX-13: Honest Master DB status — never falsely say "--no-db" when user never passed it.
+    db_src = src_map.get("master_db", "")
+    if no_db:
+        if db_src == "cli":
+            print(f"  {'Master DB':<12} {'[cli]':<9} - (disabled via --no-db)")
+        elif src_map.get("no_db") == "saved":
+            print(f"  {'Master DB':<12} {'[saved]':<9} - (disabled in Settings)")
+        elif not base_paths.master_db:
+            print(f"  {'Master DB':<12} {'[auto]':<9} - (not found · optional)")
+        else:
+            print(f"  {'Master DB':<12} {'[off]':<9} - (disabled)")
+    else:
+        _path_row("Master DB", "master_db", base_paths.master_db)
+    _path_row("Kyouka", "kyouka_root", base_paths.kyouka_root)
+    # BUG-05: Display primary GitHub board repo (`web_repo`) honestly instead of `web_repo_dir [unset]`.
+    _path_row("Web board", "web_repo", base_paths.web_repo)
+    if base_paths.web_repo_dir:
+        _path_row("Web git", "web_repo_dir", base_paths.web_repo_dir)
+    if config_path is not None:
+        print(f"  {'Config':<12} {'[active]':<9} {config_path}")
+
+    print(_RULE)
+    print("  Metadata & Inventory")
+    if len(libraries) != len(_TYPES):
+        print("  Available only:", ", ".join(_TYPES[lib.family.name] for lib in libraries))
+    print(f"  TruthVersion  {_format_truth_versions(libraries)}")
+    print(f"  {'Type':<8} {'Listed':>6} {'Local':>6} {'NoCDN':>5} {'Inst':>6} {'Ready':>5} "
+          f"{'Activ':>5} {'Hld/I':>5} {'New':>4} {'Chg':>4} {'Bklg':>5}")
+    totals = Counter()
+    for lib in libraries:
+        g = _targets(lib)
+        listed = len(lib.manifest)
+        local = len(lib.available)
+        inst = len(lib.installed)
+        ready = sum(1 for s in lib.busy.values() if s == "received")
+        active_q = sum(1 for s in lib.busy.values() if s == "queued")
+        # BUG-12: Deduplicate Hld/I via SID set union (avoid double-counting isolated SIDs).
+        held_iso_sids = {
+            sid for sid, st in lib.busy.items()
+            if st in ("held", "Isolated", "invalid result") or st in _RECEIPT_ALERTS
+        } | set(lib.isolations.keys())
+        held_iso = len(held_iso_sids)
+        no_cdn = sum(1 for sid in lib.manifest if lib.status(sid) == "downloading")
+        row = {
+            "listed": listed, "local": local, "no_cdn": no_cdn, "inst": inst,
+            "ready": ready, "active": active_q, "held_iso": held_iso,
+            "new": len(g["new"]), "changed": len(g["changed"]), "backlog": len(g["backlog"]),
+        }
+        totals.update(row)
+        print(f"  {_TYPES[lib.family.name]:<8} {row['listed']:>6,} {row['local']:>6,} {row['no_cdn']:>5,} "
+              f"{row['inst']:>6,} {row['ready']:>5,} {row['active']:>5,} {row['held_iso']:>5,} "
+              f"{row['new']:>4,} {row['changed']:>4,} {row['backlog']:>5,}")
+    if len(libraries) > 1:
+        print(f"  {'TOTAL':<8} {totals['listed']:>6,} {totals['local']:>6,} {totals['no_cdn']:>5,} "
+              f"{totals['inst']:>6,} {totals['ready']:>5,} {totals['active']:>5,} {totals['held_iso']:>5,} "
+              f"{totals['new']:>4,} {totals['changed']:>4,} {totals['backlog']:>5,}")
+    print(f"  Proven non-translatable: {sum(len(lib.proven) for lib in libraries):,} skipped")
+    active_count = sum(len(_active(lib)) for lib in libraries)
+    iso_count = sum(len(lib.isolations) for lib in libraries)
+    held_count = sum(
+        1 for lib in libraries for st in lib.busy.values() if st == "held"
+    )
+    alert_count = sum(
+        1 for lib in libraries for st in lib.busy.values() if st in _RECEIPT_ALERTS
+    )
+    legacy = sum(len(lib.old) + sum(r.get("version") != 4 for r in lib.runs.values()) for lib in libraries)
+    auto_box_on = bool(getattr(libraries[0], "auto_insert_box", getattr(base_paths, "auto_insert_box", False)))
+    from . import story_parallel as _parallel
+    eff_workers = _parallel.default_cpu_workers(getattr(base_paths, "workers", 0))
+    worker_label = f"Auto ({eff_workers})" if getattr(base_paths, "workers", 0) == 0 else str(eff_workers)
+    summary_bits = [f"Active runs  {active_count:,}", f"Isolated  {iso_count:,}"]
+    if held_count:
+        summary_bits.append(f"Held  {held_count:,}")
+    if alert_count:
+        summary_bits.append(f"Receipt alerts  {alert_count:,}")
+    summary_bits.append(f"CPU Workers  {worker_label}")
+    if legacy:
+        summary_bits.append(f"Legacy jobs  {legacy:,} retained")
+    print("  " + "  |  ".join(summary_bits))
+    print(f"  ADV Auto Word Wrap: {'ON' if libraries[0].wrap else 'OFF'}  |  "
+          f"ADV Auto Insert Box (PA-04): {'ON' if auto_box_on else 'OFF'}")
+    for lib in libraries:
+        for reason, n in Counter(lib.skipped.values()).items():
+            print(f"  {_TYPES[lib.family.name]} excluded ({reason.removeprefix('skip/')}): {n:,}")
+
+    active_records = [(lib, r) for lib in libraries for r in _active(lib)]
+    active_records.sort(key=lambda pair: pair[1].get("created", 0), reverse=True)
+    inbox_zips = _inbox_zip_count(base_paths.work_dir)
+    if totals["ready"] or inbox_zips:
+        drift_parts = []
+        if totals["ready"]:
+            drift_parts.append(f"{totals['ready']:,} ready episode(s)")
+        if inbox_zips:
+            drift_parts.append(f"{inbox_zips:,} inbox ZIP(s)")
+        print(f"  Unapplied drift: {', '.join(drift_parts)} — choose Option 2 (Collect & Apply) to install.")
+    if active_records or inbox_zips:
+        print(_RULE)
+        print(f"  Active Runs ({len(active_records)}) · Inbox ZIPs: {inbox_zips}")
+        for lib, rec in active_records[:8]:
+            print(_active_run_summary_line(lib, rec))
+        if len(active_records) > 8:
+            print(f"  ... and {len(active_records) - 8} more active runs")
+
+    from . import repair_state as _repair_state
+    lib_state = getattr(libraries[0], "state", None) if libraries else None
+    lib_resources = getattr(libraries[0], "resources", None) if libraries else None
+    repair_summary = (
+        _repair_state.summarize_jobs(lib_state, lib_resources)
+        if lib_state is not None and lib_resources is not None
+        else _repair_state.RepairJobSummary()
+    )
+    if repair_summary.has_any:
+        print(f"  Repair Jobs: {repair_summary.one_line()}  (Option 7 -> Manage Repair Jobs)")
+    all_warnings: list[str] = [w.message if hasattr(w, "message") else str(w) for w in warnings]
+    all_warnings.extend(repair_summary.warnings)
+    if base_paths.work_dir and not is_path_within(base_paths.work_dir, _REPO_ROOT):
+        all_warnings.append(
+            f"work_dir ({base_paths.work_dir}) is outside Misora workspace ({_REPO_ROOT}) — "
+            "IDE-scoped Agents may report workspace-inaccessible unless added to the workspace or moved inside it."
+        )
+    work_rem_h = health_map.get("work_dir_remote")
+    work_remote_slug = work_rem_h.extra.get("slug") if work_rem_h and work_rem_h.ok else None
+    if work_remote_slug and base_paths.web_repo and work_remote_slug.casefold() == base_paths.web_repo.casefold():
+        all_warnings.append(
+            f"web_repo ({base_paths.web_repo}) matches work_dir's Git remote — "
+            "a dedicated board repo (e.g. owner/Misora-Board) is recommended to keep reports separate."
+        )
+    live_gloss_digest = (health_map.get("glossary").extra.get("digest")
+                         if health_map.get("glossary") and health_map["glossary"].ok else None)
+    if live_gloss_digest:
+        older_runs = sum(1 for _, r in active_records if r.get("glossary") and r.get("glossary") != live_gloss_digest)
+        if older_runs:
+            all_warnings.append(
+                f"{older_runs} active run(s) bound to an older glossary snapshot; "
+                "Collect/Apply uses their saved snapshot while new runs use the latest glossary."
+            )
+    seen_warn = set()
+    for lib in libraries:
+        for w in getattr(lib, "scan_warnings", ()):
+            msg = w.message if hasattr(w, "message") else str(w)
+            if msg not in seen_warn:
+                seen_warn.add(msg)
+                all_warnings.append(msg)
+    for key, h in health_map.items():
+        if key == "work_dir_remote":
+            continue
+        if h.status in ("DRIVE_OFFLINE", "IO_TIMEOUT", "CORRUPT", "ERROR"):
+            msg = f"{key}: {h.status} ({h.detail})" if h.detail else f"{key}: {h.status}"
+            if msg not in seen_warn:
+                seen_warn.add(msg)
+                all_warnings.append(msg)
+    if all_warnings:
+        print(_RULE)
+        print(f"  Health / Warnings ({len(all_warnings)})")
+        for msg in all_warnings[:10]:
+            print(f"    [!] {msg}")
+        if len(all_warnings) > 10:
+            print(f"    ... and {len(all_warnings) - 10} more warnings")
+
+    print(_RULE)
+    if active_records:
+        print(f"  {'D':>2}  Open Dashboard (HTML)       · Unified live dashboard for all active runs")
+        print(f"  {'W':>2}  Watch Live (terminal)       · Monitor active runs in real time (Ctrl+C stops)")
+    for key, (title, desc) in _MAIN.items():
+        first_line = desc.splitlines()[0]
+        print(f"  {key:>2}  {title:<28}· {first_line}")
+    print(_RULE)
+
+
+def _collect_all(libraries):
+    """Collect all families under the menu's shared state lock."""
+    exit_code = 0
+    active_pairs = []
+    for lib in libraries:
+        runs = _active(lib)
+        if runs:
+            active_pairs.extend((lib, r) for r in runs)
+        elif lib.isolations:
+            # Active families already run Stage 0 at the end of collect/apply.
+            try:
+                _dispatch.recover_isolations_stage0(lib)
+            except _ERRORS as exc:
+                print(f"  {_TYPES[lib.family.name]} recovery failed: {exc}")
+                exit_code = 1
+    if not active_pairs:
+        print("No active runs.")
+    for idx, (lib, record) in enumerate(active_pairs, 1):
+        if not record["active"]:  # An earlier collect may have recovered this run.
+            continue
+        run = record["run"]
+        print(f"\n[{idx}/{len(active_pairs)}] Collecting {_TYPES[lib.family.name]} · {run}")
+        try:
+            code = _collect_now(lib, run)
+            if code:
+                exit_code = max(exit_code, code)
+        except _ERRORS as exc:
+            print(f"  {_TYPES[lib.family.name]} {run} failed: {exc}")
+            exit_code = 1
+    return exit_code
+
+
+def watch_active_runs(paths, wrap, no_db, *, auto_apply: bool = False, interval: float = 2.5):
+    """Foreground live terminal monitor for active runs (polls checkpoints/results/inbox)."""
+    print("\nMISORA STORY - Live Watch Mode (Ctrl+C to return)")
+    print(f"Auto-apply: {'ON' if auto_apply else 'OFF'} · Poll interval: {interval:.1f}s")
+    print(_RULE)
+    sha_cache = {}
+    base = _workflow_module().Library(paths, wrap, ADV, launch=False, interactive=True)
+    ensure_safe_directory(base.state)
+    last_snapshot = None
+    try:
+        while True:
+            with lock(base.state, action="watch"):
+                libraries = _scan_libraries(base, snapshot=False, inspect=False,
+                                            sha_cache=sha_cache, show_progress=False)
+                active_pairs = [(lib, r) for lib in libraries for r in _active(lib)]
+                if not active_pairs:
+                    print(f"[{time.strftime('%H:%M:%S')}] All runs completed! Exiting Watch Mode.")
+                    return 0
+                lines = []
+                ready_runs = []
+                for lib, rec in active_pairs:
+                    run = rec["run"]
+                    rows = episodes(lib, run)
+                    counts = Counter(r["status"] for r in rows)
+                    if counts["Ready"] > 0:
+                        ready_runs.append((lib, run))
+                    lines.append(_active_run_summary_line(lib, rec))
+                    try:
+                        lib.handoff(run, present=False)
+                    except _ERRORS:
+                        pass
+                inbox_zips = _inbox_zip_count(paths.work_dir)
+                rendered = "\n".join(lines) + f"\n  Inbox ZIPs: {inbox_zips}"
+                if rendered != last_snapshot:
+                    print(f"\n[{time.strftime('%H:%M:%S')}] Live Status:")
+                    print(rendered)
+                    last_snapshot = rendered
+                if auto_apply and (ready_runs or inbox_zips):
+                    targets = ready_runs or [(lib, r["run"]) for lib, r in active_pairs]
+                    for lib, run in targets:
+                        try:
+                            print(f"[{time.strftime('%H:%M:%S')}] Auto-applying {run}...")
+                            _collect_now(lib, run)
+                        except _ERRORS as exc:
+                            print(f"  Auto-apply {run} paused: {exc}")
+                    last_snapshot = None
+            time.sleep(interval)
+    except KeyboardInterrupt:
+        print("\nWatch stopped.")
+        return 0
+
+
+def _resume(no_db, active, *, collect=False, libraries=None, server_url=None):
+    if not active:
+        if collect and libraries:
+            return _collect_all(libraries)
+        print("No active runs.")
+        return
+    if collect:
+        choices = {}
+        offer_all = len(active) > 1 or any(item.isolations and not _active(item) for item in libraries or ())
+        if offer_all:
+            choices[(f"Collect & Apply ALL active runs ({len(active)})",
+                     "Validate and install verified work and recover open isolations across all story types.")] = "all"
+        else:
+            only_lib, only_run = next(iter(active.values()))
+            choices[(f"Collect & Apply {_TYPES[only_lib.family.name]} · {only_run}",
+                     "Validate (Check 1+2) and install verified work for this run.")] = (only_lib, only_run)
+        choices[("Watch Live (monitor progress)",
+                 "Poll active runs in-place without opening extra browser tabs. Ctrl+C stops.")] = "watch"
+        choices[("Watch Live + Auto-Apply",
+                 "Monitor active runs and automatically install verified episodes as they finish.")] = "watch_auto"
+        if offer_all:
+            choices.update(active)
+        selected = _workflow_module().choose("Collect & Apply", choices)
+        if not selected:
+            return
+        if selected == "all":
+            _collect_all(libraries or list({lib for lib, _ in active.values()}))
+            return
+        if selected in ("watch", "watch_auto"):
+            return selected
+    else:
+        selected = next(iter(active.values())) if len(active) == 1 else _workflow_module().choose("Active run", active)
+    if not selected:
+        return
+    lib, run = selected
+    record = lib.current(run)
+    if not record["active"]:
+        raise ValueError("Run closed while waiting. Refresh the menu.")
+    if collect:
+        _collect_now(lib, run)
+        return
+    # UX-17: Do NOT spam a new browser tab just for entering Option 9; print concise status summary.
+    print("\n" + _active_run_summary_line(lib, record))
+    actions = {
+        ("Open Dashboard (HTML)", "Open the unified HTML dashboard for active runs in your browser."): "dashboard",
+        ("Collect & Apply", "Validate (Check 1+2) returned work and install verified results."): "collect",
+        ("Inspect / Dry-Run Collect (No Apply)",
+         "Audit local, ZIP & Web returns (format, shift & QC) without installing or mutating state."): "dry_run_collect",
+        ("Verify Returned Work (Check 1 Health + Check 2 QC)",
+         "Dry-run compile & QC check on returned episodes without installing."): "verify_run",
+        ("Watch Live (monitor progress)", "Show live line-by-line progress from worker checkpoints."): "watch",
+        ("Watch Live + Auto-Apply", "Monitor and automatically install verified episodes."): "watch_auto",
+        ("Resend unfinished from scratch", "Choose a dispatch mode for unfinished episodes only."): "resend",
+        ("Cancel run", "Close this run after confirmation. Leave installed files in place."): "cancel",
+    }
+    if any(b and "hold" in b for b in record["bindings"].values()):
+        actions[("Verify extraction holds", "Check local files or re-download suspect CDN copies.")] = "verify"
+    if (record.get("via") == "hybrid" and (record.get("segments") or record.get("batches"))
+            and record.get("web_publish_state") != "published"):
+        transport = "local Git" if lib.paths.web_repo_dir else ("Git push" if story_web.has_git_cli() else "GitHub API")
+        actions[("Publish / Retry GitHub Push",
+                 f"Push unpublished Hybrid segments to GitHub via {transport}.")] = "publish"
+    action = _workflow_module().choose(f"Run {run}", actions)
+    if action == "dashboard":
+        if libraries:
+            _open_unified_dashboard(libraries, enabled=lib.launch, server_url=server_url)
+        else:
+            lib.handoff(run)
+    elif action == "verify":
+        lib.verify_holds(run=run, prompt=True)
+    elif action == "verify_run":
+        lib.verify_run(run, as_json=False)
+    elif action == "dry_run_collect":
+        lib.collect(run, dry_run=True)
+    elif action == "publish":
+        lib.publish_web(run)
+    elif action == "collect":
+        _collect_now(lib, run)
+    elif action in ("watch", "watch_auto"):
+        return action
+    elif action == "resend":
+        _start(lib, no_db, run)
+    elif action == "cancel" and input(f"Cancel {run}? [y/N] ").strip().lower() in ("y", "yes"):
+        lib.remove(run, "cancel", False)
+
+
+def _menu(lib, no_db, active, command, *, libraries=None, server_url=None, cfg=None, sources=None):
+    libraries = libraries or [lib]
+    if command == "1":
+        return _start(lib, no_db, libraries=libraries, server_url=server_url, cfg=cfg, sources=sources)
+    elif command in ("2", "9"):
+        return _resume(no_db, active, collect=command == "2", libraries=libraries, server_url=server_url)
+    elif command == "3":
+        _undo_latest(libraries)
+    elif command == "4":
+        item = _workflow_module().choose("Browse Episodes", {
+            (_TYPES[item.family.name], f"Browse {len(item.manifest):,} listed episodes and installed files."): item
+            for item in libraries})
+        if item:
+            _browse(item)
+    elif command == "6":
+        # The launcher holds the same lock from scan through dispatch. Recover
+        # every family before asking for a mode or touching GitHub.
+        pending = []
+        for item in libraries:
+            if not item.isolations:
+                continue
+            try:
+                stage0 = _dispatch.recover_isolations_stage0(item)
+            except _ERRORS as exc:
+                print(f"{_TYPES[item.family.name]} recovery failed: {exc}")
+                continue
+            if item.isolations:
+                pending.append((item, stage0["remaining"]))
+        if not pending:
+            if not any(item.isolations for item in libraries):
+                print("No open isolations.")
+            return
+        options = _choose_dispatch(lib, ask_github=True)
+        if options:
+            _preflight_github_if_needed(lib, options)
+            for item, remaining in pending:
+                try:
+                    retry = dict(options)
+                    if remaining:
+                        retry["_remaining"] = remaining
+                    item.retry_isolated(no_db=no_db, **retry)
+                except _ERRORS as exc:
+                    print(f"{_TYPES[item.family.name]} retry failed: {exc}")
+
+
+_ERRORS = (
+    OSError, sqlite3.Error, ValueError, KeyError, TypeError, RuntimeError,
+    StoryError, zipfile.BadZipFile, zlib.error, BundleIOError,
+)
+_RECEIPT_ALERTS = {"recoverable_clear", "recoverable_promote", "recoverable_undo", "conflict_blocked"}
+
+
+def _resolve(args, cfg, overrides, family):
+    raw = load_misora_config(cfg)
+    saved = normalize_workflow_config(raw.get("story_workflow"))
+    cli_map = dict(overrides or {})
+    if getattr(args, "auto_insert_box", None) is not None:
+        cli_map["auto_insert_box"] = bool(args.auto_insert_box)
+    paths, sources = resolve_workflow_paths(saved, cli=cli_map, raw_config=raw,
+                                            repo_root=_REPO_ROOT, family=family)
+    wrap = args.word_wrap == "on" if args.word_wrap else saved.get("word_wrap", False)
+    if args.word_wrap is not None:
+        sources["word_wrap"] = "cli"
+    else:
+        sources["word_wrap"] = "saved" if "word_wrap" in (raw.get("story_workflow") or {}) else "default"
+    if args.no_db:
+        sources["master_db"] = "cli"
+        sources["no_db"] = "cli"
+    elif saved.get("no_db") is True:
+        sources["no_db"] = "saved"
+    no_db = args.no_db or (not paths.master_db and saved.get("no_db") is True)
+    return paths, sources, wrap, no_db
+
+

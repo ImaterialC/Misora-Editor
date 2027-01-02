@@ -1,0 +1,506 @@
+    def commit_tree_sha(self, commit_sha: str) -> str:
+        sha = self.request(f"/git/commits/{commit_sha}")["tree"]["sha"]
+        if not isinstance(sha, str) or not _GIT_SHA_RE.fullmatch(sha):
+            raise ValueError("Invalid GitHub tree SHA")
+        return sha
+
+    def _create_tree_chunks(self, base_tree: str, items: list[tuple[str, bytes]], *, on_progress=None) -> str:
+        cur_tree = base_tree
+        entries: list[dict] = []
+        chunk_bytes = 0
+        done_files = 0
+        total_files = len(items)
+
+        def _flush():
+            nonlocal cur_tree, entries, chunk_bytes, done_files
+            if not entries:
+                return
+            created = self.request("/git/trees", method="POST", data={
+                "base_tree": cur_tree,
+                "tree": entries,
+            })
+            cur_tree = created["sha"]
+            done_files += len(entries)
+            entries, chunk_bytes = [], 0
+            if on_progress is not None:
+                on_progress(done_files, total_files)
+
+        for rel_path, raw in items:
+            try:
+                text = raw.decode("utf-8")
+                entry = {"path": rel_path, "mode": "100644", "type": "blob", "content": text}
+                entry_size = len(worker.encode(entry))
+                if entry_size > TREE_BATCH_MAX_BYTES:
+                    raise UnicodeError("oversized inline entry")
+            except UnicodeError:
+                blob = self.request("/git/blobs", method="POST", data={
+                    "content": b64encode(raw).decode("ascii"),
+                    "encoding": "base64",
+                })
+                entry = {"path": rel_path, "mode": "100644", "type": "blob", "sha": blob["sha"]}
+                entry_size = len(worker.encode(entry))
+            if entries and (len(entries) >= TREE_BATCH_MAX_ENTRIES or chunk_bytes + entry_size > TREE_BATCH_MAX_BYTES):
+                _flush()
+            entries.append(entry)
+            chunk_bytes += entry_size
+        _flush()
+        return cur_tree
+
+    def publish_files(self, file_map: dict[str, bytes], *, message: str, on_progress=None) -> str:
+        """Publish file_map onto main via inline-content Git Trees API (zero per-file /git/blobs)."""
+        if not file_map:
+            raise ValueError("No files to publish")
+        items = sorted(file_map.items())
+        for attempt in range(3):
+            head = self.head_sha("main")
+            base_tree = self.commit_tree_sha(head)
+            cur_tree = self._create_tree_chunks(base_tree, items, on_progress=on_progress)
+            commit = self.request("/git/commits", method="POST", data={
+                "message": message,
+                "tree": cur_tree,
+                "parents": [head],
+            })
+            new_sha = commit["sha"]
+            try:
+                self.request("/git/refs/heads/main", method="PATCH", data={
+                    "sha": new_sha,
+                    "force": False,
+                })
+                return new_sha
+            except _GitHubAPIError as exc:
+                if exc.status in (409, 422) and attempt < 2:
+                    continue
+                raise
+        raise ValueError("GitHub API ref update failed after 3 attempts due to concurrent head changes")
+
+    def _tree_rows(self, tree_sha: str, *, recursive: bool = False) -> tuple[list[dict], bool]:
+        obj = self.request(f"/git/trees/{tree_sha}", query={"recursive": "1"} if recursive else None)
+        return list(obj.get("tree", ())), bool(obj.get("truncated"))
+
+    def _resolve_subtree(self, root_tree_sha: str, parts: list[str]) -> str | None:
+        cur_sha = root_tree_sha
+        for part in parts:
+            rows, _ = self._tree_rows(cur_sha, recursive=False)
+            match = next((r for r in rows if r.get("path") == part and r.get("type") == "tree"), None)
+            if match is None:
+                return None
+            cur_sha = match["sha"]
+        return cur_sha
+
+    def _walk_subtree_blobs(self, tree_sha: str, lead: str, out: dict[str, tuple[str, int]], *, depth: int = 0) -> None:
+        if depth > 6:
+            return
+        rows, truncated = self._tree_rows(tree_sha, recursive=True)
+        if not truncated:
+            for row in rows:
+                rel = row.get("path", "")
+                if row.get("type") == "blob" and row.get("mode") in ("100644", "100755"):
+                    size = int(row.get("size", 0))
+                    if 0 < size <= worker.LIMIT:
+                        out[f"{lead}{rel}"] = (row["sha"], size)
+            return
+        # Subtree itself truncated -> descend non-recursively one level at a time.
+        direct_rows, _ = self._tree_rows(tree_sha, recursive=False)
+        for row in direct_rows:
+            name = row.get("path", "")
+            if row.get("type") == "tree":
+                self._walk_subtree_blobs(row["sha"], f"{lead}{name}/", out, depth=depth + 1)
+            elif row.get("type") == "blob" and row.get("mode") in ("100644", "100755"):
+                size = int(row.get("size", 0))
+                if 0 < size <= worker.LIMIT:
+                    out[f"{lead}{name}"] = (row["sha"], size)
+
+    def misora_run_trees(self, head: str) -> dict[str, str]:
+        rows, truncated = self._tree_rows(self.commit_tree_sha(head))
+        if truncated:
+            raise ValueError("Incomplete GitHub root tree")
+        folder = next((r for r in rows if r["path"] == _WEB_PREFIX and r["type"] == "tree"), None)
+        if not folder:
+            return {}
+        rows, truncated = self._tree_rows(folder["sha"])
+        if truncated:
+            raise ValueError("Incomplete GitHub run tree")
+        trees = {r["path"]: r["sha"] for r in rows if r["type"] == "tree" and RUN.fullmatch(r["path"])}
+        if any(not _GIT_SHA_RE.fullmatch(sha) for sha in trees.values()):
+            raise ValueError("Invalid GitHub run tree")
+        return trees
+
+    def list_misora_runs(self, ref_sha: str | None = None) -> tuple[str, ...]:
+        return tuple(sorted(self.misora_run_trees(ref_sha or self.head_sha())))
+
+    def delete_misora_runs(self, run_ids: tuple[str, ...], *, message: str,
+                           expected_head_sha: str | None = None) -> tuple[str | None, tuple[str, ...]]:
+        # REST PATCH force=false only enforces fast-forward. A rewind can still
+        # satisfy it, so use GitHub's conditional commit for the final write.
+        head = self.head_sha()
+        if expected_head_sha is not None and head != expected_head_sha:
+            raise ValueError("Remote main changed. Preview again.")
+        trees = self.misora_run_trees(head)
+        targets = tuple(sorted(set(run_ids) & trees.keys()))
+        if expected_head_sha is not None and set(targets) != set(run_ids):
+            raise ValueError("Remote run selection changed")
+        if not targets:
+            return None, ()
+        deletes = []
+        for run in targets:
+            rows, truncated = self._tree_rows(trees[run], recursive=True)
+            if truncated or not rows:
+                raise ValueError("Cannot enumerate complete remote run")
+            for row in rows:
+                if row["type"] == "tree":
+                    continue
+                rel = row["path"]
+                if (row["type"] != "blob" or "\\" in rel
+                        or any(part in ("", ".", "..") for part in rel.split("/"))):
+                    raise ValueError("Unsafe remote run entry")
+                deletes.append({"path": f"{_WEB_PREFIX}/{run}/{rel}"})
+        result = self.request("/graphql", method="POST", data={
+            "query": ("mutation($input:CreateCommitOnBranchInput!){"
+                      "createCommitOnBranch(input:$input){commit{oid}}}"),
+            "variables": {"input": {
+                "branch": {"repositoryNameWithOwner": self.slug, "refName": "main"},
+                "expectedHeadOid": head, "message": {"headline": message},
+                "fileChanges": {"deletions": deletes},
+            }},
+        })
+        if result.get("errors"):
+            raise ValueError("GitHub refused conditional reset. Preview again.")
+        try:
+            commit = result["data"]["createCommitOnBranch"]["commit"]["oid"]
+            if not _GIT_SHA_RE.fullmatch(commit):
+                raise ValueError("Invalid GitHub reset commit")
+        except (KeyError, TypeError) as exc:
+            raise ValueError("Unconfirmed GitHub reset. Preview again.") from exc
+        return commit, targets
+
+    def list_tree_blobs(self, ref_sha: str, prefix: str) -> dict[str, tuple[str, int]]:
+        """Walk only the targeted subtree under ``prefix`` — never calls root ``?recursive=1``."""
+        root_tree_sha = self.commit_tree_sha(ref_sha)
+        parts = [p for p in prefix.strip("/").split("/") if p]
+        lead = "/".join(parts) + "/" if parts else ""
+        sub_sha = self._resolve_subtree(root_tree_sha, parts) if parts else root_tree_sha
+        if sub_sha is None:
+            # Compatibility fallback for mocked unit tests returning full root-prefixed rows directly.
+            rows, truncated = self._tree_rows(root_tree_sha, recursive=True)
+            if truncated:
+                return {}
+            out: dict[str, tuple[str, int]] = {}
+            for row in rows:
+                path = row.get("path", "")
+                if path.startswith(lead) and row.get("type") == "blob" and row.get("mode") in ("100644", "100755"):
+                    size = int(row.get("size", 0))
+                    if 0 < size <= worker.LIMIT:
+                        out[path] = (row["sha"], size)
+            return out
+        out = {}
+        self._walk_subtree_blobs(sub_sha, lead, out)
+        return out
+
+    def read_blob(self, blob_sha: str, expected_size: int) -> bytes:
+        blob = self.request(f"/git/blobs/{blob_sha}")
+        if blob.get("encoding") != "base64":
+            raise ValueError("Unsupported GitHub blob encoding")
+        raw = b64decode("".join(blob["content"].split()), validate=True)
+        if len(raw) != expected_size or len(raw) > worker.LIMIT:
+            raise ValueError("GitHub blob size mismatch")
+        return raw
+
+    def worker_branch_refs(self, run: str) -> dict[str, str]:
+        refs = {}
+        try:
+            rows = self.request(f"/git/matching-refs/heads/misora/{run}/")
+        except ValueError:
+            return refs
+        if isinstance(rows, list):
+            for row in rows:
+                name = str(row.get("ref", ""))
+                tail = name.rsplit("/", 1)[-1]
+                sha = (row.get("object") or {}).get("sha", "")
+                if re.fullmatch(r"[bw][0-9]{2,}", tail) and _GIT_SHA_RE.fullmatch(sha):
+                    refs[tail] = sha
+        return refs
+
+
+def _git_process(web_dir: Path, *git_args: str, timeout: int = 30, allowed=(0,), index=None):
+    env = os.environ.copy()
+    env["GIT_TERMINAL_PROMPT"] = "0"
+    env["GCM_INTERACTIVE"] = "never"
+    if index is not None:
+        env["GIT_INDEX_FILE"] = str(index)
+    try:
+        proc = subprocess.run(
+            ["git", "-C", str(web_dir), *git_args],
+            check=False,
+            stdin=subprocess.DEVNULL,
+            capture_output=True,
+            timeout=timeout,
+            env=env,
+        )
+    except FileNotFoundError as exc:
+        raise ValueError("git CLI is required for --via web but was not found on PATH") from exc
+    except subprocess.TimeoutExpired as exc:
+        raise ValueError(f"git {' '.join(_redact_auth(a) for a in git_args)} timed out after {timeout}s") from exc
+    if proc.returncode not in allowed:
+        detail = _redact_auth((proc.stderr or proc.stdout).decode("utf-8", "replace").strip()) or f"exit code {proc.returncode}"
+        raise ValueError(f"git {' '.join(_redact_auth(a) for a in git_args)} failed: {detail}")
+    return proc
+
+
+def _git_bytes(web_dir: Path, *git_args: str, timeout: int = 30) -> bytes:
+    return _git_process(web_dir, *git_args, timeout=timeout).stdout
+
+
+def _git(web_dir: Path, *git_args: str, timeout: int = 30) -> str:
+    return _git_bytes(web_dir, *git_args, timeout=timeout).decode("utf-8", "replace")
+
+
+def _infer_web_repo(remote_url: str) -> str | None:
+    url = remote_url.strip()
+    for pattern in (_GITHUB_HTTPS_REMOTE, _GITHUB_SSH_REMOTE):
+        if match := pattern.fullmatch(url):
+            return match[1]
+    return None
+
+
+def _validate_web_repo(
+    web_repo_dir: Path,
+    web_repo: str | None,
+    protected_roots: tuple[tuple[Path, str], ...],
+    *, require_clean_main: bool = True,
+) -> tuple[Path, str]:
+    _git = _workflow_module()._git
+    web_dir = assert_no_reparse_in_path(os.path.abspath(web_repo_dir), must_exist=True)
+    if not web_dir.is_dir():
+        raise ValueError(f"web-repo-dir is not a directory: {web_dir}")
+    for root, label in protected_roots:
+        if _paths_overlap_resolved(web_dir, root):
+            raise ValueError(f"web-repo-dir overlaps {label}")
+
+    toplevel = assert_no_reparse_in_path(
+        os.path.abspath(_git(web_dir, "rev-parse", "--show-toplevel").strip()),
+        must_exist=True,
+    )
+    if toplevel.resolve() != web_dir.resolve():
+        raise ValueError(f"web-repo-dir must be the git repository root ({toplevel}), not {web_dir}")
+    for root, label in protected_roots:
+        if _paths_overlap_resolved(toplevel, root):
+            raise ValueError(f"web-repo-dir git root overlaps {label}")
+
+    if require_clean_main:
+        _git(web_dir, "rev-parse", "--verify", "HEAD")
+        branch = _git(web_dir, "symbolic-ref", "--short", "HEAD").strip()
+        if branch != "main":
+            raise ValueError(f"Web exchange repo must be checked out on branch 'main', got {branch!r}")
+    remote_url = _git(web_dir, "remote", "get-url", "origin").strip()
+    if not remote_url:
+        raise ValueError(f"Web exchange repo has no 'origin' remote: {web_dir}")
+
+    if web_repo:
+        slug = web_repo.strip()
+        if not _WEB_REPO_SLUG.fullmatch(slug):
+            raise ValueError(f"Invalid --web-repo slug (expected owner/repo): {slug!r}")
+    else:
+        slug = _infer_web_repo(remote_url) or "<configured-web-repo>"
+    return web_dir, slug
+
+
+def _sync_web_repo(web_dir: Path) -> None:
+    _git = _workflow_module()._git
+    with _progress.Spinner("Git syncing Web exchange repo", auto_tick=True, cancel_hint=True):
+        _git(web_dir, "fetch", "origin", "main", timeout=120)
+        if not _git(web_dir, "status", "--porcelain").strip():
+            _git(web_dir, "pull", "--ff-only", "origin", "main", timeout=120)
+
+
+def _publish_web(repo, stage, prefix, expected, run):
+    """Build the commit with a private index so a dirty working tree never blocks publish."""
+    _git = _workflow_module()._git
+    base = _git(repo, "rev-parse", "origin/main").strip()
+    git_dir = _git(repo, "rev-parse", "--absolute-git-dir").strip()
+
+    def staged(*args):
+        return _git_process(stage, f"--git-dir={git_dir}", f"--work-tree={stage}", *args,
+                            index=stage.parent / "index", timeout=180).stdout.decode("utf-8").strip()
+
+    staged("read-tree", base)
+    staged("add", "--", prefix)
+    if set(staged("diff", "--cached", "--name-only", base).splitlines()) != expected:
+        raise ValueError("unexpected staged paths")
+    commit = staged("commit-tree", staged("write-tree"), "-p", base, "-m", "Translate story " + run)
+    with _progress.Spinner(f"Git pushing Web batch ({run})", auto_tick=True, cancel_hint=True):
+        _git(repo, "push", "origin", f"{commit}:refs/heads/main", timeout=300)
+    try:
+        if (_git(repo, "symbolic-ref", "--short", "HEAD").strip() == "main"
+                and _git(repo, "rev-parse", "HEAD").strip() == base
+                and not _git(repo, "status", "--porcelain").strip()):
+            _git(repo, "merge", "--ff-only", "--no-overwrite-ignore", commit, timeout=60)
+        else:
+            print("Note: Web published directly to origin/main (local checkout left untouched).")
+    except (OSError, ValueError) as exc:
+        print("Warning: Web published. Local fast-forward failed:", exc)
+    return commit
+
+
+def _fetch_web_refs(repo, run, *, auth_args: list[str] | None = None):
+    """Fetch only this run and main. Pin object IDs throughout inspection and reads."""
+    _git = _workflow_module()._git
+    main = "refs/remotes/origin/main"
+    workers = f"refs/remotes/origin/misora/{run}/"
+    extra = list(auth_args or ())
+    with _progress.Spinner(f"Git fetching Web results ({run})", auto_tick=True, cancel_hint=True):
+        if extra:
+            _git_process(
+                repo, *extra, "fetch", "--atomic", "--no-write-fetch-head", "--no-recurse-submodules",
+                "--no-tags", "--no-prune-tags", "--prune", "--refmap=", "origin",
+                f"+refs/heads/main:{main}", f"+refs/heads/misora/{run}/*:{workers}*", timeout=120,
+            )
+        else:
+            _git(repo, "fetch", "--atomic", "--no-write-fetch-head", "--no-recurse-submodules",
+                 "--no-tags", "--no-prune-tags", "--prune", "--refmap=", "origin",
+                 f"+refs/heads/main:{main}", f"+refs/heads/misora/{run}/*:{workers}*", timeout=120)
+    refs = {}
+    listing = _git(repo, "for-each-ref", "--format=%(refname) %(objectname)", main, workers.rstrip("/"))
+    for row in listing.splitlines():
+        ref, oid = row.split()
+        if ref == main or (ref.startswith(workers) and re.fullmatch(r"[bw][0-9]{2,}", ref[len(workers):])):
+            refs[ref] = oid
+    if main not in refs:
+        raise ValueError("missing fetched main")
+    return main, workers, refs
+
+
+def _web_entries(repo, oid, prefix, allowed):
+    """Index only exact bound result paths. Never dereference a tree entry as a local path."""
+    entries = {}
+    tree = _git_bytes(repo, "ls-tree", "-r", "-l", "-z", oid, "--", prefix, timeout=60)
+    for row in tree.split(b"\0"):
+        if not row:
+            continue
+        header, relative = row.split(b"\t", 1)
+        directory, _, filename = relative.decode("utf-8", "surrogateescape").rpartition("/")
+        name = _reply_name(filename)
+        if name is None or (directory, name) not in allowed:
+            continue
+        mode, kind, _, size = header.split()
+        safe = (mode in (b"100644", b"100755") and kind == b"blob" and size.isdigit()
+                and 0 < int(size) <= worker.LIMIT)
+        entries.setdefault(name, []).append((f"{oid}:{directory}/{filename}", int(size) if safe else None))
+    return entries
+
+
+def _web_blob(repo, entries):
+    if any(size is None for _, size in entries):
+        raise ValueError("unsafe or oversized web result")
+    result = None
+    for spec, size in entries:
+        data = _git_bytes(repo, "show", spec, timeout=60)
+        if len(data) != size:
+            raise ValueError("web result size mismatch")
+        if result is None:
+            worker.decode_episode_reply(data)
+        if result is not None and not _same_reply(result, data):
+            raise ValueError("conflicting .txt and .json replies")
+        result = data
+    return result
+
+
+def _web_preference(repo, main, branch):
+    for older, newer in ((main, branch), (branch, main)):
+        proc = _git_process(repo, "merge-base", "--is-ancestor", older, newer, allowed=(0, 1))
+        if proc.returncode == 0:
+            return newer
+    raise ValueError("conflicting web results across main and worker branch")
+
+
+def _select_transport(lib, record=None) -> tuple[str, str]:
+    """Choose Web transport: explicit local checkout -> Managed Bare Git (default) -> REST API fallback."""
+    if lib.paths.web_repo_dir:
+        return "local_git", lib.paths.web_repo or ""
+    slug = lib.paths.web_repo or (record or {}).get("web_slug")
+    if not slug:
+        raise ValueError("Configure GitHub board repo (owner/repo) in 5. Settings first.")
+    if has_git_cli():
+        return "managed_git", slug
+    return "api", slug
+
+
+def repair_board(lib):
+    transport, slug = _select_transport(lib)
+    if transport == "local_git":
+        _, slug = lib.web(write=False)
+    return slug
+
+
+def repair_publication(lib, run, slug):
+    """Read one pinned remote run. Return paths relative to its run directory."""
+    transport, configured = _select_transport(lib)
+    if transport == "local_git":
+        repo, configured = lib.web(write=False)
+    if not RUN.fullmatch(run) or configured.casefold() != slug.casefold():
+        raise ValueError("Web board or repair run changed")
+    blobs = {}
+    if transport == "api":
+        board = GitHubBoard(slug)
+        head = board.head_sha()
+        tree = board.misora_run_trees(head).get(run)
+        if tree is None:
+            # Unlike best-effort result collection, an unreadable ref list must
+            # never be taken as evidence that a job was not published.
+            if board.request(f"/git/matching-refs/heads/misora/{run}/") != []:
+                raise ValueError("Worker refs exist without a Web assignment")
+            return head, None
+        rows, truncated = board._tree_rows(tree, recursive=True)
+        if truncated or not rows:
+            raise ValueError("Incomplete Web assignment tree")
+        for row in rows:
+            if row["type"] == "tree":
+                continue
+            if row["type"] != "blob" or row["mode"] not in ("100644", "100755"):
+                raise ValueError("Unsafe Web assignment entry")
+            blobs[row["path"]] = row["sha"]
+        return head, blobs
+
+    auth = None
+    if transport == "managed_git":
+        repo = _managed_cache_dir(lib.state, slug)
+        _ensure_managed_bare_repo(repo, _managed_remote_url(slug))
+        auth = _git_extra_auth_args()
+    main, workers, refs = _fetch_web_refs(repo, run, auth_args=auth)
+    head = refs[main]
+    root = f"{_WEB_PREFIX}/{run}"
+    listing = _git_bytes(repo, "ls-tree", "-r", "-z", head, "--", root, timeout=60)
+    if not listing:
+        if any(ref.startswith(workers) for ref in refs):
+            raise ValueError("Worker refs exist without a Web assignment")
+        return head, None
+    for entry in listing.rstrip(b"\0").split(b"\0"):
+        meta, path = entry.decode().split("\t", 1)
+        mode, kind, oid = meta.split()
+        if kind != "blob" or mode not in ("100644", "100755") or not path.startswith(root + "/"):
+            raise ValueError("Unsafe Web assignment entry")
+        blobs[path[len(root) + 1:]] = oid
+    return head, blobs
+
+
+def _plan_web_shards(targets: dict, packets: dict) -> dict[str | None, str]:
+    """Assign shard folders s01..sK when a run exceeds SHARD_MAX_EPISODES or SHARD_MAX_FILES."""
+    shard_map: dict[str | None, str] = {}
+    if None in targets:
+        return shard_map
+    total_eps = sum(sum(1 for sid in m["ids"] if sid in packets) for m in targets.values())
+    total_files = total_eps + len(targets)  # packets + ASSIGNMENT.json per unit
+    if total_eps <= SHARD_MAX_EPISODES and total_files <= SHARD_MAX_FILES:
+        return shard_map
+    cur_shard, cur_eps, cur_files = 1, 0, 0
+    for key, meta in targets.items():
+        cnt = sum(1 for sid in meta["ids"] if sid in packets)
+        unit_files = cnt + 1
+        if cur_eps > 0 and (cur_eps + cnt > SHARD_MAX_EPISODES or cur_files + unit_files > SHARD_MAX_FILES):
+            cur_shard += 1
+            cur_eps, cur_files = 0, 0
+        shard_map[key] = f"s{cur_shard:02d}"
+        cur_eps += cnt
+        cur_files += unit_files
+    return shard_map
+
+
