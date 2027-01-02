@@ -7,6 +7,13 @@ Post-`v1.5.0`, code merges use compact three-part `+1` versions per `DEC-31`; do
 
 > **Release Authority (`DEC-30`, `DEC-31`):** Latest public release remains **`1.5.0`**; each code merge advances the internal version by one patch segment. Historical `1.4.15.1..1.4.15.38` entries below remain preserved as internal stabilization provenance (`DEC-16`).
 
+## [1.6.14] — 2027-01-02
+
+- **Targeted Hub Refresh (`core/repair_session.py`, `core/story_launcher.py`):** `manage_active_jobs_cli(..., return_mutated=True)` tracks mutated `(family, sid)` tuples across `COLLECT` (`Installed`), `RECOVER` (`Installed`), `UNDO`, and `__undo_dup__`, and `_integrity_hub_cli` calls `session.refresh_sids(audit, mutated)` so counts clear immediately after repair.
+- **Multi-Batch `hybrid` / `zip` / `web` Repair Dispatch (`core/repair_story.py`):** Added `_partition_batches()` to auto-split oversized repair dispatches into `b01`, `b02`, ... respecting token/slot/episode limits while preserving flat single-batch layout; updated `_answers()`, `collect()`, and `dashboard_views()` for per-batch cards.
+- **Dashboard & Cancel Feedback Parity (`core/repair_story.py`, `core/repair_session.py`, `core/story_launcher.py`):** Added `open_repair_dashboard()` to auto-open `latest_dashboard.html` after Repair Dispatch, added `"Open Dashboard (HTML)"` inside `Manage Repair Jobs`, updated Main Menu `_show_runs()` to show `D  Open Dashboard (HTML)` whenever `active_records or repair_summary.active_total`, and printed explicit `"Cancelled."` on declined `[y/N]` prompts.
+- **Regression Tests (`tests/test_integrity_global_repair_redesign.py`):** Added `test_v1614_repair_partition_batches_and_dashboard_cards` and `test_v1614_manage_active_jobs_returns_mutated_sids`.
+
 ## [1.6.13] — 2027-01-02
 
 - **Fast Reset & Windows Read-Only Git Cache Cleanup (`core/story_reset.py`):** Verified ancestor reparse chains once per tree root with `os.scandir()` per-child `lstat` reparse/hardlink checks, kept strict SHA-256 on `Auto/Misora` bundles, undo receipts, and active run JSONs, and switched throwaway work/cache trees (`web_cache/`, `IntegrityReports/`, `jobs/`, `exchange/`, `zips/`, etc.) to fast stat-only identity with parallel scanning and live `Spinner` item counts (`108,385` files previewed in `2.14s`, down from `>8:24+ min`). Added `_unlink_verified()` / `_rmdir_verified()` clearing Windows read-only (`0444`) attributes on `PermissionError` only after non-symlink identity checks pass, with parallel leaf file deletion in `execute_reset()`.

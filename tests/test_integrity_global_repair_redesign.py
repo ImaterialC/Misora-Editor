@@ -334,6 +334,110 @@ class TestIntegrityGlobalRepairRedesign(unittest.TestCase):
                 if git_obj.exists():
                     os.chmod(git_obj, stat.S_IWRITE | stat.S_IREAD)
 
+    def test_v1614_repair_partition_batches_and_dashboard_cards(self) -> None:
+        from types import SimpleNamespace
+        from core import repair_story, repair_state
+
+        # 44 synthetic episodes (~1,200 tok / 18 slots each -> ~53k tok / 792 slots) must split into >=2 hybrid batches.
+        prepared = [
+            ({"key": f"lipsync/love_{1000 + i}"}, f"lipsync_love_{1000 + i}", b"{}", {}, 1200, 18)
+            for i in range(44)
+        ]
+        paths = config.WorkflowPaths(hybrid_batch_tokens=45000, zip_batch_tokens=45000, web_batch_tokens=45000)
+        chunks = repair_story._partition_batches(prepared, "hybrid", paths)
+        self.assertGreaterEqual(len(chunks), 2)
+        self.assertEqual(sum(len(c) for c in chunks), 44)
+        for ch in chunks:
+            self.assertLessEqual(config.BATCH_OVERHEAD_TOKENS + sum(e[4] for e in ch), 45000)
+            self.assertLessEqual(sum(e[5] for e in ch), config.DEFAULT_WEB_MAX_SLOTS)
+
+        # Agent mode stays a single batch.
+        self.assertEqual(len(repair_story._partition_batches(prepared, "agent", paths)), 1)
+
+        # Multi-batch dashboard_views renders one card per batch (b01, b02) cleanly.
+        with tempfile.TemporaryDirectory() as tmp_s:
+            tmp = Path(tmp_s)
+            tl = tmp / "tl"
+            res = tl / config._RESOURCES
+            res.mkdir(parents=True)
+            work = tmp / "work"
+            work.mkdir()
+            audit = SimpleNamespace(state=work / ".local", resources=res, paths=config.WorkflowPaths(translation_root=tl, work_dir=work))
+            for bid, sid in (("b01", "love_1016"), ("b02", "love_1050")):
+                rec = dict(
+                    key=f"lipsync/{sid}",
+                    root=str(res),
+                    path=str(res / f"lipsyncothers_lipsync_{sid}.unity3d"),
+                    relative=f"lipsyncothers_lipsync_{sid}.unity3d",
+                    family="lipsync",
+                    sid=sid,
+                    config=str(tmp / "cfg.json"),
+                    rules=repair_state.RULES,
+                    phase="Running",
+                    action="Translate",
+                    base="L",
+                    binding="b" * 64,
+                    parts={"0:0": {"text": "あ"}},
+                    accepted={},
+                    attempt={"run": "20270102-1234567890", "batch": bid, "fid": f"lipsync_{sid}", "via": "hybrid", "est_tokens": 10000, "slots": 18, "destination": str(work / "RepairJobs" / "20270102-1234567890" / bid)},
+                )
+                repair_state.save(audit, rec)
+            views = repair_story.dashboard_views(audit.paths)
+            self.assertEqual(len(views), 1)
+            self.assertEqual([b["id"] for b in views[0]["batches"]], ["b01", "b02"])
+
+            # open_repair_dashboard renders unified HTML cleanly without opening browser when enabled=False.
+            dash = repair_story.open_repair_dashboard(audit.paths, enabled=False)
+            self.assertIsNotNone(dash)
+            self.assertTrue(dash.is_file())
+            html = dash.read_text(encoding="utf-8")
+            self.assertIn("b01", html)
+            self.assertIn("b02", html)
+
+    def test_v1614_manage_active_jobs_returns_mutated_sids(self) -> None:
+        from unittest import mock
+        from core import repair_session as rs, repair_state
+
+        with tempfile.TemporaryDirectory() as tmp_s:
+            tmp = Path(tmp_s)
+            tl = tmp / "tl"
+            res = tl / config._RESOURCES
+            res.mkdir(parents=True)
+            work = tmp / "work"
+            backups = tmp / "backups"
+            work.mkdir()
+            backups.mkdir()
+            paths = config.WorkflowPaths(translation_root=tl, work_dir=work)
+            audit = integrity.Audit(paths, config_path=tmp / "cfg.json", backup_dir=backups, progress=lambda _m: None)
+            rec = dict(
+                key="lipsync/love_1016",
+                root=str(res),
+                path=str(res / "lipsyncothers_lipsync_love_1016.unity3d"),
+                relative="lipsyncothers_lipsync_love_1016.unity3d",
+                family="lipsync",
+                sid="love_1016",
+                config=str(tmp / "cfg.json"),
+                rules=repair_state.RULES,
+                phase="Running",
+                action="Translate",
+                base="L",
+                parts={"0:0": {"text": "あ"}},
+                accepted={},
+            )
+            repair_state.save(audit, rec)
+
+            def fake_collect(_audit, r, _cache):
+                r["phase"] = "Installed"
+                repair_state.save(_audit, r)
+
+            picks = iter([(rs.COLLECT, ["lipsync/love_1016"]), None])
+            with (
+                mock.patch("core.repair_session.repair_story.collect", side_effect=fake_collect),
+                mock.patch("builtins.input", side_effect=["a", "y"]),
+            ):
+                mutated = rs.manage_active_jobs_cli(audit, lambda _t, _o: next(picks), return_mutated=True, launch=False)
+            self.assertEqual(mutated, {("lipsync", "love_1016")})
+
 
 if __name__ == "__main__":
     unittest.main()

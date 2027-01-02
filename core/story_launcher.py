@@ -1256,8 +1256,9 @@ def _show_runs(libraries, *, paths=None, sources=None, no_db=False, config_path=
             print(f"    ... and {len(all_warnings) - 10} more warnings")
 
     print(_RULE)
-    if active_records:
+    if active_records or repair_summary.active_total:
         print(f"  {'D':>2}  Open Dashboard (HTML)       · Unified live dashboard for all active runs")
+    if active_records:
         print(f"  {'W':>2}  Watch Live (terminal)       · Monitor active runs in real time (Ctrl+C stops)")
     for key, (title, desc) in _MAIN.items():
         first_line = desc.splitlines()[0]
@@ -2577,8 +2578,11 @@ def _integrity_hub_cli(audit, session, wrap, no_db, launch, *, full_rescan_cb) -
         elif kind == "review":
             _review_unresolved_cli(audit, session, wrap, no_db, launch)
         elif kind == "jobs":
-            rs.manage_active_jobs_cli(audit, choose)
-            session.refresh_metadata(audit)
+            mutated = rs.manage_active_jobs_cli(audit, choose, return_mutated=True, launch=launch)
+            if mutated:
+                session.refresh_sids(audit, mutated)
+            else:
+                session.refresh_metadata(audit)
         elif kind == "batch_wrap":
             entries = picked[1]
             rows = [e.row for e in entries]
@@ -2591,33 +2595,44 @@ def _integrity_hub_cli(audit, session, wrap, no_db, launch, *, full_rescan_cb) -
             if input("Proceed with batch Revert Auto-Wrap (.bak per file) [y/N] > ").strip().lower() == "y":
                 _run_batch_revert(audit, rows, merge_continuations=True, flatten_all=False)
                 session.refresh_sids(audit, {(r.item.family.name, r.item.sid) for r in rows})
+            else:
+                print("Cancelled.")
         elif kind == "batch_rename":
             rows = [e.row for e in picked[1]]
             if input(f"Confirm Auto-Rename for {len(rows):,} misnamed bundle(s) [y/N] > ").strip().lower() == "y":
                 _run_batch_rename(audit, rows)
                 session.refresh_sids(audit, {(r.item.family.name, r.item.sid) for r in rows})
+            else:
+                print("Cancelled.")
         elif kind == "batch_container":
             rows = [e.row for e in picked[1]]
             if input(f"Confirm Container Repair vs CDN for {len(rows):,} bundle(s) [y/N] > ").strip().lower() == "y":
                 _run_batch_repair(audit, rows)
                 session.refresh_sids(audit, {(r.item.family.name, r.item.sid) for r in rows})
+            else:
+                print("Cancelled.")
         elif kind == "repair_action":
             _, act, available = picked
             keys = rs._pick_keys(act, available)
             if not keys:
+                print("Cancelled.")
                 continue
             print(session.describe(act, keys))
             if input(f"Confirm {act} [y/N] > ").strip().lower() != "y":
+                print("Cancelled.")
                 continue
             session.run(audit, act, keys)
             print(session.message)
         elif kind == "compound_replace":
+            from . import repair_story as _repair_story
             available = picked[1]
             keys = rs._pick_keys(rs.REPLACE, available)
             if not keys:
+                print("Cancelled.")
                 continue
             print(session.describe(rs.REPLACE, keys))
             if input(f"Back up and detach {len(keys)} JP-only Global file(s) [y/N] > ").strip().lower() != "y":
+                print("Cancelled.")
                 continue
             session.run(audit, rs.REPLACE, keys)
             print(session.message)
@@ -2632,13 +2647,20 @@ def _integrity_hub_cli(audit, session, wrap, no_db, launch, *, full_rescan_cb) -
                         via, publish = chosen
                         session.run(audit, rs.SEND, sendable, via=via, publish=publish)
                         print(session.message)
+                        if "0 failed" in session.message:
+                            _repair_story.open_repair_dashboard(audit.paths, enabled=launch)
+                    else:
+                        print("Cancelled.")
         elif kind == "compound_queue":
+            from . import repair_story as _repair_story
             available = picked[1]
             keys = rs._pick_keys(rs.QUEUE, available)
             if not keys:
+                print("Cancelled.")
                 continue
             print(session.describe(rs.QUEUE, keys))
             if input(f"Queue {len(keys)} episode(s) into one combined repair job [y/N] > ").strip().lower() != "y":
+                print("Cancelled.")
                 continue
             session.run(audit, rs.QUEUE, keys)
             print(session.message)
@@ -2649,6 +2671,10 @@ def _integrity_hub_cli(audit, session, wrap, no_db, launch, *, full_rescan_cb) -
                     via, publish = chosen
                     session.run(audit, rs.SEND, sendable, via=via, publish=publish)
                     print(session.message)
+                    if "0 failed" in session.message:
+                        _repair_story.open_repair_dashboard(audit.paths, enabled=launch)
+                else:
+                    print("Cancelled.")
 
 
 def installed_tools(args, cfg, paths, wrap, no_db, action, *, launcher=False):

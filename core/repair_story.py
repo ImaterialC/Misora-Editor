@@ -83,6 +83,45 @@ def _repair_prompts(run, via, *, folder=None, zip_path=None, web_slug=None, web_
     )
 
 
+def _partition_batches(prepared: list[tuple[dict, str, bytes, dict, int, int]], via: str, paths) -> list[list[tuple[dict, str, bytes, dict, int, int]]]:
+    """Partition prepared repair items into transport-safe batches (Option 1 parity)."""
+    if via == "agent" or not prepared:
+        return [prepared] if prepared else []
+    max_tokens = getattr(paths, via + "_batch_tokens")
+    max_slots = config.DEFAULT_WEB_MAX_SLOTS if via in {"web", "hybrid"} else None
+    max_eps = 500
+    batches: list[list[tuple[dict, str, bytes, dict, int, int]]] = []
+    cur: list[tuple[dict, str, bytes, dict, int, int]] = []
+    cur_tokens = config.BATCH_OVERHEAD_TOKENS
+    cur_slots = 0
+    for entry in prepared:
+        r, _fid, _pkt_bytes, _priv, ep_tok, ep_slots = entry
+        if (config.BATCH_OVERHEAD_TOKENS + ep_tok > max_tokens
+                or (max_slots is not None and ep_slots > max_slots)):
+            raise ValueError(
+                f"{r['key']} ({ep_tok} tokens / {ep_slots} slots) exceeds single-{via} batch limit. Choose Agent."
+            )
+        would_exceed = (
+            bool(cur)
+            and (
+                cur_tokens + ep_tok > max_tokens
+                or (max_slots is not None and cur_slots + ep_slots > max_slots)
+                or len(cur) >= max_eps
+            )
+        )
+        if would_exceed:
+            batches.append(cur)
+            cur = []
+            cur_tokens = config.BATCH_OVERHEAD_TOKENS
+            cur_slots = 0
+        cur.append(entry)
+        cur_tokens += ep_tok
+        cur_slots += ep_slots
+    if cur:
+        batches.append(cur)
+    return batches
+
+
 def send(audit, selected, via, *, publish=False):
     if via not in {"agent", "zip", "hybrid", "web"} or publish != (via == "web"):
         raise ValueError("Select agent, zip, hybrid, or web (Web requires explicit publish approval)")
@@ -101,86 +140,124 @@ def send(audit, selected, via, *, publish=False):
             no_db = True
             print("Note: master DB not configured; dispatching repair in glossary-only (--no-db) mode.")
     resolution = units.resolve(lib.dispatch_db(no_db), glossary, no_db=no_db)
-    packets, attempts = {}, {}
-    tokens, slots = config.BATCH_OVERHEAD_TOKENS, 0
+
+    prepared: list[tuple[dict, str, bytes, dict, int, int]] = []
+    seen_keys: set[str] = set()
+    seen_fids: set[str] = set()
     for r in sorted(selected, key=lambda x: x["key"]):
-        if r["phase"] != "Pending" or r["key"] in attempts:
+        if r["phase"] != "Pending" or r["key"] in seen_keys:
             raise ValueError("Already dispatched or not approved")
+        seen_keys.add(r["key"])
         if r["accepted"] and r.get("glossary") != glossary.digest:
             raise ValueError("Glossary changed during repair")
         state.stage(audit, r)
         packet, private = _packet(audit, r, glossary, resolution)
         fid = _packet_fid(r)
-        if fid in packets:
+        if fid in seen_fids:
             fid = worker.digest(worker.encode([run, r["key"], private["ids"], r["binding"]]))[:24]
-        packets[fid] = worker.encode(packet)
-        tokens += dispatch.estimate_episode_tokens(packet)
-        slots += len(packet["lines"])
+        seen_fids.add(fid)
+        pkt_bytes = worker.encode(packet)
         raw = worker.encode(private)
-        if max(len(raw), len(packets[fid])) > worker.LIMIT:
+        if max(len(raw), len(pkt_bytes)) > worker.LIMIT:
             raise ValueError("Packet exceeds worker limit")
-        write_bytes_atomic(lib.private / (fid + ".json"), raw, overwrite=False)
-        attempts[r["key"]] = dict(run=run, fid=fid, via=via, private=worker.digest(raw))
-    if not packets or len(packets) != len(selected):
+        ep_tok = dispatch.estimate_episode_tokens(packet)
+        ep_slots = len(packet["lines"])
+        prepared.append((r, fid, pkt_bytes, private, ep_tok, ep_slots))
+    if not prepared or len(prepared) != len(selected):
         raise ValueError("Empty or duplicate assignment")
-    if via != "agent" and (tokens > getattr(audit.paths, via + "_batch_tokens")
-                           or (via in {"web", "hybrid"} and slots > config.DEFAULT_WEB_MAX_SLOTS)
-                           or len(selected) > 500):
-        raise ValueError(f"{tokens} tokens / {slots} slots exceed {via}. Choose Agent or fewer episodes.")
-    files, job = dispatch._job_files(run, MIXED, via, None, packets, {}, [])
-    if {n: v for n, v in files.items() if n.startswith("packets/")} != {
-            f"packets/{k}.json": v for k, v in packets.items()}:
-        raise ValueError("Packet export mismatch")
-    for r in selected:
-        state.verify(audit, r)
 
-    folder = lib.exchange_dir
-    zip_path = folder.with_suffix(".zip")
-    prompts = {}
-    if publish:
-        slug = story_web.repair_board(lib)
-        board_head, existing = story_web.repair_publication(lib, run, slug)
-        if existing is not None:
-            raise ValueError("Web run already exists")
-        exchange = f"{story_web._WEB_PREFIX}/{run}/{secrets.token_hex(5)}"
-        prompts = _repair_prompts(run, via, web_slug=slug, web_prefix=exchange)
-        record = dict(run=run, version=4, via=via, bindings={fid: {"file": fid} for fid in packets},
-                      exchange=exchange, web_slug=slug, web_publish_state="prepared", job=job,
-                      est_tokens=tokens, slots=slots)
-        lib.persist(record)
-        for attempt in attempts.values():
-            attempt.update(web_slug=slug, exchange=exchange, web_base_sha=board_head)
-    else:
-        prompts = _repair_prompts(run, via, folder=folder, zip_path=zip_path)
-        agent_prompt = prompts.get("agent") or files["AGENTS.md"].decode()
-        zip_prompt = prompts.get("zip") or (files["AGENTS.md"].decode() + "\n" + dispatch.DIRECT)
-        if via in {"zip", "hybrid"}:
-            dispatch._write_zip(zip_path, files, zip_prompt)
-        if via in {"agent", "hybrid"}:
-            dispatch._write_job(folder, files, agent_prompt)
-            worker.check_job_hygiene(folder, expected=job)
+    chunks = _partition_batches(prepared, via, audit.paths)
+    # Multi-batch Web publish dispatches each chunk as its own clean Web run so _reconcile_web stays exact.
+    if publish and len(chunks) > 1:
+        hints = [send(audit, [e[0] for e in chunk], via, publish=True) for chunk in chunks]
+        return f"{len(chunks)} Web repair runs published | " + " ; ".join(hints[:3])
 
-    primary_prompt = prompts.get("web" if publish else ("zip" if via == "zip" else "agent"), "")
-    destination = f"https://github.com/{slug}/tree/main/{exchange}" if publish else str(
-        zip_path if via == "zip" else folder
-    )
-    for r in selected:
-        r.update(phase="Running", glossary=glossary.digest,
-                 attempt=dict(attempts[r["key"]], job=job, names=list(packets),
-                              destination=destination, est_tokens=tokens, slots=slots,
-                              prompt=primary_prompt))
-        state.save(audit, r)
-    if publish:
-        record["web_publish_state"] = "publishing"
-        lib.persist(record)
-        published = lib._publish_packets(record, packets)
-        lib.persist(published)
-        destination = published["destination"]
-        for r in selected:
-            r["attempt"]["destination"] = destination
+    multi_batch = len(chunks) > 1
+    batch_summaries: list[str] = []
+    first_prompt = ""
+    for idx, chunk in enumerate(chunks, 1):
+        bid = f"b{idx:02d}" if multi_batch else None
+        packets = {}
+        attempts = {}
+        b_tokens = config.BATCH_OVERHEAD_TOKENS
+        b_slots = 0
+        for r, fid, pkt_bytes, private, ep_tok, ep_slots in chunk:
+            raw = worker.encode(private)
+            write_bytes_atomic(lib.private / (fid + ".json"), raw, overwrite=False)
+            packets[fid] = pkt_bytes
+            b_tokens += ep_tok
+            b_slots += ep_slots
+            att = dict(run=run, fid=fid, via=via, private=worker.digest(raw))
+            if bid:
+                att["batch"] = bid
+            attempts[r["key"]] = att
+
+        files, job = dispatch._job_files(run, MIXED, via, bid, packets, {}, [])
+        if {n: v for n, v in files.items() if n.startswith("packets/")} != {
+                f"packets/{k}.json": v for k, v in packets.items()}:
+            raise ValueError("Packet export mismatch")
+        for r, *_ in chunk:
+            state.verify(audit, r)
+
+        folder = config.checked(lib.exchange_dir / bid) if bid else lib.exchange_dir
+        zip_path = config.checked(lib.exchange_dir / f"{bid}.zip") if bid else lib.exchange_dir.with_suffix(".zip")
+        prompts = {}
+        if publish:
+            slug = story_web.repair_board(lib)
+            board_head, existing = story_web.repair_publication(lib, run, slug)
+            if existing is not None:
+                raise ValueError("Web run already exists")
+            exchange = f"{story_web._WEB_PREFIX}/{run}/{secrets.token_hex(5)}"
+            prompts = _repair_prompts(run, via, web_slug=slug, web_prefix=exchange)
+            record = dict(run=run, version=4, via=via, bindings={fid: {"file": fid} for fid in packets},
+                          exchange=exchange, web_slug=slug, web_publish_state="prepared", job=job,
+                          est_tokens=b_tokens, slots=b_slots)
+            lib.persist(record)
+            for attempt in attempts.values():
+                attempt.update(web_slug=slug, exchange=exchange, web_base_sha=board_head)
+        else:
+            prompts = _repair_prompts(run, via, folder=folder, zip_path=zip_path)
+            agent_prompt = prompts.get("agent") or files["AGENTS.md"].decode()
+            zip_prompt = prompts.get("zip") or (files["AGENTS.md"].decode() + "\n" + dispatch.DIRECT)
+            if via in {"zip", "hybrid"}:
+                dispatch._write_zip(zip_path, files, zip_prompt)
+            if via in {"agent", "hybrid"}:
+                dispatch._write_job(folder, files, agent_prompt)
+                worker.check_job_hygiene(folder, expected=job)
+
+        primary_prompt = prompts.get("web" if publish else ("zip" if via == "zip" else "agent"), "")
+        if not first_prompt:
+            first_prompt = primary_prompt
+        destination = f"https://github.com/{slug}/tree/main/{exchange}" if publish else str(
+            zip_path if via == "zip" else folder
+        )
+        for r, *_ in chunk:
+            r.update(phase="Running", glossary=glossary.digest,
+                     attempt=dict(attempts[r["key"]], job=job, names=list(packets),
+                                  destination=destination, est_tokens=b_tokens, slots=b_slots,
+                                  prompt=primary_prompt))
             state.save(audit, r)
-    copied = dashboard.copy_to_clipboard(primary_prompt) if primary_prompt else False
-    hint = destination
+        if publish:
+            record["web_publish_state"] = "publishing"
+            lib.persist(record)
+            published = lib._publish_packets(record, packets)
+            lib.persist(published)
+            destination = published["destination"]
+            for r, *_ in chunk:
+                r["attempt"]["destination"] = destination
+                state.save(audit, r)
+        batch_summaries.append(f"{bid}: {len(chunk)} ep ({b_tokens:,} tok / {b_slots} slots)" if bid else destination)
+
+    copied = dashboard.copy_to_clipboard(first_prompt) if first_prompt else False
+    if multi_batch:
+        hint = f"{lib.exchange_dir} ({len(chunks)} {via} batches: {', '.join(batch_summaries)})"
+        if via in {"zip", "hybrid"}:
+            hint += f" | Return ZIPs to: {lib.root / 'inbox'}"
+        if copied:
+            hint += " (b01 prompt copied to clipboard)"
+        return hint
+    folder = lib.exchange_dir
+    hint = batch_summaries[0]
     if via in {"agent", "hybrid"}:
         hint += f" | PROMPT.txt: {folder / 'PROMPT.txt'}"
     if via in {"zip", "hybrid"}:
@@ -283,7 +360,8 @@ def _answers(lib, attempt):
         for fid, message in issues.items():
             answers[fid + ".json"] = ValueError(message)
         return answers
-    root = lib.exchange_dir
+    batch = attempt.get("batch")
+    root = config.checked(lib.exchange_dir / batch) if batch else lib.exchange_dir
     answers = {}
     if via in {"zip", "hybrid"}:
         zip_candidates = []
@@ -374,7 +452,7 @@ def collect(audit, r, cache):
         raise ValueError("Invalid assignment filename")
     lib = RepairLibrary(audit, run)
     _item, base_view = state.verify(audit, r)
-    cache_key = (run, attempt["job"])
+    cache_key = (run, attempt.get("batch"), attempt["job"])
     if cache_key not in cache:
         cache[cache_key] = _answers(lib, attempt)
     answers = cache[cache_key]
@@ -505,51 +583,84 @@ def dashboard_views(paths) -> list[dict]:
         prompt = attempt.get("prompt", "")
         episodes = []
         counts = Counter()
+        by_batch: dict[str, list[dict]] = defaultdict(list)
         for r in items:
             st = _DASHBOARD_STATUS.get(r.get("phase", ""), "Pending")
             counts[st] += 1
+            att = r.get("attempt") or {}
+            bid = att.get("batch") or "b01"
+            by_batch[bid].append(r)
             episodes.append({
                 "id": r["key"],
                 "status": st,
-                "batch": "b01",
-                "file": (r.get("attempt") or {}).get("fid", _packet_fid(r)),
+                "batch": bid,
+                "file": att.get("fid") or _packet_fid(r),
                 "reason": r.get("phase", ""),
             })
-        folder = str(paths.work_dir / "RepairJobs" / run) if run != "repair-pending" and via in {"agent", "hybrid"} else None
-        zip_path = str(paths.work_dir / "RepairJobs" / f"{run}.zip") if run != "repair-pending" and via in {"zip", "hybrid"} else None
-        web_slug = attempt.get("web_slug") if via == "web" else None
-        web_prefix = attempt.get("exchange") if via == "web" else None
-        prompts = (
-            _repair_prompts(run, via, folder=folder, zip_path=zip_path, web_slug=web_slug, web_prefix=web_prefix)
-            if run != "repair-pending" else {}
-        )
-        card = {
-            "id": "b01",
-            "count": len(items),
-            "first_id": items[0]["key"],
-            "last_id": items[-1]["key"],
-            "est_tokens": attempt.get("est_tokens"),
-            "slots": attempt.get("slots", sum(len(r.get("parts") or {}) for r in items)),
-            "oversized": False,
-            "folder": folder,
-            "zip": zip_path,
-            "web_url": dest if via == "web" else None,
-            **{f"{lane}_prompt": text for lane, text in prompts.items()},
-            "counts": {s: counts[s] for s in ("Installed", "Ready", "Translating", "Pending", "Isolated", "Held")},
-        }
+        batch_cards = []
+        web_slug_any = None
+        for bid, b_items in sorted(by_batch.items()):
+            b_att = next((r.get("attempt") for r in b_items if r.get("attempt")), {}) or {}
+            has_sub = bool(b_att.get("batch"))
+            folder = (
+                str(paths.work_dir / "RepairJobs" / run / bid if has_sub else paths.work_dir / "RepairJobs" / run)
+                if run != "repair-pending" and via in {"agent", "hybrid"} else None
+            )
+            zip_path = (
+                str(paths.work_dir / "RepairJobs" / run / f"{bid}.zip" if has_sub else paths.work_dir / "RepairJobs" / f"{run}.zip")
+                if run != "repair-pending" and via in {"zip", "hybrid"} else None
+            )
+            web_slug = b_att.get("web_slug") if via == "web" else None
+            web_slug_any = web_slug_any or web_slug
+            web_prefix = b_att.get("exchange") if via == "web" else None
+            prompts = (
+                _repair_prompts(run, via, folder=folder, zip_path=zip_path, web_slug=web_slug, web_prefix=web_prefix)
+                if run != "repair-pending" else {}
+            )
+            b_counts = Counter(_DASHBOARD_STATUS.get(r.get("phase", ""), "Pending") for r in b_items)
+            batch_cards.append({
+                "id": bid,
+                "count": len(b_items),
+                "first_id": b_items[0]["key"],
+                "last_id": b_items[-1]["key"],
+                "est_tokens": b_att.get("est_tokens"),
+                "slots": b_att.get("slots", sum(len(r.get("parts") or {}) for r in b_items)),
+                "oversized": False,
+                "folder": folder,
+                "zip": zip_path,
+                "web_url": (b_att.get("destination") or dest) if via == "web" else None,
+                **{f"{lane}_prompt": text for lane, text in prompts.items()},
+                "counts": {s: b_counts[s] for s in ("Installed", "Ready", "Translating", "Pending", "Isolated", "Held")},
+            })
         views.append({
             "run": run,
             "family": "Global Repair (Mixed)",
             "mode": "ZIP" if via == "zip" else via.title(),
             "db": "repair",
-            "path": dest,
-            "prompt": "" if card else prompt,
+            "path": str(paths.work_dir / "RepairJobs" / run) if len(batch_cards) > 1 else dest,
+            "prompt": "" if batch_cards else prompt,
             "episodes": episodes,
-            "batches": [card],
+            "batches": batch_cards,
             "open_isolations": counts["Isolated"],
             "complete": all(r.get("phase") == "Installed" for r in items),
-            "web_configured": bool(paths.web_repo or paths.web_repo_dir or web_slug),
+            "web_configured": bool(paths.web_repo or paths.web_repo_dir or web_slug_any),
             "web_publish_state": "published" if via == "web" else "",
             "dashboard_path": dash_path,
         })
     return views
+
+
+def open_repair_dashboard(paths, *, active_run: str | None = None, enabled: bool = True) -> Path | None:
+    """Render and open latest_dashboard.html for active Repair Jobs (Option 1 parity)."""
+    views = dashboard_views(paths)
+    if not views:
+        return None
+    dash_path = config.checked(paths.work_dir / "dashboards" / "latest_dashboard.html")
+    write_bytes_atomic(dash_path, dashboard.render_unified(views).encode("utf-8"))
+    dashboard.open_dashboard(
+        dash_path,
+        enabled=enabled,
+        active_run=active_run or views[0].get("run"),
+    )
+    print("Dashboard:", dash_path)
+    return dash_path

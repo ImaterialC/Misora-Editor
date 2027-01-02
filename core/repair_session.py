@@ -1000,8 +1000,9 @@ def _pick_keys(label: str, available: list[str]) -> list[str]:
     return []
 
 
-def manage_active_jobs_cli(audit, choose) -> int:
+def manage_active_jobs_cli(audit, choose, *, return_mutated: bool = False, launch: bool = True):
     """Zero-scan (<50 ms) Repair Job & Duplicate Undo manager."""
+    mutated_sids: set[tuple[str, str]] = set()
     while True:
         warnings: list[str] = []
         recs = {r["key"]: r for r in state.records(audit.state, audit.resources, strict=False, warnings=warnings)}
@@ -1032,6 +1033,10 @@ def manage_active_jobs_cli(audit, choose) -> int:
         print("-" * 66)
 
         options = {}
+        if summary.active_total:
+            options[("Open Dashboard (HTML)", "Render and open unified HTML dashboard with batch cards and prompts.")] = (
+                "__dashboard__", None
+            )
         if by_phase["Pending"]:
             options[(f"Dispatch Pending Repair Job ({len(by_phase['Pending'])})", IMPACT[SEND])] = (SEND, by_phase["Pending"])
         if by_phase["Pending CDN Translation"]:
@@ -1062,28 +1067,37 @@ def manage_active_jobs_cli(audit, choose) -> int:
             )
         if not options:
             print("  No active repair jobs or undoable receipts.")
-            return 0
+            return mutated_sids if return_mutated else 0
 
         picked = choose("Manage Repair Jobs", options)
         if not picked:
-            return 0
+            return mutated_sids if return_mutated else 0
         action, payload = picked
+        if action == "__dashboard__":
+            dash = repair_story.open_repair_dashboard(audit.paths, enabled=launch)
+            if dash is None:
+                print("No active repair jobs to display in dashboard.")
+            continue
         if action == "__undo_dup__":
-            for idx, (rpath, data) in enumerate(payload, 1):
+            for idx, (_rpath, data) in enumerate(payload, 1):
                 print(f"  {idx}. {data['family']}/{data['sid']} · archived {len(data['archived'])} copy(ies) · {data['created']}")
             ans = input("Restore [A] All | number | [0] Cancel > ").strip().lower()
             if ans == "0" or not ans:
+                print("Cancelled.")
                 continue
             targets = payload if ans in ("a", "all", "*") else (
                 [payload[int(ans) - 1]] if ans.isdigit() and 1 <= int(ans) <= len(payload) else []
             )
             if not targets:
+                print("Cancelled.")
                 continue
             if input(f"Restore {len(targets)} duplicate archive receipt(s) from .bak [y/N] > ").strip().lower() != "y":
+                print("Cancelled.")
                 continue
             for rpath, data in targets:
                 try:
                     restored = duplicates.undo_duplicate_resolution(audit, rpath)
+                    mutated_sids.add((data["family"], data["sid"]))
                     print(f"Restored {data['family']}/{data['sid']}: {', '.join(str(p) for p in restored)}")
                 except Exception as exc:
                     print(f"Undo failed for {data['family']}/{data['sid']}: {exc}")
@@ -1091,14 +1105,17 @@ def manage_active_jobs_cli(audit, choose) -> int:
 
         keys = _pick_keys(action, payload)
         if not keys:
+            print("Cancelled.")
             continue
         via, publish = "agent", False
         if action == SEND:
             chosen = _prompt_transport(cfg_path=audit.config_path)
             if chosen is None:
+                print("Cancelled.")
                 continue
             via, publish = chosen
         if input(f"Confirm {action} for {len(keys)} episode(s) [y/N] > ").strip().lower() != "y":
+            print("Cancelled.")
             continue
         cache = {}
         try:
@@ -1106,6 +1123,7 @@ def manage_active_jobs_cli(audit, choose) -> int:
                 if action == SEND:
                     dest = repair_story.send(audit, [recs[k] for k in keys], via, publish=publish)
                     print("Dispatched:", dest)
+                    repair_story.open_repair_dashboard(audit.paths, enabled=launch)
                 else:
                     for key in keys:
                         r = recs[key]
@@ -1117,12 +1135,16 @@ def manage_active_jobs_cli(audit, choose) -> int:
                                 print(f"Queued {key} (Pending)")
                             elif action == COLLECT:
                                 repair_story.collect(audit, r, cache)
+                                if r["phase"] == "Installed":
+                                    mutated_sids.add((r["family"], r["sid"]))
                                 print(f"Collected {key} -> {r['phase']}")
                             elif action == REQUEUE:
                                 state.requeue_qc_blocked(audit, r)
                                 print(f"Re-queued {key} -> Pending")
                             elif action == RECOVER:
                                 state.recover_install(audit, r)
+                                if r["phase"] == "Installed":
+                                    mutated_sids.add((r["family"], r["sid"]))
                                 print(f"Recovered {key} -> {r['phase']}")
                             elif action == STOP:
                                 r["phase"] = "Pending"
@@ -1135,6 +1157,7 @@ def manage_active_jobs_cli(audit, choose) -> int:
                                 print(f"Verified proof OK: {key}")
                             elif action == UNDO:
                                 state.undo(audit, r)
+                                mutated_sids.add((r["family"], r["sid"]))
                                 print(f"Undone: {key}")
                         except Exception as exc:
                             print(f"{action} failed for {key}: {exc}")
