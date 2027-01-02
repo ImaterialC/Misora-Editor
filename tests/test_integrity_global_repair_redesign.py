@@ -222,6 +222,118 @@ class TestIntegrityGlobalRepairRedesign(unittest.TestCase):
         self.assertNotIn("\n", buf.getvalue())
         bar.close()
 
+    def test_try_base_l_translate_clears_stale_review(self) -> None:
+        from types import SimpleNamespace
+        from core import repair_plan
+        from core.story_family import LIPSYNC
+
+        jp_slot = installed.Slot("0:0:lipsync", "lipsync", "こんにちは", 0, 0, 0)
+        v_local = _make_view("1" * 64, layout="L_A", slots=(jp_slot,))
+        v_jp = _make_view("2" * 64, layout="L_A", slots=(jp_slot,))
+        src = installed.Source(Path("cdn.unity3d"), "10072000", "abc", (1, 1, 1, 1), True)
+        cand = installed.Candidate(
+            Path("lipsyncothers_lipsync_love_1033.unity3d"),
+            Path("Legacy_Global/lipsync_love/lipsyncothers_lipsync_love_1033.unity3d"),
+            LIPSYNC,
+            "love_1033",
+            False,
+            src,
+            global_sha="1" * 64,
+        )
+        row = integrity.Health(cand, "REVIEW", "1" * 64, 10, "", "2" * 64, "")
+        d = repair_plan.Decision(row, local=v_local, jp=v_jp, review=b'{"stale":true}')
+        audit = SimpleNamespace(read_only=False)
+        self.assertTrue(repair_plan._try_base_l_translate(d, audit, row, cand))
+        self.assertEqual(d.action, "Translate")
+        self.assertEqual(d.base, "L")
+        self.assertEqual(d.review, b"")
+
+    def test_v1613_story_packet_build_selected_no_nameerror(self) -> None:
+        from types import MappingProxyType, SimpleNamespace
+        from core import story_packet
+        from core.glossary_v4.catalog import DOMAINS, Snapshot
+        from core.lipsync_others import LipSyncOthersDocument
+        from core.story_ast import Record, StoryDocument
+        from core.story_family import ADV, LIPSYNC
+
+        glossary = Snapshot(
+            "0" * 64,
+            MappingProxyType({}),
+            MappingProxyType({d: () for d in DOMAINS}),
+            MappingProxyType({}),
+            (),
+            MappingProxyType({"guardrails": MappingProxyType({"forbidden_rhs_patterns": ()})}),
+            MappingProxyType({}),
+        )
+        # ADV repair packet with META title + numeric cmd 0 arg
+        adv_doc = StoryDocument([
+            Record(0, "title", ["1001001"]),
+            Record(0, "title", ["Episode One"]),
+            Record(6, "print", ["Pecorine", "こんにちは"]),
+        ])
+        loaded_adv = SimpleNamespace(
+            doc=adv_doc,
+            family=ADV,
+            sid="1001001",
+            asset_name="storydata_1001001",
+            asset_path_id=1,
+            fingerprint=SimpleNamespace(sha256="a" * 64),
+        )
+        _b, _f, _s, pkt = story_packet.build(loaded_adv, glossary, None, selected={(2, 1, 0)})
+        self.assertEqual(pkt.get("context_meta"), {"title": "Episode One"})
+
+        # LipSync repair packet (must not access doc.records)
+        ls_doc = LipSyncOthersDocument.from_typetree(
+            {"m_Name": "lipsync_love_1033", "recordList": [{"lines": "こんにちは", "is_enable": 1, "voice_id": "vo_1"}]}
+        )
+        loaded_ls = SimpleNamespace(
+            doc=ls_doc,
+            family=LIPSYNC,
+            sid="love_1033",
+            asset_name="lipsyncothers_lipsync_love_1033",
+            asset_path_id=2,
+            fingerprint=SimpleNamespace(sha256="b" * 64),
+        )
+        _b2, _f2, _s2, pkt2 = story_packet.build(loaded_ls, glossary, None, selected={(0, 0, 0)})
+        self.assertNotIn("context_meta", pkt2)
+        self.assertEqual(len(pkt2["lines"]), 1)
+
+    def test_v1613_story_reset_readonly_web_cache_and_toctou(self) -> None:
+        import os
+        import stat
+        from core import story_reset
+
+        with tempfile.TemporaryDirectory() as tmp_s:
+            tmp = Path(tmp_s)
+            tl = tmp / "tl"
+            res = tl / config._RESOURCES
+            (res / config.DEFAULT_OUTPUT_SUBDIR).mkdir(parents=True)
+            work = tmp / "work"
+            git_obj = work / ".local" / "web_cache" / "repo.git" / "objects" / "00" / "abc123"
+            git_obj.parent.mkdir(parents=True)
+            git_obj.write_bytes(b"git-loose-object")
+            os.chmod(git_obj, stat.S_IREAD)
+            try:
+                paths = config.WorkflowPaths(translation_root=tl, work_dir=work)
+                plan = story_reset.preview_reset(paths, "all", include_remote=False)
+                self.assertIn(git_obj, plan.paths)
+
+                # TOCTOU guard must still detect file mutation between preview and execute.
+                extra = work / ".local" / "web_cache" / "repo.git" / "objects" / "00" / "new_file"
+                extra.write_bytes(b"surprise")
+                with self.assertRaisesRegex(ValueError, "targets changed"):
+                    story_reset.execute_reset(paths, plan)
+                extra.unlink()
+
+                # Fresh preview + execute cleanly removes read-only Windows Git objects.
+                plan2 = story_reset.preview_reset(paths, "all", include_remote=False)
+                story_reset.execute_reset(paths, plan2)
+                self.assertFalse(git_obj.exists())
+                self.assertFalse((work / ".local" / "web_cache").exists())
+            finally:
+                if git_obj.exists():
+                    os.chmod(git_obj, stat.S_IWRITE | stat.S_IREAD)
+
 
 if __name__ == "__main__":
     unittest.main()

@@ -30,6 +30,11 @@ from .subtitle_io import open_bundle_subtitle
 
 BREAK = re.compile(r"(\\n|" + BREAK_RE.pattern + ")")
 META = {0: "title", 32: "subtitle", 1: "summary"}
+_NUMERIC_RE = re.compile(r"[+-]?\d+")
+
+
+def _is_numeric(value: str) -> bool:
+    return bool(_NUMERIC_RE.fullmatch(unicodedata.normalize("NFKC", value.strip())))
 _PURE_PUNCT_RE = re.compile(r"^[…・―─\-!?！？。、♪☆♡★～〜\s()（）「」『』.,:;]+$")
 _PUNCT_MAP = str.maketrans({
     "！": "!",
@@ -431,9 +436,9 @@ def build(loaded, glossary, resolution, evidence=None, *, auto_resolve_labels=Tr
         packet.pop("arc_overview", None)
         # Preserve read-only episode title/summary context for repair translators without making Box 0 editable.
         context_meta = {}
-        if family is ADV:
+        if not isinstance(loaded.doc, (LipSyncOthersDocument, SubtitleDocument)):
             for rec in loaded.doc.records:
-                if rec.cmd_id in META and rec.args and rec.args[0].strip() and not _number(rec.args[0]):
+                if rec.cmd_id in META and rec.args and rec.args[0].strip() and not _is_numeric(rec.args[0]):
                     role = META[rec.cmd_id]
                     context_meta.setdefault(role, rec.args[0].strip()[:240])
         if context_meta:

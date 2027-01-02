@@ -11,7 +11,7 @@ from pathlib import Path
 from . import bundle_integrity as integrity, global_reference, lipsync_others
 from . import regional_integrity as regional, story_config as config, story_worker as worker
 from . import voice_evidence
-from .installed_bundles import hazards, inspect_file, opened, read
+from .installed_bundles import hazards, inspect_file, opened, read, structural_warnings
 from .story_family import ADV, MOVIE
 from .story_files import ensure_safe_directory, write_bytes_atomic
 from .translation_inspector import Ledger, _content_signature, classify, japanese
@@ -332,7 +332,7 @@ def stage_values(audit, item, source, jp, expected, directory, *, modified_keys=
         integrity._save(loaded, doc, item.family, scratch, jp.sha)
     staged = inspect_file(item, scratch)
     if (staged.differences(jp) or staged.voices != jp.voices or staged.inactive != jp.inactive
-            or staged.hazards or staged.warnings or {s.key: _value(s) for s in staged.slots} != adjusted
+            or staged.hazards or structural_warnings(staged, jp) or {s.key: _value(s) for s in staged.slots} != adjusted
             or len(adjusted) != len(staged.slots)):
         raise ValueError("Draft failed JP structure or text preservation check")
     result = classify(item, staged, jp)

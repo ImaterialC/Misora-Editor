@@ -1,7 +1,7 @@
 # Misora — Current Project State
 
-**Snapshot:** 2027-01-02 · v1.6.12 24-Thread Parallelism, Static CLI Bar, Wrap Revert & LipSync Partial JP Fixes.
-**Version authority:** root `__init__.py` (1.6.12). Code merges advance compact +1 (DEC-31). See [release operations](docs/release.md) and [published versions](https://github.com/ImaterialC/Misora-Editor/releases).
+**Snapshot:** 2027-01-02 · v1.6.13 Reset Speed, Read-Only Cache Cleanup & Full Repair Lifecycle Fixes.
+**Version authority:** root `__init__.py` (1.6.13). Code merges advance compact +1 (DEC-31). See [release operations](docs/release.md) and [published versions](https://github.com/ImaterialC/Misora-Editor/releases).
 
 ## Current architecture
 

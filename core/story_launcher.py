@@ -2383,19 +2383,32 @@ def _review_unresolved_cli(audit, session, wrap, no_db, launch) -> None:
         if mode == "batch_park":
             if input(f"Back up {len(entries)} file(s) to {audit.backups} and remove from RedirectedResources [y/N] > ").strip().lower() != "y":
                 continue
+            from .translation_inspector import Ledger
+
             ok = failed = 0
             affected = set()
-            for e in entries:
-                r = e.row
-                try:
-                    data, _ = health.read(r.item.path, r.sha)
-                    health._backup(audit, r, data)
-                    r.item.path.unlink()
-                    affected.add((r.item.family.name, r.item.sid))
-                    ok += 1
-                except _ERRORS as exc:
-                    failed += 1
-                    print(f"Failed for {r.item.relative}: {exc}")
+            with lock(ensure_safe_directory(audit.state)):
+                ledger = Ledger(audit)
+                for e in entries:
+                    r = e.row
+                    try:
+                        if r.sha:
+                            data, _ = health.read(r.item.path, r.sha)
+                            target_row = r
+                        else:
+                            data, sha = health.read(r.item.path)
+                            target_row = health.replace(r, sha=sha) if hasattr(health, "replace") else r
+                            if not getattr(target_row, "sha", ""):
+                                from dataclasses import replace as _dc_replace
+                                target_row = _dc_replace(r, sha=sha)
+                        health._backup(audit, target_row, data)
+                        ledger.invalidate(r.item.relative)
+                        r.item.path.unlink()
+                        affected.add((r.item.family.name, r.item.sid))
+                        ok += 1
+                    except _ERRORS as exc:
+                        failed += 1
+                        print(f"Failed for {r.item.relative}: {exc}")
             print(f"Batch backup & remove complete: moved={ok}/{len(entries)} failed={failed}")
             if ok:
                 print(f"  Backups (.bak) saved in: {audit.backups}")
@@ -2441,7 +2454,6 @@ def _integrity_hub_cli(audit, session, wrap, no_db, launch, *, full_rescan_cb) -
             if e.bucket == rs.BUCKET_HEALTHY and e.provenance == "OFFICIAL_GLOBAL"
         )
         jp_ok = healthy_n - official_ok
-        actionable_n = session.actionable_count()
         dup_pairs = len(session.duplicate_groups)
         review_n = session.bucket_counts.get(rs.BUCKET_NEEDS_REVIEW, 0)
         wrap_entries = session.bucket_entries(rs.BUCKET_AUTO_WRAP)

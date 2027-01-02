@@ -162,8 +162,8 @@ def _select_parts(d, eligible=None):
                                     sha=worker.digest(text.encode()))
 
 
-def _is_safe_lipsync_inplace(item, local, jp) -> bool:
-    """True when LipSync local and JP share exact slot keys/count and all JP rows match CDN verbatim."""
+def _is_lipsync_slot_aligned(item, local, jp) -> bool:
+    """True when LipSync local and JP share exact slot keys, count, and placeholder flags."""
     if item.family is not LIPSYNC or local is None or jp is None:
         return False
     if len(local.slots) != len(jp.slots):
@@ -171,11 +171,21 @@ def _is_safe_lipsync_inplace(item, local, jp) -> bool:
     jp_by_key = {s.key: s for s in jp.slots}
     if len(jp_by_key) != len(local.slots):
         return False
-    has_jp = False
     for s in local.slots:
         ref = jp_by_key.get(s.key)
         if ref is None or s.placeholder != ref.placeholder:
             return False
+    return True
+
+
+def _is_safe_lipsync_inplace(item, local, jp) -> bool:
+    """True when LipSync local and JP share exact slot keys/count and all JP rows match CDN verbatim."""
+    if not _is_lipsync_slot_aligned(item, local, jp):
+        return False
+    jp_by_key = {s.key: s for s in jp.slots}
+    has_jp = False
+    for s in local.slots:
+        ref = jp_by_key[s.key]
         if s.placeholder is None and japanese(s.text):
             if s.text != ref.text:
                 return False
@@ -200,6 +210,7 @@ def _try_base_l_translate(d, audit, row, item) -> bool:
     if not layout_ok:
         return False
     d.base = "L"
+    d.review = b""
     d.expected = {s.key: merge._value(s) for s in d.local.slots}
     d.provenance = {s.key: ["Installed", [("Installed", s.key)]] for s in d.local.slots}
     _select_parts(d)
@@ -308,12 +319,13 @@ def assess_from_views(audit, row, *, view=None, jp=None, base=None, review=None)
                     )
                     if (
                         d.jp is not None
-                        and d.local.layout == d.jp.layout
+                        and (d.local.layout == d.jp.layout or _is_lipsync_slot_aligned(item, d.local, d.jp))
                         and not has_untranslated_jp
                         and not has_missing_content
                         and "EN" in d.evidence["L"]["languages"]
                     ):
                         d.action = "Healthy"
+                        d.review = b""
                         d.reason = "Verified JP-layout translation (Global-derived)"
                         return d
                 raise
@@ -391,14 +403,22 @@ def assess_from_views(audit, row, *, view=None, jp=None, base=None, review=None)
                         for r in ledger["rows"]}
         if preview.blocked or preview.audio:
             # For LipSync files where only timing/typed metadata differs on a row (e.g. love_1033),
-            # safe Base L in-place JP-row translation preserves 100% of installed timings and EN text.
-            if (
-                review is None
-                and not preview.audio
-                and not d.local.hazards
-                and _try_base_l_translate(d, audit, row, item)
-            ):
-                return d
+            # safe Base L in-place JP-row translation preserves 100% of installed timings and EN text;
+            # once all JP rows are translated, recognize the aligned file as Healthy.
+            if review is None and not preview.audio and not d.local.hazards:
+                if _try_base_l_translate(d, audit, row, item):
+                    return d
+                if (
+                    not structural_warnings(d.local, d.jp)
+                    and _is_lipsync_slot_aligned(item, d.local, d.jp)
+                    and not has_untranslated_jp
+                    and not has_missing_content
+                    and "EN" in d.evidence["L"]["languages"]
+                ):
+                    d.action = "Healthy"
+                    d.review = b""
+                    d.reason = "Verified LipSync translation (timing metadata preserved)"
+                    return d
             d.evidence["comparison"] = dict(ledger["sequences"], JP=ledger["rows"])
             reason = " · ".join((*preview.blocked, *preview.audio))
             # A text conflict elsewhere cannot move an address in identical ADV layouts.

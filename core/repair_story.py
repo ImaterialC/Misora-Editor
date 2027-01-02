@@ -91,6 +91,15 @@ def send(audit, selected, via, *, publish=False):
     glossary = load(lib.glossary_path)
     wf = config.load_misora_config(audit.config_path).get("story_workflow", {})
     no_db = wf.get("no_db") is True
+    # LipSync and Movie never use the unit DB; for ADV, fall back cleanly to --no-db
+    # when master_db is unset and the default derived DB is absent (explicit broken paths still fail).
+    if all(r["family"] != "adv" for r in selected):
+        no_db = True
+    elif not no_db and lib.paths.master_db is None:
+        default_db = lib.paths.cdn_root / "master_cdb_derived.db"
+        if not config._regular_db(default_db):
+            no_db = True
+            print("Note: master DB not configured; dispatching repair in glossary-only (--no-db) mode.")
     resolution = units.resolve(lib.dispatch_db(no_db), glossary, no_db=no_db)
     packets, attempts = {}, {}
     tokens, slots = config.BATCH_OVERHEAD_TOKENS, 0

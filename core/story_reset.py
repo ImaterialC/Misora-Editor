@@ -6,17 +6,22 @@ import os
 from contextlib import nullcontext
 import re
 import stat
+import threading
+import time
 from dataclasses import dataclass
 from pathlib import Path
 
-from . import story_apply, story_progress as _progress, story_web
+from . import story_apply, story_parallel as _parallel, story_progress as _progress, story_web
 from .story_config import (
     DEFAULT_CONFIG_FILENAME, DEFAULT_OUTPUT_SUBDIR, IGNORED_RESOURCE_DIRS, WorkflowPaths,
     _REPO_ROOT, _RESOURCES, checked, lock,
 )
 from .story_dispatch import RUN, read_record
 from .story_family import FAMILIES, family_for
-from .story_files import StoryError, assert_no_reparse_in_path, ensure_safe_directory, validate_safe_relative_path
+from .story_files import (
+    StoryError, StoryValidationError, assert_no_reparse_in_path, ensure_safe_directory,
+    is_reparse_or_symlink, validate_safe_relative_path,
+)
 from .story_holds import LEDGER
 
 SCOPES = ("active", "work", "installed", "all")
@@ -34,6 +39,7 @@ class _Entry:
     path: Path
     directory: bool
     identity: tuple[int, ...]
+    hashed: bool = True
 
 
 @dataclass(frozen=True)
@@ -126,19 +132,29 @@ def _roots(paths, installed, config_path):
     return work, output, tuple(p.resolve() if p else None for p in (work, output, paths.translation_root, config_path, *protected))
 
 
-def _entry(path: Path) -> _Entry:
+def _entry(path: Path, *, strict_hash: bool = True, verify_ancestors: bool = True) -> _Entry:
     validate_safe_relative_path(path.name)
-    info = assert_no_reparse_in_path(path, must_exist=True).lstat()
+    if verify_ancestors:
+        info = assert_no_reparse_in_path(path, must_exist=True).lstat()
+    else:
+        info = os.lstat(path)
+        if is_reparse_or_symlink(info):
+            raise StoryValidationError(f"Symlink or reparse point rejected at '{path}'.")
     directory = stat.S_ISDIR(info.st_mode)
     if not directory and (not stat.S_ISREG(info.st_mode) or info.st_nlink != 1):
         raise ValueError(f"Unsafe reset target: {path}")
     # Directory timestamps change as we unlink their children.
     identity = (info.st_dev, info.st_ino)
+    hashed = False
     if not directory:
-        with path.open("rb") as stream:
-            digest = hashlib.file_digest(stream, "sha256").digest()
-        identity += (info.st_size, info.st_mtime_ns, int.from_bytes(digest, "big"))
-    return _Entry(path, directory, identity)
+        if strict_hash:
+            with path.open("rb") as stream:
+                digest = hashlib.file_digest(stream, "sha256").digest()
+            identity += (info.st_size, info.st_mtime_ns, int.from_bytes(digest, "big"))
+            hashed = True
+        else:
+            identity += (info.st_size, info.st_mtime_ns)
+    return _Entry(path, directory, identity, hashed=hashed)
 
 
 def _children(path):
@@ -149,9 +165,18 @@ def _children(path):
     return sorted(path.iterdir())
 
 
-def _tree(path, *, bundles=False, directory=None, warnings=None):
+def _tree(
+    path,
+    *,
+    bundles=False,
+    directory=None,
+    warnings=None,
+    strict_hash: bool = True,
+    verify_root: bool = True,
+    progress_cb=None,
+):
     """Postorder enumeration. No recursive delete can absorb an unreviewed addition."""
-    item = _entry(path)
+    item = _entry(path, strict_hash=strict_hash, verify_ancestors=verify_root)
     if directory is not None and item.directory != directory:
         if warnings is not None:
             warnings.append(f"Skipping unrelated entry of unexpected type: {path}")
@@ -161,20 +186,34 @@ def _tree(path, *, bundles=False, directory=None, warnings=None):
         return
     if item.directory:
         removable = True
-        for child in sorted(path.iterdir()):
+        with os.scandir(path) as it:
+            children = sorted((Path(e.path) for e in it), key=lambda p: p.name)
+        for child in children:
             last = None
-            for last in _tree(child, bundles=bundles):
+            for last in _tree(
+                child,
+                bundles=bundles,
+                strict_hash=strict_hash,
+                verify_root=False,
+                progress_cb=progress_cb,
+            ):
                 yield last
             if last is None or last.path != child:
                 removable = False
         if bundles and directory is None and removable:
+            if progress_cb is not None:
+                progress_cb(1)
             yield item
     if bundles:
         if not item.directory and path.suffix.lower() == ".unity3d":
+            if progress_cb is not None:
+                progress_cb(1)
             yield item
     elif path.name.casefold() == DEFAULT_CONFIG_FILENAME:
         raise ValueError(f"Protected file in job folder: {path}")
     else:
+        if progress_cb is not None:
+            progress_cb(1)
         yield item
 
 
@@ -237,7 +276,16 @@ def _active_repair_runs_and_protected(work: Path, state: Path, resources: Path |
     return active_runs, protected_journals, protected_dup_receipts, notes
 
 
-def _work_entries(work, runs, warnings, *, include_proven_ledger: bool = False, resources: Path | None = None):
+def _work_entries(
+    work,
+    runs,
+    warnings,
+    *,
+    include_proven_ledger: bool = False,
+    resources: Path | None = None,
+    workers: int = 1,
+    progress_cb=None,
+):
     # None means all work. An empty selection must never widen to all work.
     state = work / ".local"
     caches = _ALL_CACHES if include_proven_ledger else _WORK_CACHES
@@ -245,11 +293,15 @@ def _work_entries(work, runs, warnings, *, include_proven_ledger: bool = False, 
         active_repair_runs, protected_journals, protected_dups, repair_notes = _active_repair_runs_and_protected(
             work, state, resources
         )
+        # Collect independent top-level targets in deterministic order, then scan in parallel.
+        # Throwaway caches/job directories use stat-only identity (no 3x multi-GB SHA-256 reads)
+        # while active run JSON records keep strict SHA-256.
+        tasks: list[tuple[Path, bool | None, bool, str]] = []
         for path in _children(work):
             if _SINGLE_ZIP.fullmatch(path.name):
-                yield from _tree(path, directory=False, warnings=warnings)
+                tasks.append((path, False, False, path.name))
             elif path.name in (*_RUN_FOLDERS, "inbox"):
-                yield from _tree(path, directory=True, warnings=warnings)
+                tasks.append((path, True, False, path.name))
             elif path.name == "RepairJobs":
                 if not include_proven_ledger and active_repair_runs:
                     for child in _children(path):
@@ -257,16 +309,16 @@ def _work_entries(work, runs, warnings, *, include_proven_ledger: bool = False, 
                         if stem in active_repair_runs:
                             warnings.append(f"Preserving active RepairJobs artifact: {child.name}")
                             continue
-                        yield from _tree(child, warnings=warnings)
+                        tasks.append((child, None, False, f"RepairJobs/{child.name}"))
                 else:
-                    yield from _tree(path, directory=True, warnings=warnings)
+                    tasks.append((path, True, False, "RepairJobs"))
             elif any(re.fullmatch(f.pattern, path.name) for f in FAMILIES.values()):
-                yield from _tree(path, directory=True, warnings=warnings)
+                tasks.append((path, True, False, path.name))
         for path in _children(state):
             if RUN.fullmatch(path.name) or path.name in (
                 "glossary_snapshots", "web_cache", "IntegrityReports", "repair_reviews",
             ):
-                yield from _tree(path, directory=True, warnings=warnings)
+                tasks.append((path, True, False, f".local/{path.name}"))
             elif path.name == "global_repair":
                 if not include_proven_ledger:
                     if protected_journals:
@@ -278,14 +330,14 @@ def _work_entries(work, runs, warnings, *, include_proven_ledger: bool = False, 
                         if root_dir.is_dir():
                             for child in _children(root_dir):
                                 if child.is_file() and child.resolve() not in protected_journals:
-                                    yield from _tree(child, directory=False, warnings=warnings)
+                                    tasks.append((child, False, False, ".local/global_repair"))
                 else:
                     if protected_journals:
                         warnings.append(
                             f"Reset All will remove {len(protected_journals)} repair journal(s) in .local/global_repair/ "
                             "(backups in backup folder remain intact)."
                         )
-                    yield from _tree(path, directory=True, warnings=warnings)
+                    tasks.append((path, True, False, ".local/global_repair"))
             elif path.name == "duplicate_resolutions":
                 if not include_proven_ledger:
                     if protected_dups:
@@ -294,36 +346,57 @@ def _work_entries(work, runs, warnings, *, include_proven_ledger: bool = False, 
                         )
                     for child in _children(path):
                         if child.is_file() and child.resolve() not in protected_dups:
-                            yield from _tree(child, directory=False, warnings=warnings)
+                            tasks.append((child, False, False, ".local/duplicate_resolutions"))
                 else:
                     if protected_dups:
                         warnings.append(
                             f"Reset All will remove {len(protected_dups)} duplicate-resolution receipt(s) "
                             "(backups in backup folder remain intact)."
                         )
-                    yield from _tree(path, directory=True, warnings=warnings)
-            elif path.name in caches or (path.suffix == ".json" and RUN.fullmatch(path.stem)):
-                yield from _tree(path, directory=False, warnings=warnings)
+                    tasks.append((path, True, False, ".local/duplicate_resolutions"))
+            elif path.name in caches:
+                tasks.append((path, False, False, f".local/{path.name}"))
+            elif path.suffix == ".json" and RUN.fullmatch(path.stem):
+                tasks.append((path, False, True, f".local/{path.name}"))
+
+        def _scan_task(spec: tuple[Path, bool | None, bool, str]) -> tuple[list[_Entry], list[str]]:
+            target, is_dir, strict_h, label = spec
+            local_warns: list[str] = []
+            cb = (lambda n, lbl=label: progress_cb(n, lbl)) if progress_cb is not None else None
+            entries = list(_tree(target, directory=is_dir, warnings=local_warns, strict_hash=strict_h, progress_cb=cb))
+            return entries, local_warns
+
+        if len(tasks) > 1 and workers > 1:
+            scanned = _parallel.parallel_map(
+                tasks, _scan_task, max_workers=min(len(tasks), workers), thread_name_prefix="misora-reset-scan"
+            )
+        else:
+            scanned = [_scan_task(t) for t in tasks]
+
+        for entries, local_warns in scanned:
+            warnings.extend(local_warns)
+            yield from entries
         warnings.extend(repair_notes)
         return
     for run in runs:
         for name in _RUN_FOLDERS:
             path = checked(work / name / run)
             if path.exists():
-                yield from _tree(path, directory=True)
+                cb = (lambda n, lbl=f"{name}/{run}": progress_cb(n, lbl)) if progress_cb is not None else None
+                yield from _tree(path, directory=True, strict_hash=False, progress_cb=cb)
         # A partially applied queue can still own installed bundles. Keep its journals.
         journals = checked(state / run)
         if journals.is_dir() and not any(journals.iterdir()):
-            yield _entry(journals)
-        yield _entry(state / (run + ".json"))
+            yield _entry(journals, strict_hash=False)
+        yield _entry(state / (run + ".json"), strict_hash=True)
     for path in _children(work):
         match = _SINGLE_ZIP.fullmatch(path.name)
         if match and match[1] in runs:
-            yield from _tree(path, directory=False)
+            yield from _tree(path, directory=False, strict_hash=False)
     # Remove stale latest_dashboard.html when active runs are deleted so deleted runs don't linger.
     latest_html = checked(work / "dashboards" / "latest_dashboard.html")
     if runs and latest_html.is_file():
-        yield _entry(latest_html)
+        yield _entry(latest_html, strict_hash=False)
 
 
 def _install_plan(work, output):
@@ -411,7 +484,22 @@ def preview_reset(paths: WorkflowPaths, scope: str, run: str | None = None, *,
             runs = (run,)
     spinner = (_progress.Spinner(f"Scanning reset targets ({scope})", auto_tick=True, cancel_hint=True)
                if show_progress else nullcontext())
-    with spinner:
+    scan_workers = _parallel.default_cpu_workers(getattr(paths, "workers", 0))
+    with spinner as sp:
+        prog_lock = threading.Lock()
+        prog_state = [0, 0.0]
+
+        def _on_scan_progress(delta: int, label: str = "") -> None:
+            if not show_progress or sp is None:
+                return
+            with prog_lock:
+                prog_state[0] += delta
+                now_t = time.monotonic()
+                if prog_state[0] % 250 == 0 or (now_t - prog_state[1]) >= 0.15:
+                    prog_state[1] = now_t
+                    suffix = f" · {label}" if label else ""
+                    sp.tick(f"{prog_state[0]:,} items{suffix}")
+
         receipts, remaining, disputes = _install_plan(work, output) if output else ((), (), ())
         entries = () if scope == "installed" else tuple(
             _work_entries(
@@ -420,6 +508,8 @@ def preview_reset(paths: WorkflowPaths, scope: str, run: str | None = None, *,
                 warnings,
                 include_proven_ledger=scope == "all",
                 resources=(paths.translation_root / _RESOURCES) if paths.translation_root else None,
+                workers=scan_workers,
+                progress_cb=_on_scan_progress if show_progress else None,
             )
         )
         slug, remote, notices, head, trees = _remote_plan(
@@ -430,6 +520,28 @@ def preview_reset(paths: WorkflowPaths, scope: str, run: str | None = None, *,
                         remote_head_sha=head, remote_run_trees=trees, include_remote=include_remote,
                         endpoint_digest=hashlib.sha256((remote_url_override or "").encode()).hexdigest(),
                         roots=roots, disputed=len(disputes))
+
+
+def _unlink_verified(item: _Entry, expected: _Entry) -> None:
+    """Verify non-symlink identity before unlinking; clear Windows read-only attribute if needed."""
+    if _entry(item.path, strict_hash=expected.hashed, verify_ancestors=False) != expected:
+        raise ValueError(f"Reset target changed: {item.path}")
+    try:
+        item.path.unlink()
+    except PermissionError:
+        os.chmod(item.path, stat.S_IWRITE | stat.S_IREAD)
+        item.path.unlink()
+
+
+def _rmdir_verified(item: _Entry, expected: _Entry) -> None:
+    """Verify non-symlink directory identity before rmdir; clear read-only attribute if needed."""
+    if _entry(item.path, strict_hash=False, verify_ancestors=False) != expected:
+        raise ValueError(f"Reset target changed: {item.path}")
+    try:
+        item.path.rmdir()
+    except PermissionError:
+        os.chmod(item.path, stat.S_IWRITE | stat.S_IREAD | stat.S_IEXEC)
+        item.path.rmdir()
 
 
 def execute_reset(paths: WorkflowPaths, preview: ResetPreview, *,
@@ -444,6 +556,7 @@ def execute_reset(paths: WorkflowPaths, preview: ResetPreview, *,
     with lock(ensure_safe_directory(work / ".local"), action=f"reset:{preview.scope}"):
         plan = preview_reset(
             paths, preview.scope, preview.selected_run, config_path=config_path,
+            show_progress=show_progress,
             include_remote=preview.include_remote, remote_url_override=remote_url_override,
         )
         if plan != preview:
@@ -458,7 +571,7 @@ def execute_reset(paths: WorkflowPaths, preview: ResetPreview, *,
             )
             if not remote_commit or removed != preview.remote_runs:
                 raise ValueError("Remote cleanup not confirmed. Preview again before local reset.")
-        updated = {}
+        updated: dict[Path, _Entry] = {}
         total_ops = len(plan.receipts) + len(plan.remaining) + len(plan.work)
         bar_ctx = _progress.ProgressBar(total_ops, f"Executing reset ({preview.scope})") if (show_progress and total_ops) else None
         bar = bar_ctx.__enter__() if bar_ctx else None
@@ -468,22 +581,44 @@ def execute_reset(paths: WorkflowPaths, preview: ResetPreview, *,
                 if bar:
                     bar.advance(1, detail=f"undo {journal.stem}")
                 dest = checked(output / family_for(journal.stem).filename(journal.stem))
-                current = _entry(dest) if dest.exists() else None
-                if _entry(journal) != receipt.journal or current != receipt.destination:
+                current = _entry(dest, strict_hash=True) if dest.exists() else None
+                if _entry(journal, strict_hash=True) != receipt.journal or current != receipt.destination:
                     raise ValueError(f"Receipt or bundle changed: {journal}")
                 story_apply.undo(journal.stem, output, journal, expected_run=journal.parent.name,
                                  expected_source_sha=receipt.source_sha)
                 # Undo replaces its own journal atomically before a full work wipe.
-                updated[journal] = _entry(journal)
-            for item in (*plan.remaining, *plan.work):
+                updated[journal] = _entry(journal, strict_hash=True)
+            for item in plan.remaining:
                 if bar:
                     bar.advance(1, detail=item.path.name)
-                if _entry(item.path) != updated.get(item.path, item):
-                    raise ValueError(f"Reset target changed: {item.path}")
+                expected = updated.get(item.path, item)
                 if item.directory:
-                    item.path.rmdir()
+                    _rmdir_verified(item, expected)
                 else:
-                    item.path.unlink()
+                    _unlink_verified(item, expected)
+            work_files = [item for item in plan.work if not item.directory]
+            work_dirs = [item for item in plan.work if item.directory]
+            del_workers = min(16, _parallel.default_cpu_workers(getattr(paths, "workers", 0)))
+            if len(work_files) > 32 and del_workers > 1:
+                def _del_file(item: _Entry) -> None:
+                    _unlink_verified(item, updated.get(item.path, item))
+
+                _parallel.parallel_map(
+                    work_files,
+                    _del_file,
+                    max_workers=del_workers,
+                    on_progress=(lambda _n, _t, it: bar.advance(1, detail=it.path.name)) if bar else None,
+                    thread_name_prefix="misora-reset-del",
+                )
+            else:
+                for item in work_files:
+                    if bar:
+                        bar.advance(1, detail=item.path.name)
+                    _unlink_verified(item, updated.get(item.path, item))
+            for item in work_dirs:
+                if bar:
+                    bar.advance(1, detail=item.path.name)
+                _rmdir_verified(item, updated.get(item.path, item))
             if preview.scope == "all" and config_path is not None:
                 from .story_config import load_misora_config, save_workflow_config
                 wf_cfg = load_misora_config(checked(config_path)).get("story_workflow", {})
