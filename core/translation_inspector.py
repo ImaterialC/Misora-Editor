@@ -10,7 +10,7 @@ from . import global_reference
 from .regional_integrity import Comparison, align, compare
 from . import story_config as config, story_worker as worker
 from .glossary_v4.masking import PROTECTED_SPAN_RE
-from .installed_bundles import Audit, Candidate, Slot, inspect_file, read, stamp
+from .installed_bundles import Audit, Candidate, Slot, inspect_file, read, stamp, structural_warnings
 from .story_files import ensure_safe_directory, write_bytes_atomic
 
 
@@ -66,8 +66,10 @@ def classify(item, view, original=None, proven=(), reason=""):
         reasons.append("DUPLICATE_CONFLICT")
     if item.misnamed:
         reasons.append("MISNAMED")
-    protected = (global_reference.protect(item, view.sha, original.sha if original else None)
-                 or bool(view.hazards or view.warnings or set(drift) - {"others"}))
+    protected = (
+        global_reference.protect(item, view.sha, original.sha if original else None, view=view, jp=original)
+        or bool(view.hazards or structural_warnings(view, original) or set(drift) - {"others"})
+    )
     if protected:
         reasons.append("Protected · compare before editing")
     findings = []
@@ -92,7 +94,7 @@ def classify(item, view, original=None, proven=(), reason=""):
             findings.append(Finding("UNTRANSLATED_JP", slot, jp.text if jp else ""))
     kinds = {f.status for f in findings}
     status = "MIXED_INCOMPLETE" if len(kinds) > 1 else next(iter(kinds), "CLEAN")
-    if status == "CLEAN" and (view.hazards or view.warnings or item.duplicate or item.misnamed or drift):
+    if status == "CLEAN" and (view.hazards or structural_warnings(view, original) or item.duplicate or item.misnamed or drift):
         status = "REVIEW"
     return Inspection(item, status, view.sha, tuple(findings), legit, labels,
                       " · ".join(filter(None, reasons)), original.sha if original else None, protected)
@@ -191,10 +193,10 @@ def _inspect(audit, item, data, registry, deep, include_original=False):
     _, sha = read(item.path)
     if before != stamp(item.path) or (src and stamp(src.path) != src.stat):
         raise ValueError("file changed before cache lookup")
-    # Never reuse a JP-only clean result for a regional, conflicting or renamed file.
-    regional = global_reference.protect(item, sha) or item.misnamed
-    deep = deep or regional
-    binding = worker.digest(worker.encode(["regional-v1", item.global_sha, str(item.path),
+    # Never reuse a JP-only clean result for a potentially regional, conflicting or renamed file.
+    may_be_regional = global_reference.protect(item, sha) or item.misnamed
+    deep = deep or may_be_regional
+    binding = worker.digest(worker.encode(["regional-v2", item.global_sha, str(item.path),
                                            before, sha, signature, registry]))
     cached = data["verified_bundles"].get(rel)
     if not deep and cached and cached["binding"] == binding and cached["sha256"] == sha:
@@ -211,7 +213,7 @@ def _inspect(audit, item, data, registry, deep, include_original=False):
     proven = set(proof["empty_slots"]) if proof else set()
     original = None
     reason = ""
-    if regional or blanks - proven or any(
+    if may_be_regional or blanks - proven or any(
             s.role != "label" and japanese(s.text) for s in view.slots):
         try:
             original = audit.pristine(item)
@@ -220,6 +222,11 @@ def _inspect(audit, item, data, registry, deep, include_original=False):
         if original and not view.differences(original):
             proof = dict(binding=proof_binding, cdn_sha256=original.sha,
                          empty_slots=[s.key for s in original.slots if s.blank and s.role != "label"])
+    # Re-evaluate regional protection with loaded views so Auto/Misora JP-layout overlaps are unlocked.
+    regional = (
+        global_reference.protect(item, sha, original.sha if original else None, view=view, jp=original)
+        or item.misnamed
+    )
     result = classify(item, view, original, proven if not original else (), reason)
     if regional:
         comparison = compare(audit, item, view, original, result)

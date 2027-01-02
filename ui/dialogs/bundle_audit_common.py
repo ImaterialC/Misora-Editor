@@ -9,6 +9,8 @@ from contextlib import suppress
 from datetime import datetime
 from tkinter import filedialog, messagebox, ttk
 
+from pathlib import Path
+
 from assets.icon import apply_window_icon
 from core import bundle_integrity as integrity
 from core import regional_merge
@@ -17,6 +19,7 @@ from core import translation_inspector as translations
 from core.story_family import FAMILIES
 from ui.geometry import _get_work_area, sanitize_window_geometry
 from ui.kernels import bundle_tools_kernel as host
+from ui.modal_grab import acquire_modal
 from ui.theme_utils import _ensure_wcag_fg
 
 FAMILIES_UI = ("All", "ADV", "LipSync", "Movie")
@@ -25,6 +28,7 @@ INFORMATIONAL = CLEAN | integrity.INFORMATIONAL
 PAGE = 200
 ACTIONS = {
     "global_repair": "Global Auto Repair",
+    "resolve_duplicates": "Resolve Duplicates",
     "apply_merge": "Install reviewed merge",
     "undo_merge": "Undo reviewed merge",
     "rename": "Auto-Rename",
@@ -35,6 +39,25 @@ ACTIONS = {
     "fill": "Auto-Fill from XUAT / Backup",
     "quarantine": "Quarantine & Re-translate",
 }
+
+
+def _clone_session_for_worker(session):
+    """Shallow-copy session containers so worker thread never mutates UI-thread state in place."""
+    import copy
+    cloned = copy.copy(session)
+    cloned.events = list(session.events)
+    cloned.initial = dict(session.initial)
+    cloned.previews = dict(session.previews)
+    cloned.rows = list(session.rows)
+    cloned.entries = list(session.entries)
+    cloned.decisions = list(session.decisions)
+    cloned.by_path = dict(session.by_path)
+    cloned.by_key = dict(session.by_key)
+    cloned.history = {k: dict(v) for k, v in session.history.items()}
+    cloned.duplicate_receipts = list(session.duplicate_receipts)
+    cloned.bucket_counts = dict(session.bucket_counts)
+    cloned.review_groups = {k: list(v) for k, v in session.review_groups.items()}
+    return cloned
 
 
 def _execute(job, selection, row, option, cancel, progress):
@@ -48,14 +71,43 @@ def _execute(job, selection, row, option, cancel, progress):
         if inspector:
             rows = translations.inspect_translations(audit, deep=deep, include_original=True, **args)
             return tuple(rows), tuple(integrity.inspection_backups(audit, rows))
-        rows = tuple(integrity.check_integrity(audit, **args))
+        triples = integrity.check_integrity_with_views(audit, **args)
+        rows = tuple(r for r, _lv, _jv in triples)
         if audit.read_only or cancel.is_set():
             return rows, ()
+        views = {str(r.item.path): (lv, jv) for r, lv, jv in triples}
         from core.repair_session import Session
-        return rows, (), Session(audit, rows, args)
+        # Desktop scan never pops the browser open automatically (explicit Open HTML Report button instead).
+        return rows, (), Session(audit, rows, args, auto=False, views=views)
     if job == "global_repair":
         session, action, keys, via, publish = option
-        return session.run(audit, action, keys, via, publish), (), session
+        fresh = _clone_session_for_worker(session)
+        rows = fresh.run(audit, action, keys, via, publish)
+        return tuple(rows), (), fresh
+    if job == "resolve_duplicates":
+        from core import repair_duplicates
+        session, plan_pairs = option
+        fresh = _clone_session_for_worker(session)
+        resolved = []
+        failed = []
+        affected = set()
+        for grp, keep_path in plan_pairs:
+            if cancel.is_set():
+                break
+            progress(f"Resolving duplicate {grp.key}…")
+            try:
+                receipt = repair_duplicates.resolve_duplicate_group(audit, grp, keep_path)
+                resolved.append((grp.key, str(receipt)))
+                affected.add((grp.family, grp.sid))
+            except Exception as exc:
+                failed.append((grp.key, str(exc) or type(exc).__name__))
+        rows = tuple(fresh.refresh_sids(audit, affected)) if affected else tuple(fresh.rows)
+        fresh.message = (
+            f"Resolved {len(resolved)} duplicate pair(s)"
+            + (f" · {len(failed)} failed" if failed else "")
+            + ("\n" + "\n".join(f"{k}: {m}" for k, m in failed[:5]) if failed else "")
+        )
+        return rows, (), fresh
     if job == "compare":
         return regional_merge.compare_with_jp(audit, row)
     if job == "merge":
@@ -215,7 +267,16 @@ class BundleAuditDialog:
         summary = bar()
         self.filters = ("All", "Problems only", "Clean") + (("Cached",) if self.inspector else ())
         if not self.inspector:
-            self.filters = ("Problems only", "All", "Clean", "GLOBAL_OK", "REGIONAL_DIFFERENCE", "AUDIO_UNVERIFIED")
+            self.filters = (
+                "Actionable",
+                "Auto-Wrap",
+                "Duplicates",
+                "Translation Queue",
+                "Manual Review",
+                "Healthy",
+                "All",
+                "AUDIO_UNVERIFIED",
+            )
         self.filter = combo(summary, self.filters, 23, self._filter)
         self.summary = ttk.Label(summary, width=1)
         self.summary.pack(side="left", fill="x", expand=True)
@@ -239,7 +300,9 @@ class BundleAuditDialog:
                 button(bottom, key, ACTIONS[key], lambda k=key: self._request(k))
         if not self.inspector:
             repair = bar("bottom")
-            button(repair, "global_repair", "Global Auto Repair · Auto Story…", self._global_repair)
+            button(repair, "global_repair", "Global Repair & Jobs…", self._global_repair)
+            button(repair, "resolve_duplicates", "Resolve Duplicates…", self._resolve_duplicates)
+            button(repair, "open_report", "Open HTML Report", self._open_html_report)
             button(repair, "repair", "Container Repair (0)", lambda: self._request("repair"))
             button(repair, "compare", "Compare with JP…", lambda: self._start("compare", self._row()), "right")
             self.repair_hint = ttk.Label(repair, width=1)
@@ -367,16 +430,56 @@ class BundleAuditDialog:
 
     def _filter(self):
         option = self.filter.get()
-        self.filtered = tuple(r for r in self.rows if
-                              option == "All" or (option == "Problems only" and r.status not in INFORMATIONAL)
-                              or (option == "AUDIO_UNVERIFIED" and r.audio_unverified)
-                              or (option == "Clean" and r.status in CLEAN)
-                              or (option == "Cached" and r.status == "CLEAN_CACHED")
-                              or r.status == option)
+        session = getattr(self, "repair_session", None)
+        if not self.inspector and session is not None:
+            import os as _os
+            by_path = session.by_path
+
+            def _bucket_of(r):
+                entry = by_path.get(_os.path.normcase(_os.path.abspath(str(r.item.path))))
+                return entry.bucket if entry is not None else ""
+
+            if option == "All":
+                self.filtered = tuple(self.rows)
+            elif option == "Actionable":
+                self.filtered = tuple(r for r in self.rows if _bucket_of(r) != "HEALTHY")
+            elif option == "Auto-Wrap":
+                self.filtered = tuple(r for r in self.rows if _bucket_of(r) == "AUTO_WRAP")
+            elif option == "Duplicates":
+                self.filtered = tuple(r for r in self.rows if _bucket_of(r) == "DUPLICATE_PAIR")
+            elif option == "Translation Queue":
+                self.filtered = tuple(
+                    r for r in self.rows if _bucket_of(r) in ("JP_ONLY_GLOBAL", "UNTRANSLATED_JP")
+                )
+            elif option == "Manual Review":
+                self.filtered = tuple(r for r in self.rows if _bucket_of(r) == "NEEDS_REVIEW")
+            elif option == "Healthy":
+                self.filtered = tuple(r for r in self.rows if _bucket_of(r) == "HEALTHY")
+            elif option == "AUDIO_UNVERIFIED":
+                self.filtered = tuple(r for r in self.rows if r.audio_unverified)
+            else:
+                self.filtered = tuple(r for r in self.rows if r.status == option)
+        else:
+            self.filtered = tuple(
+                r for r in self.rows if
+                option == "All"
+                or (option in ("Problems only", "Actionable") and r.status not in INFORMATIONAL)
+                or (option == "Auto-Wrap" and getattr(r, "can_revert_wrap", False))
+                or (option == "Duplicates" and r.item.duplicate)
+                or (option == "AUDIO_UNVERIFIED" and r.audio_unverified)
+                or (option in ("Clean", "Healthy") and r.status in INFORMATIONAL)
+                or (option == "Cached" and r.status == "CLEAN_CACHED")
+                or r.status == option
+            )
         if not self.inspector:
             installed = self.selection and self.selection.installed
             self.repair_count = sum(r.can_repair for r in self.rows) if installed else 0
             self.buttons["repair"].configure(text=f"Container Repair ({self.repair_count})")
+            dup_pairs = len(session.duplicate_groups) if session is not None else 0
+            if "resolve_duplicates" in self.buttons:
+                self.buttons["resolve_duplicates"].configure(
+                    text=f"Resolve Duplicates ({dup_pairs})…" if dup_pairs else "Resolve Duplicates…"
+                )
         summary = self.counts(self.rows)
         self.summary.configure(text=summary if self.rows else "No results")
         self.page = 0
@@ -493,6 +596,9 @@ class BundleAuditDialog:
             self.repair_hint.configure(text=hint)
         if s and s.installed and getattr(self, "repair_session", None):
             allowed.add("global_repair")
+            allowed.add("open_report")
+            if self.repair_session.duplicate_groups:
+                allowed.add("resolve_duplicates")
         if s and s.installed and any(getattr(r, "can_revert_wrap", False) for r in self.rows):
             allowed.add("revert_wrap_all")
         for k in ("close", "browse", "cross"):
@@ -551,17 +657,134 @@ class BundleAuditDialog:
         if answer is not None:
             self._start("clear", option=answer)
 
+    def _open_html_report(self):
+        session = getattr(self, "repair_session", None)
+        if not session:
+            return
+        warning = session.open(session.report)
+        if warning:
+            messagebox.showwarning("Open HTML Report", warning, parent=self.window)
+
+    def _style_child_modal(self, dialog, *listboxes):
+        t = self.app.theme
+        self.app._apply_windows_title_bar_theme(dialog)
+        dialog.configure(bg=t["bg_dark"])
+        bg = t["bg_editor"]
+        fg = _ensure_wcag_fg(t["fg_text"], bg, min_ratio=4.5)
+        sel_bg = t["misora_pink"]
+        sel_fg = _ensure_wcag_fg(t["fg_text"], sel_bg, min_ratio=4.5)
+        for lb in listboxes:
+            lb.configure(bg=bg, fg=fg, selectbackground=sel_bg, selectforeground=sel_fg,
+                         highlightthickness=1, highlightbackground=t["border"], relief="flat")
+
+    def _resolve_duplicates(self):
+        from core import repair_duplicates as dups
+
+        session = getattr(self, "repair_session", None)
+        if not session or not session.duplicate_groups or self.job:
+            return
+        groups = session.duplicate_groups
+        dialog = tk.Toplevel(self.window)
+        dialog.title(f"Resolve Duplicate Episodes ({len(groups)} pair(s))")
+        apply_window_icon(dialog)
+        dialog.transient(self.window)
+        dialog.protocol("WM_DELETE_WINDOW", dialog.destroy)
+        dialog.bind("<Escape>", lambda _e: dialog.destroy())
+
+        body = ttk.Frame(dialog, padding=14)
+        body.pack(fill="both", expand=True)
+        ttk.Label(
+            body,
+            text=(
+                f"{len(groups)} duplicate episode group(s) detected. "
+                "PrincessRedirector loads only one file per ID — archive redundant copies to .bak (undoable)."
+            ),
+            wraplength=640,
+        ).pack(anchor="w", pady=(0, 8))
+
+        listbox = tk.Listbox(body, selectmode="extended", exportselection=False, height=12, width=82)
+        scroll = ttk.Scrollbar(body, command=listbox.yview)
+        listbox.configure(yscrollcommand=scroll.set)
+        frame = ttk.Frame(body)
+        frame.pack(fill="both", expand=True)
+        listbox.pack(in_=frame, side="left", fill="both", expand=True)
+        scroll.pack(in_=frame, side="right", fill="y")
+
+        for grp in groups:
+            paths_str = "  vs  ".join(str(r.item.relative) for r in grp.rows)
+            rec = " [Rec: Auto/Misora]" if (
+                grp.pattern == dups.PATTERN_AUTO_MISORA_VS_LEGACY_GLOBAL and grp.recommended_keep
+            ) else ""
+            listbox.insert("end", f"{grp.key}  [{grp.pattern}]{rec}  —  {paths_str}")
+
+        choice_var = tk.StringVar(master=dialog, value="auto")
+        mode_frame = ttk.Frame(body)
+        mode_frame.pack(fill="x", pady=8)
+        ttk.Radiobutton(
+            mode_frame, text="Keep Auto/Misora (or canonical for Byte-Identical)", variable=choice_var, value="auto"
+        ).pack(side="left", padx=(0, 12))
+        ttk.Radiobutton(
+            mode_frame, text="Keep Legacy_Global (for Auto/Misora vs Legacy_Global)", variable=choice_var, value="legacy"
+        ).pack(side="left")
+
+        bottom = ttk.Frame(body)
+        bottom.pack(fill="x")
+
+        def select_all():
+            listbox.selection_set(0, "end")
+
+        def apply_dups():
+            idxs = listbox.curselection()
+            if not idxs:
+                return
+            mode = choice_var.get()
+            plan = []
+            skipped = 0
+            for i in idxs:
+                grp = groups[i]
+                if grp.pattern == dups.PATTERN_BYTE_IDENTICAL and grp.recommended_keep:
+                    plan.append((grp, grp.recommended_keep))
+                elif grp.pattern == dups.PATTERN_AUTO_MISORA_VS_LEGACY_GLOBAL:
+                    keep = grp.auto_misora_row.item.path if mode == "auto" else grp.legacy_global_row.item.path
+                    plan.append((grp, keep))
+                else:
+                    skipped += 1
+            if not plan:
+                messagebox.showinfo(
+                    "Resolve Duplicates",
+                    "Selected duplicate group(s) are ambiguous and require pair-by-pair review in CLI Option 7.",
+                    parent=dialog,
+                )
+                return
+            note = f"Resolve {len(plan)} duplicate pair(s) by archiving redundant copies to .bak (with Undo receipt)?"
+            if skipped:
+                note += f"\n\n{skipped} ambiguous group(s) will be skipped."
+            if not messagebox.askyesno("Resolve Duplicates", note, parent=dialog, default="no"):
+                return
+            target_paths = tuple(r.item.path for grp, _kp in plan for r in grp.rows)
+            dialog.destroy()
+            self._start("resolve_duplicates", target_paths, (session, tuple(plan)))
+
+        ttk.Button(bottom, text="Select All", command=select_all).pack(side="left")
+        ttk.Button(bottom, text="Archive Redundant Copies…", command=apply_dups).pack(side="right")
+        ttk.Button(bottom, text="Close", command=dialog.destroy).pack(side="right", padx=6)
+        self._style_child_modal(dialog, listbox)
+        acquire_modal(dialog)
+
     def _global_repair(self):
         from core import repair_session as repairs
 
         session = self.repair_session
         groups = session.groups()
         dialog = tk.Toplevel(self.window)
-        dialog.title("Global Auto Repair · Pending Auto Story")
+        dialog.title("Global Repair & Active Jobs")
+        apply_window_icon(dialog)
         dialog.transient(self.window)
+        dialog.protocol("WM_DELETE_WINDOW", dialog.destroy)
+        dialog.bind("<Escape>", lambda _e: dialog.destroy())
         body = ttk.Frame(dialog, padding=14)
         body.pack(fill="both", expand=True)
-        ttk.Label(body, text=session.summary, wraplength=600).pack(anchor="w")
+        ttk.Label(body, text=session.summary, wraplength=620).pack(anchor="w")
         links = ttk.Frame(body)
         links.pack(fill="x", pady=6)
 
@@ -570,13 +793,13 @@ class BundleAuditDialog:
             if warning:
                 messagebox.showwarning("Browser", warning, parent=dialog)
 
-        ttk.Button(links, text="Open Summary", command=lambda: open_report(session.report)).pack(side="left")
-        ttk.Button(links, text="Open Technical Log", command=lambda: open_report(session.log)).pack(side="left")
-        names = list(groups)
+        ttk.Button(links, text="Open HTML Report", command=lambda: open_report(session.report)).pack(side="left")
+        ttk.Button(links, text="Open Technical Log", command=lambda: open_report(session.log)).pack(side="left", padx=6)
+        names = [name for name in groups if groups[name]] or list(groups)
         action = ttk.Combobox(body, state="readonly", width=65,
                               values=[f"{name} ({len(groups[name])})" for name in names])
         action.pack(fill="x")
-        action.current(next((i for i, name in enumerate(names) if groups[name]), 0))
+        action.current(0)
         frame = ttk.Frame(body)
         frame.pack(fill="both", expand=True, pady=6)
         episodes = tk.Listbox(frame, selectmode="extended", exportselection=False, height=11)
@@ -584,7 +807,7 @@ class BundleAuditDialog:
         scroll.pack(side="right", fill="y")
         episodes.configure(yscrollcommand=scroll.set)
         episodes.pack(fill="both", expand=True)
-        hint = ttk.Label(body, wraplength=600, justify="left")
+        hint = ttk.Label(body, wraplength=620, justify="left")
         hint.pack(anchor="w", pady=6)
         bottom = ttk.Frame(body)
         bottom.pack(fill="x")
@@ -621,21 +844,22 @@ class BundleAuditDialog:
             if not messagebox.askyesno(name, text, parent=dialog, default="no"):
                 return
             if via == "web" and not messagebox.askyesno(
-                    "Web", "Publish this selection to Web?", parent=dialog, default="no"):
+                    "Web", "Publish this selection to the GitHub Web board?", parent=dialog, default="no"):
                 return
+            target_paths = session.target_paths_for_keys(keys)
             dialog.destroy()
-            rows = tuple(d.row for d in session.decisions if d.key in keys)
-            self._start("global_repair", rows, (session, name, keys, via, via == "web"))
+            self._start("global_repair", target_paths, (session, name, keys, via, via == "web"))
 
         ttk.Button(bottom, text="Select All", command=select_all).pack(side="left")
         method.pack(side="left", padx=4)
         submit = ttk.Button(bottom, text="Continue…", command=apply)
         submit.pack(side="right")
-        ttk.Button(bottom, text="Later", command=dialog.destroy).pack(side="right", padx=4)
+        ttk.Button(bottom, text="Close", command=dialog.destroy).pack(side="right", padx=4)
         action.bind("<<ComboboxSelected>>", populate)
         episodes.bind("<<ListboxSelect>>", update)
         populate()
-        dialog.grab_set()
+        self._style_child_modal(dialog, episodes)
+        acquire_modal(dialog)
 
     def _request(self, action):
         if self.job or self.buttons[action].instate(["disabled"]):
@@ -771,7 +995,8 @@ class BundleAuditDialog:
             self.status.configure(text="Another bundle tool is busy. Wait for it to finish.")
             return
         if job != "scan":
-            check_rows = (row if isinstance(row, tuple) else (row,)) if row is not None else ()
+            is_path_job = job in ("global_repair", "resolve_duplicates")
+            check_rows = () if is_path_job else ((row if isinstance(row, tuple) else (row,)) if row is not None else ())
             if not self.selection or (check_rows and not all(any(r is existing for existing in self.rows) for r in check_rows)):
                 self.status.configure(text="Results changed. Scan again.")
                 return
@@ -786,9 +1011,11 @@ class BundleAuditDialog:
             except (OSError, ValueError, RuntimeError, config.StoryError) as exc:
                 self.invalidate(str(exc))
                 return
-        if job in ACTIONS and (job != "global_repair" or row):
+        if job in ACTIONS and (job not in ("global_repair", "resolve_duplicates") or row):
             try:
-                if isinstance(row, tuple):
+                if job in ("global_repair", "resolve_duplicates"):
+                    self.reservation = ("many", host.reserve_paths(self.app, row, job))
+                elif isinstance(row, tuple):
                     self.reservation = ("many", host.reserve_many(self.app, row, job))
                 else:
                     self.reservation = ("one", host.reserve(self.app, row, job))
@@ -869,13 +1096,16 @@ class BundleAuditDialog:
             messagebox.showerror(ACTIONS.get(job, self.title), error, parent=self.window)
             return
         result, warnings = payload
-        if job in ("scan", "global_repair"):
+        if job in ("scan", "global_repair", "resolve_duplicates"):
             self.rows, backups = result[:2]
             self.repair_session = result[2] if len(result) > 2 else None
             self.backup_map = dict(backups)
             problems = sorted({r.status for r in self.rows} - INFORMATIONAL)
             self.filter.configure(values=(*self.filters, *problems))
-            if not self.inspector and not problems:
+            if not self.inspector and self.repair_session is not None:
+                if not self.repair_session.actionable_count():
+                    self.filter.set("Healthy")
+            elif not self.inspector and not problems:
                 self.filter.set("All")
             self._filter()
             message = "No matching bundles found." if not self.rows else "Select a bundle to review details."
@@ -883,7 +1113,7 @@ class BundleAuditDialog:
                 session = self.repair_session
                 message = session.summary
                 if session.message:
-                    messagebox.showinfo("Global Auto Repair", session.message, parent=self.window)
+                    messagebox.showinfo(ACTIONS.get(job, "Global Repair"), session.message, parent=self.window)
             self.status.configure(text=" · ".join(warnings) or message)
         elif job == "clear":
             self.invalidate("Cache cleared. Scan again to rebuild it.")

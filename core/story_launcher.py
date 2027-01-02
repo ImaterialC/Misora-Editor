@@ -1191,7 +1191,18 @@ def _show_runs(libraries, *, paths=None, sources=None, no_db=False, config_path=
         if len(active_records) > 8:
             print(f"  ... and {len(active_records) - 8} more active runs")
 
+    from . import repair_state as _repair_state
+    lib_state = getattr(libraries[0], "state", None) if libraries else None
+    lib_resources = getattr(libraries[0], "resources", None) if libraries else None
+    repair_summary = (
+        _repair_state.summarize_jobs(lib_state, lib_resources)
+        if lib_state is not None and lib_resources is not None
+        else _repair_state.RepairJobSummary()
+    )
+    if repair_summary.has_any:
+        print(f"  Repair Jobs: {repair_summary.one_line()}  (Option 7 -> Manage Repair Jobs)")
     all_warnings: list[str] = [w.message if hasattr(w, "message") else str(w) for w in warnings]
+    all_warnings.extend(repair_summary.warnings)
     if base_paths.work_dir and not is_path_within(base_paths.work_dir, _REPO_ROOT):
         all_warnings.append(
             f"work_dir ({base_paths.work_dir}) is outside Misora workspace ({_REPO_ROOT}) — "
@@ -1512,7 +1523,11 @@ def _backup_corrupt_config(cfg: Path) -> Path | None:
 def _collect_active_views(libraries) -> list[dict]:
     records = [(lib, r) for lib in libraries for r in _active(lib)]
     records.sort(key=lambda pair: pair[1].get("created", 0), reverse=True)
-    return [_build_dashboard_view(lib, rec["run"]) for lib, rec in records]
+    views = [_build_dashboard_view(lib, rec["run"]) for lib, rec in records]
+    if libraries:
+        from . import repair_story as _repair_story
+        views.extend(_repair_story.dashboard_views(libraries[0].paths))
+    return views
 
 
 def _open_unified_dashboard(libraries, *, enabled=True, server_url=None):
@@ -2108,8 +2123,405 @@ def _run_batch_repair(audit, repairable) -> int:
     return repaired
 
 
+def _resolve_duplicates_cli(audit, session) -> bool:
+    """Grouped duplicate-episode resolution (Byte-Identical, Auto/Misora vs Legacy_Global, Ambiguous)."""
+    from . import repair_duplicates as dups
+
+    changed = False
+    while session.duplicate_groups:
+        groups = session.duplicate_groups
+        by_pat = {
+            dups.PATTERN_BYTE_IDENTICAL: [g for g in groups if g.pattern == dups.PATTERN_BYTE_IDENTICAL],
+            dups.PATTERN_AUTO_MISORA_VS_LEGACY_GLOBAL: [
+                g for g in groups if g.pattern == dups.PATTERN_AUTO_MISORA_VS_LEGACY_GLOBAL
+            ],
+            dups.PATTERN_AMBIGUOUS: [g for g in groups if g.pattern == dups.PATTERN_AMBIGUOUS],
+        }
+        print("\n" + "-" * 66)
+        print(f"  DUPLICATE EPISODES ({len(groups)} pair(s) / {sum(len(g.rows) for g in groups)} files)")
+        print("  Note: PrincessRedirector loads only one file per ID — duplicates cause shadowing.")
+        print("-" * 66)
+        choices = {}
+        ident = by_pat[dups.PATTERN_BYTE_IDENTICAL]
+        if ident:
+            choices[(
+                f"Byte-Identical pairs ({len(ident)}) — Safe Batch Keep Canonical",
+                "Identical bytes in two paths. Back up and remove redundant copies with Undo receipt.",
+            )] = ("batch_identical", ident)
+        am_lg = by_pat[dups.PATTERN_AUTO_MISORA_VS_LEGACY_GLOBAL]
+        if am_lg:
+            all_auto_clean = all(g.recommended_keep is not None for g in am_lg)
+            rec_tag = " (Recommended)" if all_auto_clean else ""
+            choices[(
+                f"Auto/Misora vs Legacy_Global ({len(am_lg)}) — Keep Auto/Misora{rec_tag}",
+                "Keep Auto/Misora translations and archive Legacy_Global copies to .bak (undoable).",
+            )] = ("batch_keep_auto", am_lg)
+            choices[(
+                f"Auto/Misora vs Legacy_Global ({len(am_lg)}) — Keep Legacy_Global",
+                "Keep Legacy_Global files and archive Auto/Misora copies to .bak (undoable).",
+            )] = ("batch_keep_legacy", am_lg)
+            choices[(
+                f"Auto/Misora vs Legacy_Global ({len(am_lg)}) — Inspect Pair-by-Pair",
+                "Compare paths, provenance, sizes, and untranslated counts one pair at a time.",
+            )] = ("inspect", am_lg)
+        ambig = by_pat[dups.PATTERN_AMBIGUOUS]
+        if ambig:
+            choices[(
+                f"Ambiguous / Multi-Copy Duplicates ({len(ambig)}) — Inspect Pair-by-Pair",
+                "Compare copies and explicitly choose which file to keep.",
+            )] = ("inspect", ambig)
+        picked = choose("Resolve Duplicate Conflicts", choices)
+        if not picked:
+            break
+        mode, target_groups = picked
+        affected: set[tuple[str, str]] = set()
+        if mode in ("batch_identical", "batch_keep_auto", "batch_keep_legacy"):
+            label = {
+                "batch_identical": f"Keep canonical copy for {len(target_groups)} byte-identical pair(s)",
+                "batch_keep_auto": f"Keep Auto/Misora and archive Legacy_Global for {len(target_groups)} pair(s)",
+                "batch_keep_legacy": f"Keep Legacy_Global and archive Auto/Misora for {len(target_groups)} pair(s)",
+            }[mode]
+            if input(f"Confirm: {label} (.bak + Undo receipt) [y/N] > ").strip().lower() != "y":
+                continue
+            ok = failed = 0
+            for grp in target_groups:
+                keep_path = (
+                    grp.recommended_keep if mode == "batch_identical" else
+                    grp.auto_misora_row.item.path if mode == "batch_keep_auto" else
+                    grp.legacy_global_row.item.path
+                )
+                try:
+                    dups.resolve_duplicate_group(audit, grp, keep_path)
+                    affected.add((grp.family, grp.sid))
+                    ok += 1
+                except _ERRORS as exc:
+                    failed += 1
+                    print(f"Failed for {grp.key}: {exc}")
+            print(f"Duplicate batch complete: resolved={ok}/{len(target_groups)} failed={failed}")
+        else:
+            for grp in target_groups:
+                print(f"\nPair {grp.key} [{grp.pattern}]")
+                pair_choices = {}
+                for r in grp.rows:
+                    untr = sum(1 for f in getattr(r, "findings", ()) if getattr(f, "status", "") == "UNTRANSLATED_JP")
+                    rec = " (Recommended)" if (
+                        grp.recommended_keep and str(r.item.path).casefold() == str(grp.recommended_keep).casefold()
+                    ) else ""
+                    desc = (
+                        f"{r.provenance or 'Unknown'} · {r.size:,} B · SHA {r.sha[:12] if r.sha else '—'} · "
+                        f"JP left: {untr} · wrap issues: {r.wrapped_slots + r.glued_multiseg_boxes}"
+                    )
+                    pair_choices[(f"Keep {r.item.relative}{rec}", desc)] = r.item.path
+                pair_choices[("Skip this pair", "Leave both files untouched for now.")] = "__skip__"
+                keep_path = choose(f"Choose copy to keep for {grp.key}", pair_choices)
+                if not keep_path:
+                    break
+                if keep_path == "__skip__":
+                    continue
+                if input(f"Keep {keep_path.name} and archive other copy(ies) to .bak [y/N] > ").strip().lower() != "y":
+                    continue
+                try:
+                    dups.resolve_duplicate_group(audit, grp, keep_path)
+                    affected.add((grp.family, grp.sid))
+                    print(f"Resolved {grp.key}.")
+                except _ERRORS as exc:
+                    print(f"Failed for {grp.key}: {exc}")
+        if affected:
+            changed = True
+            session.refresh_sids(audit, affected)
+    return changed
+
+
+def _review_unresolved_cli(audit, session, wrap, no_db, launch) -> None:
+    """Grouped review hub for genuine unresolved issues (never a 1,963-item noise wall)."""
+    from . import repair_session as rs
+
+    while session.review_groups:
+        groups_map = session.groups()
+        choices = {}
+        for cause, entries in sorted(session.review_groups.items()):
+            choices[(f"{cause} ({len(entries)})", "Inspect or resolve this defect group.")] = ("cause", cause, entries)
+        if groups_map[rs.EXPORT]:
+            choices[(f"{rs.EXPORT} ({len(groups_map[rs.EXPORT])})", rs.IMPACT[rs.EXPORT])] = ("repair_action", rs.EXPORT, groups_map[rs.EXPORT])
+        if groups_map[rs.IMPORT]:
+            choices[(f"{rs.IMPORT} ({len(groups_map[rs.IMPORT])})", rs.IMPACT[rs.IMPORT])] = ("repair_action", rs.IMPORT, groups_map[rs.IMPORT])
+        if groups_map[rs.REBUILD]:
+            choices[(f"{rs.REBUILD} ({len(groups_map[rs.REBUILD])})", rs.IMPACT[rs.REBUILD])] = ("repair_action", rs.REBUILD, groups_map[rs.REBUILD])
+        if groups_map[rs.INDEPENDENT]:
+            choices[(f"{rs.INDEPENDENT} ({len(groups_map[rs.INDEPENDENT])})", rs.IMPACT[rs.INDEPENDENT])] = (
+                "repair_action", rs.INDEPENDENT, groups_map[rs.INDEPENDENT]
+            )
+        picked = choose("Review Unresolved Issues (Grouped)", choices)
+        if not picked:
+            return
+        kind = picked[0]
+        if kind == "repair_action":
+            _, act, available = picked
+            keys = rs._pick_keys(act, available)
+            if not keys:
+                continue
+            print(session.describe(act, keys))
+            if input(f"Confirm {act} [y/N] > ").strip().lower() != "y":
+                continue
+            session.run(audit, act, keys)
+            print(session.message)
+            continue
+
+        _, cause, entries = picked
+        if cause == rs.REVIEW_MISSING_CDN:
+            sync_keys = [e.key for e in entries if e.row.cdn_missing]
+            if sync_keys and input(f"Sync missing CDN via Kyouka for {len(sync_keys)} file(s) [Y/n] > ").strip().lower() in ("", "y"):
+                sids = {e.row.item.sid for e in entries}
+                fams = tuple({e.row.item.family for e in entries})
+                audit.candidates(ids=sids, families=fams, sync_cdn=True)
+                session.refresh_sids(audit, {(e.row.item.family.name, e.row.item.sid) for e in entries})
+                continue
+
+        start = 0
+        while True:
+            page_entries = entries[start:start + 30]
+            page = {(f"{e.row.item.relative}  [{e.row.status}]", (e.decision.reason or e.row.reason)[:90]): e for e in page_entries}
+            if start:
+                page[("Previous page", "")] = "prev"
+            if start + 30 < len(entries):
+                page[("Next page", "")] = "next"
+            sel = choose(f"{cause} · {start + 1}–{min(start + 30, len(entries))} of {len(entries)}", page)
+            if not sel:
+                break
+            if sel in ("prev", "next"):
+                start += 30 if sel == "next" else -30
+                continue
+            row = sel.row
+            print(f"\n{row.item.relative}  [{row.status}]")
+            print(" ", sel.decision.reason or row.reason)
+            try:
+                _installed_action(audit, row, wrap, no_db, launch)
+                session.refresh_sids(audit, {(row.item.family.name, row.item.sid)})
+                break
+            except _ERRORS as exc:
+                print("Recovery stopped:", exc)
+
+
+def _integrity_hub_cli(audit, session, wrap, no_db, launch, *, full_rescan_cb) -> int:
+    """Single flat English CLI hub for Option 7 — zero nested two-layer menus or rescan loops."""
+    from . import repair_session as rs, repair_state
+
+    while True:
+        total_files = len(session.entries)
+        total_groups = len({(e.row.item.family.name, e.row.item.sid) for e in session.entries})
+        healthy_n = session.bucket_counts.get(rs.BUCKET_HEALTHY, 0)
+        official_ok = sum(
+            1 for e in session.entries
+            if e.bucket == rs.BUCKET_HEALTHY and e.provenance == "OFFICIAL_GLOBAL"
+        )
+        jp_ok = healthy_n - official_ok
+        actionable_n = session.actionable_count()
+        dup_pairs = len(session.duplicate_groups)
+        review_n = session.bucket_counts.get(rs.BUCKET_NEEDS_REVIEW, 0)
+        wrap_entries = session.bucket_entries(rs.BUCKET_AUTO_WRAP)
+        misnamed_entries = session.bucket_entries(rs.BUCKET_MISNAMED)
+        container_entries = session.bucket_entries(rs.BUCKET_CONTAINER_REPAIR)
+        groups_map = session.groups()
+        job_summary = repair_state.summarize_jobs(audit.state, audit.resources)
+        dup_undo_n = sum(1 for _p, d in session.duplicate_receipts if d.get("phase") == "Archived")
+
+        truth_versions = sorted({
+            str(e.row.item.source.version)
+            for e in session.entries
+            if e.row.item.source and e.row.item.source.version
+        })
+        tv_label = ", ".join(truth_versions) if truth_versions else "offline"
+
+        print("\n" + "=" * 66)
+        print(f"  INSTALLATION INTEGRITY · TruthVersion {tv_label}")
+        print("=" * 66)
+        print(f"  Scanned:    {total_files:,} files ({total_groups:,} episodes)")
+        print(f"  Healthy:    {healthy_n:,} OK ({official_ok:,} official Global · {jp_ok:,} JP-layout)")
+        act_bits = []
+        if wrap_entries:
+            act_bits.append(f"{len(wrap_entries):,} Auto-Wrap")
+        if misnamed_entries:
+            act_bits.append(f"{len(misnamed_entries):,} Misnamed")
+        if container_entries:
+            act_bits.append(f"{len(container_entries):,} Container")
+        if groups_map[rs.EMPTY]:
+            act_bits.append(f"{len(groups_map[rs.EMPTY]):,} No-Text")
+        if groups_map[rs.REPLACE]:
+            act_bits.append(f"{len(groups_map[rs.REPLACE]):,} JP-Only Global")
+        if groups_map[rs.QUEUE]:
+            act_bits.append(f"{len(groups_map[rs.QUEUE]):,} Untranslated JP")
+        if groups_map[rs.REPAIR]:
+            act_bits.append(f"{len(groups_map[rs.REPAIR]):,} Global Auto-Repair")
+        if dup_pairs:
+            act_bits.append(f"{dup_pairs:,} Duplicate Pairs")
+        if review_n:
+            act_bits.append(f"{review_n:,} Review")
+        print(f"  Actionable: {' · '.join(act_bits) if act_bits else '0 — All installed bundles are healthy.'}")
+        if job_summary.has_any or dup_undo_n:
+            job_line = job_summary.one_line()
+            if dup_undo_n:
+                job_line = (job_line + " · " if job_line else "") + f"{dup_undo_n} Duplicate Undo"
+            print(f"  Jobs:       {job_line}")
+        if session.audio_unverified_count:
+            print(
+                f"  Info:       Audio banks absent locally for {session.audio_unverified_count:,} files "
+                "(voice check skipped; not an error)"
+            )
+        print(f"  Report:     {session.report}")
+        print("-" * 66)
+
+        options = {}
+        if wrap_entries:
+            options[(
+                f"Revert Auto-Wrap & Spacing ({len(wrap_entries):,} ADV bundles)",
+                "Unwrap soft breaks, merge PA-04 splits, and fix glued spaces (.bak per file).",
+            )] = ("batch_wrap", wrap_entries)
+        if misnamed_entries:
+            options[(
+                f"Auto-Rename Misnamed ({len(misnamed_entries):,})",
+                "Rename verified bare bundles to canonical filenames (.bak per file).",
+            )] = ("batch_rename", misnamed_entries)
+        if container_entries:
+            options[(
+                f"Container Repair vs CDN ({len(container_entries):,})",
+                "Rebuild aligned JP-layout containers from CDN (.bak per file).",
+            )] = ("batch_container", container_entries)
+        if groups_map[rs.EMPTY]:
+            options[(
+                f"Remove Verified No-Text ({len(groups_map[rs.EMPTY]):,})",
+                rs.IMPACT[rs.EMPTY],
+            )] = ("repair_action", rs.EMPTY, groups_map[rs.EMPTY])
+        if groups_map[rs.REPLACE]:
+            options[(
+                f"Replace JP-Only Global & Queue Auto Story ({len(groups_map[rs.REPLACE]):,})",
+                rs.IMPACT[rs.REPLACE],
+            )] = ("compound_replace", groups_map[rs.REPLACE])
+        if groups_map[rs.QUEUE]:
+            options[(
+                f"Queue Untranslated JP to Auto Story ({len(groups_map[rs.QUEUE]):,})",
+                rs.IMPACT[rs.QUEUE],
+            )] = ("compound_queue", groups_map[rs.QUEUE])
+        if groups_map[rs.REPAIR]:
+            options[(
+                f"Auto Repair Global ({len(groups_map[rs.REPAIR]):,})",
+                rs.IMPACT[rs.REPAIR],
+            )] = ("repair_action", rs.REPAIR, groups_map[rs.REPAIR])
+        if dup_pairs:
+            options[(
+                f"Resolve Duplicate Conflicts ({dup_pairs:,} pairs / {sum(len(g.rows) for g in session.duplicate_groups):,} files)",
+                "Grouped by episode pair (Byte-Identical, Auto/Misora vs Legacy_Global, Ambiguous).",
+            )] = ("duplicates", None)
+        if review_n or groups_map[rs.EXPORT] or groups_map[rs.IMPORT] or groups_map[rs.REBUILD]:
+            options[(
+                f"Review Unresolved Issues ({review_n:,} files in {len(session.review_groups)} group(s))",
+                "Grouped by defect type (Missing CDN, Corrupt, Hazard, Missing Text, Mapping Conflict).",
+            )] = ("review", None)
+        if job_summary.has_any or dup_undo_n:
+            options[(
+                f"Manage Repair Jobs ({job_summary.one_line() or f'{dup_undo_n} duplicate undo'})",
+                "Dispatch Pending, Collect & Apply, Re-queue QC Blocked, Recover, or Undo.",
+            )] = ("jobs", None)
+        options[("Open HTML Integrity Report", str(session.report))] = ("open_report", None)
+        options[("Open Technical Log", str(session.log))] = ("open_log", None)
+        options[("Full Re-scan", "Re-scan every file in scope from disk.")] = ("full_rescan", None)
+
+        picked = choose("Installation Integrity Hub", options)
+        if not picked:
+            return 0
+        kind = picked[0]
+        if kind == "open_report":
+            msg = session.open(session.report)
+            if msg:
+                print(msg)
+        elif kind == "open_log":
+            msg = session.open(session.log)
+            if msg:
+                print(msg)
+        elif kind == "full_rescan":
+            audit, rows, views = full_rescan_cb()
+            session.refresh(audit, rows, views=views)
+        elif kind == "duplicates":
+            _resolve_duplicates_cli(audit, session)
+        elif kind == "review":
+            _review_unresolved_cli(audit, session, wrap, no_db, launch)
+        elif kind == "jobs":
+            rs.manage_active_jobs_cli(audit, choose)
+            session.refresh_metadata(audit)
+        elif kind == "batch_wrap":
+            entries = picked[1]
+            rows = [e.row for e in entries]
+            print(
+                f"\nRevert Auto-Wrap & Spacing: {len(rows):,} ADV bundle(s) | "
+                f"wrapped={sum(r.wrapped_slots for r in rows)} "
+                f"pa04={sum(r.continuation_boxes for r in rows)} "
+                f"glued={sum(r.glued_multiseg_boxes for r in rows)}"
+            )
+            if input("Proceed with batch Revert Auto-Wrap (.bak per file) [y/N] > ").strip().lower() == "y":
+                _run_batch_revert(audit, rows, merge_continuations=True, flatten_all=False)
+                session.refresh_sids(audit, {(r.item.family.name, r.item.sid) for r in rows})
+        elif kind == "batch_rename":
+            rows = [e.row for e in picked[1]]
+            if input(f"Confirm Auto-Rename for {len(rows):,} misnamed bundle(s) [y/N] > ").strip().lower() == "y":
+                _run_batch_rename(audit, rows)
+                session.refresh_sids(audit, {(r.item.family.name, r.item.sid) for r in rows})
+        elif kind == "batch_container":
+            rows = [e.row for e in picked[1]]
+            if input(f"Confirm Container Repair vs CDN for {len(rows):,} bundle(s) [y/N] > ").strip().lower() == "y":
+                _run_batch_repair(audit, rows)
+                session.refresh_sids(audit, {(r.item.family.name, r.item.sid) for r in rows})
+        elif kind == "repair_action":
+            _, act, available = picked
+            keys = rs._pick_keys(act, available)
+            if not keys:
+                continue
+            print(session.describe(act, keys))
+            if input(f"Confirm {act} [y/N] > ").strip().lower() != "y":
+                continue
+            session.run(audit, act, keys)
+            print(session.message)
+        elif kind == "compound_replace":
+            available = picked[1]
+            keys = rs._pick_keys(rs.REPLACE, available)
+            if not keys:
+                continue
+            print(session.describe(rs.REPLACE, keys))
+            if input(f"Back up and detach {len(keys)} JP-only Global file(s) [y/N] > ").strip().lower() != "y":
+                continue
+            session.run(audit, rs.REPLACE, keys)
+            print(session.message)
+            queued_ready = [k for k in keys if k in session.groups()[rs.QUEUE]]
+            if queued_ready and input(f"Queue {len(queued_ready)} detached episode(s) to Auto Story now? [Y/n] > ").strip().lower() in ("", "y"):
+                session.run(audit, rs.QUEUE, queued_ready)
+                print(session.message)
+                sendable = [k for k in queued_ready if k in session.groups()[rs.SEND]]
+                if sendable and input(f"Dispatch {len(sendable)} queued episode(s) now? [y/N] > ").strip().lower() == "y":
+                    chosen = rs._prompt_transport()
+                    if chosen is not None:
+                        via, publish = chosen
+                        session.run(audit, rs.SEND, sendable, via=via, publish=publish)
+                        print(session.message)
+        elif kind == "compound_queue":
+            available = picked[1]
+            keys = rs._pick_keys(rs.QUEUE, available)
+            if not keys:
+                continue
+            print(session.describe(rs.QUEUE, keys))
+            if input(f"Queue {len(keys)} episode(s) into one combined repair job [y/N] > ").strip().lower() != "y":
+                continue
+            session.run(audit, rs.QUEUE, keys)
+            print(session.message)
+            sendable = [k for k in keys if k in session.groups()[rs.SEND]]
+            if sendable and input(f"Dispatch {len(sendable)} queued episode(s) now? [y/N] > ").strip().lower() == "y":
+                chosen = rs._prompt_transport()
+                if chosen is not None:
+                    via, publish = chosen
+                    session.run(audit, rs.SEND, sendable, via=via, publish=publish)
+                    print(session.message)
+
+
 def installed_tools(args, cfg, paths, wrap, no_db, action, *, launcher=False):
-    from .bundle_integrity import NO_AUTO_REPAIR, Audit, auto_rename, check_integrity
+    from .bundle_integrity import Audit, auto_rename, check_integrity, check_integrity_with_views
+    from . import repair_duplicates, repair_session as rs, repair_state
     from .story_family import family_for
     from .translation_inspector import inspect_translations
 
@@ -2127,10 +2539,31 @@ def installed_tools(args, cfg, paths, wrap, no_db, action, *, launcher=False):
     revert_wrap = bool(getattr(args, "revert_wrap", False))
     keep_boxes = bool(getattr(args, "keep_boxes", False))
     flatten_all = bool(getattr(args, "flatten_all", False))
-    session = None
     repair_all = bool(getattr(args, "repair_all", False))
     yes_flag = bool(getattr(args, "yes", False))
     interactive = bool(launcher or getattr(args, "interactive", False))
+
+    if launcher and action == "check-integrity":
+        # Fast-Path (<50 ms): let user manage active repair jobs without scanning 3,000+ bundles.
+        fast_audit = Audit(paths, config_path=cfg.absolute(), backup_dir=backup_dir, progress=lambda _m: None)
+        job_summary = repair_state.summarize_jobs(fast_audit.state, fast_audit.resources)
+        dup_undo_n = sum(
+            1 for _p, d in repair_duplicates.list_duplicate_receipts(fast_audit.state, fast_audit.resources, strict=False)
+            if d.get("phase") == "Archived"
+        )
+        if job_summary.has_any or dup_undo_n:
+            status_text = job_summary.one_line() or f"{dup_undo_n} duplicate archive(s) undoable"
+            entry = choose("Check Installed Integrity", {
+                (f"Manage Active Repair Jobs ({status_text} — instant, no scan)",
+                 "Dispatch Pending, Collect & Apply, Recover, or Undo immediately."): "jobs",
+                ("Run Full Integrity Scan",
+                 "Scan installed bundles across All / ADV / LipSync / Movie."): "scan",
+            })
+            if not entry:
+                return 0
+            if entry == "jobs":
+                return rs.manage_active_jobs_cli(fast_audit, choose)
+
     if launcher:
         title = "Check Installed Integrity" if action == "check-integrity" else "Inspect Installed Translations"
         families = _scope(title, "Scan installed files for")
@@ -2146,33 +2579,31 @@ def installed_tools(args, cfg, paths, wrap, no_db, action, *, launcher=False):
             if not mode:
                 return 0
             deep, clear = mode == "deep", mode == "clear"
-    def _rescan_integrity():
+
+    def _scan_integrity(*, do_sync=False):
         rbar, rprog = _make_audit_progress("check-integrity")
         raudit = Audit(paths, config_path=cfg.absolute(), backup_dir=backup_dir, progress=rprog)
         try:
-            return raudit, check_integrity(raudit, families=families, ids=ids)
+            triples = check_integrity_with_views(raudit, families=families, ids=ids, sync_cdn=do_sync)
+            rows_out = [row for row, _lv, _jv in triples]
+            views_out = {str(row.item.path): (lv, jv) for row, lv, jv in triples}
+            return raudit, rows_out, views_out
         finally:
             rbar.close(clear=True)
 
-    while True:
-        bar, prog_cb = _make_audit_progress(action)
-        audit = Audit(paths, config_path=cfg.absolute(), backup_dir=backup_dir, progress=prog_cb)
-        selection = dict(families=families, ids=ids, sync_cdn=sync)
-        try:
-            if action == "check-integrity":
-                rows = check_integrity(audit, **selection)
-                if fix and not repair_all:
-                    for row in rows:
-                        if row.status == "MISNAMED" and not getattr(row, "protected", False):
-                            print("Renamed", auto_rename(audit, row))
-                    rows = check_integrity(audit, families=families, ids=ids)
-            else:
-                rows = inspect_translations(audit, deep=deep, clear_cache=clear, **selection)
-        finally:
-            bar.close(clear=True)
-        audit = Audit(paths, config_path=cfg.absolute(), backup_dir=backup_dir, progress=lambda _m: None)
+    if action == "check-integrity":
+        audit, rows, views = _scan_integrity(do_sync=sync)
+        selection = dict(families=families, ids=ids, sync_cdn=False)
+        if fix and not repair_all:
+            renamed_any = False
+            for row in rows:
+                if row.status == "MISNAMED" and not getattr(row, "protected", False):
+                    print("Renamed", auto_rename(audit, row))
+                    renamed_any = True
+            if renamed_any:
+                audit, rows, views = _scan_integrity(do_sync=False)
 
-        if action == "check-integrity" and repair_all:
+        if repair_all:
             misnamed = [r for r in rows if r.status == "MISNAMED" and not getattr(r, "protected", False)]
             repairable = [r for r in rows if r.can_repair]
             revertable = [r for r in rows if getattr(r, "can_revert_wrap", False)]
@@ -2189,19 +2620,16 @@ def installed_tools(args, cfg, paths, wrap, no_db, action, *, launcher=False):
                 ]
                 if _confirm_batch("Batch Repair-All Preview", preview, yes=yes_flag, interactive=interactive):
                     if misnamed and _run_batch_rename(audit, misnamed):
-                        audit, rows = _rescan_integrity()
+                        audit, rows, views = _scan_integrity(do_sync=False)
                     repairable = [r for r in rows if r.can_repair]
                     if repairable and _run_batch_repair(audit, repairable):
-                        audit, rows = _rescan_integrity()
+                        audit, rows, views = _scan_integrity(do_sync=False)
                     revertable = [r for r in rows if getattr(r, "can_revert_wrap", False)]
                     if revertable and _run_batch_revert(
-                        audit,
-                        revertable,
-                        merge_continuations=not keep_boxes,
-                        flatten_all=flatten_all,
+                        audit, revertable, merge_continuations=not keep_boxes, flatten_all=flatten_all,
                     ):
-                        audit, rows = _rescan_integrity()
-        elif action == "check-integrity" and revert_wrap:
+                        audit, rows, views = _scan_integrity(do_sync=False)
+        elif revert_wrap:
             revertable = [r for r in rows if getattr(r, "can_revert_wrap", False)]
             if not revertable:
                 print("Revert Auto-Wrap: no eligible ADV bundles with wrap/PA-04 health issues found.")
@@ -2214,107 +2642,65 @@ def installed_tools(args, cfg, paths, wrap, no_db, action, *, launcher=False):
                     f"Wrapped slots: {sum(r.wrapped_slots for r in revertable)} | "
                     f"PA-04 splits: {sum(r.continuation_boxes for r in revertable)} | "
                     f">3L boxes: {sum(r.overflow_boxes for r in revertable)} | "
-                    f"Illegal breaks: {sum(r.illegal_break_slots for r in revertable)}",
+                    f"Illegal breaks: {sum(r.illegal_break_slots for r in revertable)} | "
+                    f"Glued multi-seg: {sum(r.glued_multiseg_boxes for r in revertable)}",
                 ]
                 if _confirm_batch("Batch Revert Auto-Wrap Preview", preview, yes=yes_flag, interactive=interactive):
                     if _run_batch_revert(
-                        audit,
-                        revertable,
-                        merge_continuations=not keep_boxes,
-                        flatten_all=flatten_all,
+                        audit, revertable, merge_continuations=not keep_boxes, flatten_all=flatten_all,
                     ):
-                        audit, rows = _rescan_integrity()
+                        audit, rows, views = _scan_integrity(do_sync=False)
 
-        affected = _report_installed(rows, summary=action == "check-integrity")
-        if action == "check-integrity":
-            from .repair_session import Session
-            if session is None:
-                session = Session(audit, rows, selection, auto=not getattr(args, "no_open", False))
-            else:
-                session.refresh(audit, rows)
-            print(session.summary, session.report, session.log, session.message, sep="\n")
-            session.message = ""
-        sync = clear = fix = revert_wrap = repair_all = False
-        menu_options = {}
-        message = "Recover or inspect one installed file"
-        regional, audio = [], []
-        if action == "check-integrity":
-            if session:
-                menu_options[("Global Auto Repair · Pending Auto Story", "Review groups, dispatch or undo.")] = "__global__"
-            regional = [r for r in rows if r.status == "REGIONAL_DIFFERENCE"]
-            audio = [r for r in rows if r.audio_unverified]
-            if audio:
-                print(f"AUDIO_UNVERIFIED={len(audio)} (separate from integrity status)")
-                if len(rows) == 1:
-                    print(*audio[0].audio_unverified, sep="\n")
-            revertable = [r for r in rows if r.can_revert_wrap]
-            misnamed = [r for r in rows if r.status == "MISNAMED" and not r.protected]
-            repairable = [r for r in rows if r.can_repair]
-            if revertable:
-                menu_options[(
-                    f"[BATCH] Revert Auto-Wrap for ALL {len(revertable)} health-issue ADV bundles",
-                    "Unwrap soft breaks and merge verified PA-04 continuation boxes.",
-                )] = ("__batch_revert__", revertable)
-            if misnamed:
-                menu_options[(
-                    f"[BATCH] Auto-Rename ALL {len(misnamed)} misnamed bundles",
-                    "Rename verified bare bundles to their canonical filenames.",
-                )] = ("__batch_rename__", misnamed)
-            if repairable:
-                menu_options[(
-                    f"[BATCH] Container Repair vs CDN ({len(repairable)})",
-                    "Rebuild mismatched containers from CDN while preserving aligned scripts.",
-                )] = ("__batch_repair__", repairable)
-            elif interactive and (affected or regional or audio):
-                message += f"\n  --  Container Repair (0) · Disabled. {NO_AUTO_REPAIR}"
-            if not interactive or not (affected or regional or audio):
-                print(f"Container Repair ({len(repairable)})", "" if repairable else NO_AUTO_REPAIR)
-        if not interactive or not (affected or regional or audio or menu_options):
+        # Build single-pass triage session (auto=False so Chrome never steals terminal focus).
+        bar, prog_cb = _make_audit_progress("Building triage")
+        triage_audit = Audit(paths, config_path=cfg.absolute(), backup_dir=backup_dir, progress=prog_cb)
+        try:
+            session = rs.Session(triage_audit, rows, selection, auto=False, views=views)
+        finally:
+            bar.close(clear=True)
+        hub_audit = Audit(paths, config_path=cfg.absolute(), backup_dir=backup_dir, progress=lambda _m: None)
+
+        if not interactive:
+            print(session.summary)
+            print("Report:", session.report)
+            print("Log:   ", session.log)
+            return int(bool(session.actionable_count()) and not launcher)
+        return _integrity_hub_cli(
+            hub_audit, session, wrap, no_db, not args.no_open,
+            full_rescan_cb=lambda: _scan_integrity(do_sync=False),
+        )
+
+    # Option 8: Inspect Installed Translations
+    while True:
+        bar, prog_cb = _make_audit_progress(action)
+        audit = Audit(paths, config_path=cfg.absolute(), backup_dir=backup_dir, progress=prog_cb)
+        selection = dict(families=families, ids=ids, sync_cdn=sync)
+        try:
+            rows = inspect_translations(audit, deep=deep, clear_cache=clear, **selection)
+        finally:
+            bar.close(clear=True)
+        audit = Audit(paths, config_path=cfg.absolute(), backup_dir=backup_dir, progress=lambda _m: None)
+        affected = _report_installed(rows, summary=False)
+        sync = clear = False
+        if not interactive or not affected:
             return int(bool(affected) and not launcher)
-
-        if action == "check-integrity":
-            picked = _pick_installed(message, menu_options, affected, regional, audio)
-        else:
-            picked = choose(message, affected)
+        picked = choose("Inspect or recover one installed file", affected)
         if not picked:
             return 0
-        if picked == "__global__":
-            session.cli(audit, choose)
-            continue
-        if isinstance(picked, tuple) and len(picked) == 2 and isinstance(picked[0], str) and picked[0].startswith("__batch_"):
-            kind, targets = picked
-            label = {
-                "__batch_revert__": f"Revert Auto-Wrap for {len(targets)} ADV bundle(s)",
-                "__batch_rename__": f"Auto-Rename {len(targets)} misnamed bundle(s)",
-                "__batch_repair__": f"Repair vs CDN for {len(targets)} repairable bundle(s)",
-            }[kind]
-            if input(f"Confirm {label} [y/N] > ").strip().lower() != "y":
-                continue
-            try:
-                if kind == "__batch_revert__":
-                    _run_batch_revert(audit, targets, merge_continuations=True, flatten_all=False)
-                elif kind == "__batch_rename__":
-                    _run_batch_rename(audit, targets)
-                elif kind == "__batch_repair__":
-                    _run_batch_repair(audit, targets)
-            except _ERRORS as exc:
-                print("Batch recovery stopped:", exc)
-            deep, clear, fix = True, False, False
-            continue
-
-        row = picked
         try:
-            next_action = _installed_action(audit, row, wrap, no_db, not args.no_open)
+            next_action = _installed_action(audit, picked, wrap, no_db, not args.no_open)
         except _ERRORS as exc:
             print("Recovery stopped:", exc)
             continue
         if not next_action:
             return 0
-        ids = {row.item.sid}
+        ids = {picked.item.sid}
         sync = next_action == "sync"
         if not sync:
             action = next_action
-        deep, clear, fix = True, False, False
+            if action == "check-integrity":
+                return installed_tools(args, cfg, paths, wrap, no_db, "check-integrity", launcher=False)
+        deep, clear = True, False
 
 
 def episodes(lib, run):

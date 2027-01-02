@@ -94,6 +94,30 @@ class Slot:
         return not self.text.strip()
 
 
+_BENIGN_QUIRK_PREFIXES = (
+    "Uncertain legacy narration / SHAKE_TEXT",
+    "Unbound VO",
+    "Unbound trailing VO",
+    "Multiple VO at PRINT",
+)
+
+
+def is_benign_cygames_quirk(warning: str) -> bool:
+    """Official Cygames ADV script quirks that must not escalate healthy bundles to REVIEW."""
+    return bool(warning) and warning.startswith(_BENIGN_QUIRK_PREFIXES)
+
+
+def structural_warnings(view, reference=None) -> tuple[str, ...]:
+    """Return non-benign parser/script warnings (ignoring quirks shared with pristine JP)."""
+    if view is None or not view.warnings:
+        return ()
+    ref_set = set(reference.warnings) if reference is not None else set()
+    return tuple(
+        w for w in view.warnings
+        if not is_benign_cygames_quirk(w) and w not in ref_set
+    )
+
+
 @dataclass(frozen=True)
 class View:
     sha: str

@@ -69,8 +69,11 @@ def align(family, source, target):
     return result
 
 
-def variants(item, view, registry, audit=None):
+def variants(item, view, registry, audit=None, *, jp=None):
     siblings = tuple((path, inspect_file(item, path, registry)) for path in item.siblings)
+    provenance = global_reference.classify_provenance(item, view, jp)
+    if provenance in (global_reference.PROVENANCE_JP_TRANSLATION, global_reference.PROVENANCE_UNCATALOGUED):
+        return siblings, None
     base = global_reference.baseline(item, view, (v for _, v in siblings), audit)
     return siblings, base
 
@@ -88,29 +91,51 @@ class Comparison:
     review: bool
     regional_difference: bool = False
     audio_unverified: tuple[str, ...] = ()
+    provenance: str = ""
 
 
 def compare(audit, item, view, jp, inspection):
     from . import voice_evidence
+    from .installed_bundles import structural_warnings
 
     notes = list(view.warnings)
     audio = []
     regional_difference = False
-    exact = item.global_sha == view.sha
-    same_jp = jp and jp.sha == view.sha
-    origin = "Global + JP" if exact and same_jp else "Global" if exact else "JP" if same_jp else "Unknown"
-    review = bool(notes or inspection.findings or not jp)
+    provenance = global_reference.classify_provenance(item, view, jp)
+    exact = provenance == global_reference.PROVENANCE_OFFICIAL_GLOBAL
+    same_jp = bool(jp and jp.sha == view.sha)
+    jp_translation = provenance == global_reference.PROVENANCE_JP_TRANSLATION
+    origin = (
+        "Global + JP" if exact and same_jp else
+        "Global" if exact else
+        "JP" if same_jp else
+        "JP translation (Global overlap)" if jp_translation else
+        "Unknown"
+    )
+    local_bad_warnings = structural_warnings(view, jp)
+    has_real_findings = any(f.status in ("UNTRANSLATED_JP", "MISSING_EMPTY") for f in inspection.findings)
+    if exact:
+        review = bool(view.hazards or local_bad_warnings or has_real_findings)
+    else:
+        review = bool(view.hazards or local_bad_warnings or inspection.findings or not jp)
     siblings, base, receipt = (), None, None
+    need_global_base = provenance in (
+        global_reference.PROVENANCE_OFFICIAL_GLOBAL,
+        global_reference.PROVENANCE_GLOBAL_DERIVATIVE,
+    )
     try:
         siblings = tuple((path, inspect_file(item, path, audit.registry)) for path in item.siblings)
-        if not audit.read_only and item.global_sha:
+        if not audit.read_only and item.global_sha and need_global_base:
             receipt = global_reference.receipt(audit, item, view.sha)
-        base = global_reference.baseline(item, view, (v for _, v in siblings), audit)
-        if not base:
+        if need_global_base:
+            base = global_reference.baseline(item, view, (v for _, v in siblings), audit)
+        if not base and not item.global_sha:
             notes.append("No Global catalog entry")
     except Exception as exc:
-        notes.append(f"Global comparison incomplete: {exc}")
-        review = True
+        if need_global_base:
+            notes.append(f"Global comparison incomplete: {exc}")
+            if not exact:
+                review = True
     if base and not exact:
         mapping = align(item.family, view, base)
         changed = [s.cues or s.key for s in view.slots
@@ -132,17 +157,20 @@ def compare(audit, item, view, jp, inspection):
             elif mapping:
                 origin = "Mixed / uncertain"
     if jp and not exact and not same_jp and view.layout == jp.layout:
-        if not base:
+        if jp_translation:
+            origin = "JP translation (Global overlap)"
+        elif not base:
             origin = "JP-compatible"
         elif origin == "Mixed / uncertain":
             origin = "JP layout / Global overlap"
-    if item.global_sha and not exact and not same_jp:
+    if provenance == global_reference.PROVENANCE_GLOBAL_DERIVATIVE and not same_jp:
         review = True
     if receipt:
         origin = "Reviewed merge"
     if inspection.jp_labels:
-        review = True
         notes.append(f"Japanese nameplates: {inspection.jp_labels}")
+        if not exact and not jp_translation and provenance == global_reference.PROVENANCE_GLOBAL_DERIVATIVE:
+            review = True
     if inspection.findings:
         copies = sum(f.status == "UNTRANSLATED_JP" and f.slot.text == f.original
                      for f in inspection.findings)
@@ -153,7 +181,9 @@ def compare(audit, item, view, jp, inspection):
         if item.source:
             notes.append(f"JP TruthVersion {item.source.version}")
         notes.extend(f"JP: {w}" for w in jp.warnings)
-        review |= bool(jp.warnings)
+        jp_bad_warnings = structural_warnings(jp)
+        if not exact:
+            review |= bool(jp_bad_warnings)
         missing, extra = _delta(view.voices, jp.voices)
         regional_difference = bool(view.differences(jp) or units(view) != units(jp)
                                    or view.voices != jp.voices)
@@ -163,7 +193,8 @@ def compare(audit, item, view, jp, inspection):
             repeated = [cue for cue, n in Counter(v.voices).items() if n > 1]
             if repeated:
                 notes.append(f"{side} repeated cues: " + ", ".join(repeated))
-                review = True
+                if not exact and not jp_translation and provenance == global_reference.PROVENANCE_GLOBAL_DERIVATIVE:
+                    review = True
         if item.family is ADV and view.voices and jp.voices:
             common = sum((Counter(view.voices) & Counter(jp.voices)).values())
             notes.append(f"Common cue occurrences: {common}")
@@ -173,14 +204,15 @@ def compare(audit, item, view, jp, inspection):
             if view.voices == jp.voices and bindings(view) != bindings(jp):
                 notes.append("Cue-to-segment bindings differ")
                 regional_difference = True
-                review |= not exact
+                if not exact:
+                    review = True
         if missing:
             notes.append("Unmatched JP cues: " + ", ".join(missing))
         if extra:
             notes.append("Local-only cues: " + ", ".join(extra))
         if not missing and not extra and view.voices != jp.voices:
             notes.append("Cue order differs")
-        if not exact and (units(view) != units(jp) or view.voices != jp.voices):
+        if not exact and not jp_translation and (units(view) != units(jp) or view.voices != jp.voices):
             review = True
         if view.layout != jp.layout:
             mapping = align(item.family, view, jp)
@@ -190,7 +222,8 @@ def compare(audit, item, view, jp, inspection):
             if unknown or local:
                 notes.append(f"Unresolved fields (not proven omissions) JP {len(unknown)}, "
                              f"local {len(local)}. Compare before merging.")
-                review |= not exact
+                if not exact:
+                    review = True
         if siblings:
             union = Counter(view.voices)
             for path, sibling in siblings:
@@ -204,7 +237,8 @@ def compare(audit, item, view, jp, inspection):
             evidence = voice_evidence.check(audit, item, jp.voices, unverified=audio)
             if evidence:
                 notes.extend(evidence)
-                review = True
+                if not exact:
+                    review = True
             elif not audio:
                 notes.append("JP CueName and ACB digest checked. AWB size only. Playback unverified.")
     def counts(v):
@@ -215,4 +249,4 @@ def compare(audit, item, view, jp, inspection):
             return f"{units(v)} boxes ({v.physical} physical, {lines} PRINT), {len(v.voices)} VO"
         return f"{len(v.slots)} rows ({len(v.inactive)} disabled separately), {len(v.voices)} VO"
     summary = f"{origin} · Local {counts(view)} · Global {counts(base)} · JP {counts(jp)}"
-    return Comparison(origin, summary, tuple(notes), review, regional_difference, tuple(audio))
+    return Comparison(origin, summary, tuple(notes), review, regional_difference, tuple(audio), provenance)

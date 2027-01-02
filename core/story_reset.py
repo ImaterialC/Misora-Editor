@@ -196,23 +196,115 @@ def active_runs(paths: WorkflowPaths, *, warnings=None) -> tuple[str, ...]:
     return tuple(runs)
 
 
-def _work_entries(work, runs, warnings, *, include_proven_ledger: bool = False):
+def _active_repair_runs_and_protected(work: Path, state: Path, resources: Path | None):
+    """Inspect global_repair journals and duplicate receipts without failing on unreadable files."""
+    from . import repair_duplicates, repair_state
+
+    active_runs: set[str] = set()
+    protected_journals: set[Path] = set()
+    protected_dup_receipts: set[Path] = set()
+    notes: list[str] = []
+    repair_root = state / "global_repair"
+    if repair_root.is_dir():
+        for root_dir in sorted(repair_root.iterdir()):
+            if not root_dir.is_dir():
+                continue
+            for path in sorted(root_dir.glob("*.json")):
+                try:
+                    data = repair_state.worker.read(checked(path))
+                    phase = data.get("phase", "")
+                    if phase in repair_state.ACTIVE_PHASES or phase in ("Installed", "Verified No Text") or data.get("backup"):
+                        if phase != "Undone":
+                            protected_journals.add(path.resolve())
+                    if phase in repair_state.ACTIVE_PHASES:
+                        run_id = (data.get("attempt") or {}).get("run")
+                        if run_id:
+                            active_runs.add(run_id)
+                except Exception:
+                    # Preserve unreadable journals on work reset rather than silently discarding backup metadata.
+                    protected_journals.add(path.resolve())
+                    notes.append(f"Preserving unreadable repair journal: {path.name}")
+    dup_root = state / "duplicate_resolutions"
+    if dup_root.is_dir():
+        for path in sorted(dup_root.glob("*.json")):
+            try:
+                data = repair_duplicates.worker.read(checked(path))
+                if data.get("phase") != "Undone":
+                    protected_dup_receipts.add(path.resolve())
+            except Exception:
+                protected_dup_receipts.add(path.resolve())
+                notes.append(f"Preserving unreadable duplicate receipt: {path.name}")
+    return active_runs, protected_journals, protected_dup_receipts, notes
+
+
+def _work_entries(work, runs, warnings, *, include_proven_ledger: bool = False, resources: Path | None = None):
     # None means all work. An empty selection must never widen to all work.
     state = work / ".local"
     caches = _ALL_CACHES if include_proven_ledger else _WORK_CACHES
     if runs is None:
+        active_repair_runs, protected_journals, protected_dups, repair_notes = _active_repair_runs_and_protected(
+            work, state, resources
+        )
         for path in _children(work):
             if _SINGLE_ZIP.fullmatch(path.name):
                 yield from _tree(path, directory=False, warnings=warnings)
             elif path.name in (*_RUN_FOLDERS, "inbox"):
                 yield from _tree(path, directory=True, warnings=warnings)
+            elif path.name == "RepairJobs":
+                if not include_proven_ledger and active_repair_runs:
+                    for child in _children(path):
+                        stem = child.name.removesuffix(".results.zip").removesuffix(".zip")
+                        if stem in active_repair_runs:
+                            warnings.append(f"Preserving active RepairJobs artifact: {child.name}")
+                            continue
+                        yield from _tree(child, warnings=warnings)
+                else:
+                    yield from _tree(path, directory=True, warnings=warnings)
             elif any(re.fullmatch(f.pattern, path.name) for f in FAMILIES.values()):
                 yield from _tree(path, directory=True, warnings=warnings)
         for path in _children(state):
-            if RUN.fullmatch(path.name) or path.name in ("glossary_snapshots", "web_cache"):
+            if RUN.fullmatch(path.name) or path.name in (
+                "glossary_snapshots", "web_cache", "IntegrityReports", "repair_reviews",
+            ):
                 yield from _tree(path, directory=True, warnings=warnings)
+            elif path.name == "global_repair":
+                if not include_proven_ledger:
+                    if protected_journals:
+                        warnings.append(
+                            f"Preserving {len(protected_journals)} repair rollback journal(s) in .local/global_repair/ "
+                            "(use Undo in Option 7 or Reset All to clear)."
+                        )
+                    for root_dir in _children(path):
+                        if root_dir.is_dir():
+                            for child in _children(root_dir):
+                                if child.is_file() and child.resolve() not in protected_journals:
+                                    yield from _tree(child, directory=False, warnings=warnings)
+                else:
+                    if protected_journals:
+                        warnings.append(
+                            f"Reset All will remove {len(protected_journals)} repair journal(s) in .local/global_repair/ "
+                            "(backups in backup folder remain intact)."
+                        )
+                    yield from _tree(path, directory=True, warnings=warnings)
+            elif path.name == "duplicate_resolutions":
+                if not include_proven_ledger:
+                    if protected_dups:
+                        warnings.append(
+                            f"Preserving {len(protected_dups)} active duplicate-resolution receipt(s) for Undo."
+                        )
+                    for child in _children(path):
+                        if child.is_file() and child.resolve() not in protected_dups:
+                            yield from _tree(child, directory=False, warnings=warnings)
+                else:
+                    if protected_dups:
+                        warnings.append(
+                            f"Reset All will remove {len(protected_dups)} duplicate-resolution receipt(s) "
+                            "(backups in backup folder remain intact)."
+                        )
+                    yield from _tree(path, directory=True, warnings=warnings)
             elif path.name in caches or (path.suffix == ".json" and RUN.fullmatch(path.stem)):
                 yield from _tree(path, directory=False, warnings=warnings)
+        warnings.extend(repair_notes)
         return
     for run in runs:
         for name in _RUN_FOLDERS:
@@ -322,7 +414,13 @@ def preview_reset(paths: WorkflowPaths, scope: str, run: str | None = None, *,
     with spinner:
         receipts, remaining, disputes = _install_plan(work, output) if output else ((), (), ())
         entries = () if scope == "installed" else tuple(
-            _work_entries(work, runs if scope == "active" else None, warnings, include_proven_ledger=scope == "all")
+            _work_entries(
+                work,
+                runs if scope == "active" else None,
+                warnings,
+                include_proven_ledger=scope == "all",
+                resources=(paths.translation_root / _RESOURCES) if paths.translation_root else None,
+            )
         )
         slug, remote, notices, head, trees = _remote_plan(
             paths, scope, runs, include_remote=include_remote, remote_url_override=remote_url_override,
@@ -386,6 +484,11 @@ def execute_reset(paths: WorkflowPaths, preview: ResetPreview, *,
                     item.path.rmdir()
                 else:
                     item.path.unlink()
+            if preview.scope == "all" and config_path is not None:
+                from .story_config import load_misora_config, save_workflow_config
+                wf_cfg = load_misora_config(checked(config_path)).get("story_workflow", {})
+                if wf_cfg.get("verified_no_text"):
+                    save_workflow_config(checked(config_path), {"verified_no_text": {}})
         except (Exception, KeyboardInterrupt) as exc:
             if remote_commit:
                 exc.add_note(f"Remote cleanup committed at {remote_commit}. Preview local reset again.")

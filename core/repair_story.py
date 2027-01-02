@@ -1,12 +1,14 @@
 """One repair assignment per selection, with private occurrence bindings."""
+from collections import Counter, defaultdict
 from datetime import datetime
 import hashlib
+from pathlib import Path
 import re
 import secrets
 from dataclasses import replace
 
-from . import repair_state as state, story_config as config, story_dispatch as dispatch
-from . import story_packet, story_worker as worker, story_qc, story_web
+from . import repair_state as state, story_config as config, story_dashboard as dashboard
+from . import story_dispatch as dispatch, story_packet, story_qc, story_web, story_worker as worker
 from .glossary_v4 import Assignment, load, units
 from .story_family import ADV, FAMILIES
 from .story_files import write_bytes_atomic
@@ -39,6 +41,14 @@ def pending(r):
     return {a: p for a, p in r["parts"].items() if a not in r["accepted"]}
 
 
+def _packet_fid(r) -> str:
+    """Human-readable, worker-safe packet basename (e.g. adv_1001001)."""
+    candidate = f"{r['family']}_{r['sid']}"
+    if worker.SAFE_NAME.fullmatch(candidate):
+        return candidate
+    return worker.digest(worker.encode([r["key"], r["binding"]]))[:24]
+
+
 def _packet(audit, r, glossary, resolution):
     item, _ = state.verify(audit, r)
     selection = pending(r)
@@ -60,9 +70,22 @@ def _packet(audit, r, glossary, resolution):
                         packet=packet, binding=r["binding"])
 
 
+def _repair_prompts(run, via, *, folder=None, zip_path=None, web_slug=None, web_prefix=None):
+    return dispatch._batch_prompts(
+        run,
+        MIXED,
+        folder=str(folder) if folder and via in {"agent", "hybrid"} else None,
+        zip_path=str(zip_path) if zip_path and via in {"zip", "hybrid"} else None,
+        web_slug=web_slug if via == "web" else None,
+        web_prefix=web_prefix if via == "web" else None,
+        web_branch=f"misora/{run}/b01" if via == "web" else None,
+        rules_path=f"{web_prefix}/WORKER_RULES.md" if via == "web" and web_prefix else None,
+    )
+
+
 def send(audit, selected, via, *, publish=False):
     if via not in {"agent", "zip", "hybrid", "web"} or publish != (via == "web"):
-        raise ValueError("Explicit Web approval required")
+        raise ValueError("Select agent, zip, hybrid, or web (Web requires explicit publish approval)")
     run = datetime.now().strftime("%Y%m%d-") + secrets.token_hex(5)
     lib = RepairLibrary(audit, run)
     glossary = load(lib.glossary_path)
@@ -78,7 +101,9 @@ def send(audit, selected, via, *, publish=False):
             raise ValueError("Glossary changed during repair")
         state.stage(audit, r)
         packet, private = _packet(audit, r, glossary, resolution)
-        fid = worker.digest(worker.encode([run, r["key"], private["ids"], r["binding"]]))[:24]
+        fid = _packet_fid(r)
+        if fid in packets:
+            fid = worker.digest(worker.encode([run, r["key"], private["ids"], r["binding"]]))[:24]
         packets[fid] = worker.encode(packet)
         tokens += dispatch.estimate_episode_tokens(packet)
         slots += len(packet["lines"])
@@ -99,40 +124,61 @@ def send(audit, selected, via, *, publish=False):
         raise ValueError("Packet export mismatch")
     for r in selected:
         state.verify(audit, r)
-    # Build and validate local output before reserving attempts. A Web request
-    # can succeed remotely even if the response is lost, so reserve before POST.
+
+    folder = lib.exchange_dir
+    zip_path = folder.with_suffix(".zip")
+    prompts = {}
     if publish:
         slug = story_web.repair_board(lib)
         board_head, existing = story_web.repair_publication(lib, run, slug)
         if existing is not None:
             raise ValueError("Web run already exists")
         exchange = f"{story_web._WEB_PREFIX}/{run}/{secrets.token_hex(5)}"
+        prompts = _repair_prompts(run, via, web_slug=slug, web_prefix=exchange)
         record = dict(run=run, version=4, via=via, bindings={fid: {"file": fid} for fid in packets},
-                      exchange=exchange, web_slug=slug, web_publish_state="prepared", job=job)
+                      exchange=exchange, web_slug=slug, web_publish_state="prepared", job=job,
+                      est_tokens=tokens, slots=slots)
         lib.persist(record)
         for attempt in attempts.values():
             attempt.update(web_slug=slug, exchange=exchange, web_base_sha=board_head)
     else:
-        folder = lib.exchange_dir
-        prompt = files["AGENTS.md"].decode()
+        prompts = _repair_prompts(run, via, folder=folder, zip_path=zip_path)
+        agent_prompt = prompts.get("agent") or files["AGENTS.md"].decode()
+        zip_prompt = prompts.get("zip") or (files["AGENTS.md"].decode() + "\n" + dispatch.DIRECT)
         if via in {"zip", "hybrid"}:
-            dispatch._write_zip(folder.with_suffix(".zip"), files, prompt + "\n" + dispatch.DIRECT)
+            dispatch._write_zip(zip_path, files, zip_prompt)
         if via in {"agent", "hybrid"}:
-            dispatch._write_job(folder, files, prompt)
+            dispatch._write_job(folder, files, agent_prompt)
             worker.check_job_hygiene(folder, expected=job)
-    destination = f"https://github.com/{slug}/tree/main/{exchange}" if publish else str(lib.exchange_dir)
+
+    primary_prompt = prompts.get("web" if publish else ("zip" if via == "zip" else "agent"), "")
+    destination = f"https://github.com/{slug}/tree/main/{exchange}" if publish else str(
+        zip_path if via == "zip" else folder
+    )
     for r in selected:
         r.update(phase="Running", glossary=glossary.digest,
                  attempt=dict(attempts[r["key"]], job=job, names=list(packets),
-                              destination=destination))
+                              destination=destination, est_tokens=tokens, slots=slots,
+                              prompt=primary_prompt))
         state.save(audit, r)
     if publish:
         record["web_publish_state"] = "publishing"
         lib.persist(record)
         published = lib._publish_packets(record, packets)
         lib.persist(published)
-        return published["destination"]
-    return str(folder.with_suffix(".zip") if via == "zip" else folder)
+        destination = published["destination"]
+        for r in selected:
+            r["attempt"]["destination"] = destination
+            state.save(audit, r)
+    copied = dashboard.copy_to_clipboard(primary_prompt) if primary_prompt else False
+    hint = destination
+    if via in {"agent", "hybrid"}:
+        hint += f" | PROMPT.txt: {folder / 'PROMPT.txt'}"
+    if via in {"zip", "hybrid"}:
+        hint += f" | Return ZIP to: {folder.with_suffix('.results.zip')} or {lib.root / 'inbox'}"
+    if copied:
+        hint += " (prompt copied to clipboard)"
+    return hint
 
 
 def _web_inputs(lib, attempt):
@@ -179,12 +225,9 @@ def _reconcile_web(lib, attempt):
     if has_receipt and status not in ("publishing", "partial"):
         raise ValueError("Unknown Web publication state")
 
-    # A legacy interrupted Git push can lack both the receipt and the prefix.
-    # Only a unique, byte-identical assignment can establish its identity.
     slug = attempt.get("web_slug") or record.get("web_slug") or story_web.repair_board(lib)
     head, blobs = story_web.repair_publication(lib, run, slug)
     if blobs is None:
-        # A changed board may have published and then pruned this run.
         if head != attempt.get("web_base_sha") or record.get("web_pub_sha") or record.get("web_shards"):
             raise ValueError("Cannot confirm Web publication. Check the original board.")
         return False
@@ -207,6 +250,19 @@ def _reconcile_web(lib, attempt):
     return True
 
 
+def _merge_answer(answers, name, raw, ckpt):
+    if ckpt and name in answers:
+        return
+    if name in answers:
+        existing = answers[name]
+        if isinstance(existing, Exception):
+            return
+        if existing[1] or not dispatch._same_reply(existing[0], raw):
+            answers[name] = ValueError(f"Conflicting results for {name}")
+            return
+    answers[name] = (raw, ckpt)
+
+
 def _answers(lib, attempt):
     names = {fid + ".json": fid for fid in attempt["names"]}
     run, via = attempt["run"], attempt["via"]
@@ -219,8 +275,19 @@ def _answers(lib, attempt):
             answers[fid + ".json"] = ValueError(message)
         return answers
     root = lib.exchange_dir
-    archive = config.checked(root.with_suffix(".results.zip"))
-    answers = dispatch._read_zip(archive, names) if via in {"zip", "hybrid"} and archive.exists() else {}
+    answers = {}
+    if via in {"zip", "hybrid"}:
+        zip_candidates = []
+        direct = config.checked(root.with_suffix(".results.zip"))
+        if direct.exists():
+            zip_candidates.append(direct)
+        inbox = config.checked(lib.root / "inbox")
+        if inbox.is_dir():
+            for cand in sorted(inbox.glob(f"{run}*.zip")):
+                zip_candidates.append(config.checked(cand))
+        for archive in zip_candidates:
+            for name, (raw, ckpt) in dispatch._read_zip(archive, names).items():
+                _merge_answer(answers, name, raw, ckpt)
     if via in {"agent", "hybrid"}:
         worker.check_job_hygiene(root, expected=attempt["job"])
         for name in names:
@@ -228,14 +295,62 @@ def _answers(lib, attempt):
                 path = config.checked(root / "results" / filename)
                 if path.exists():
                     ckpt = filename.startswith(".ckpt_")
-                    if ckpt and name in answers:
-                        continue
                     raw = worker._read_bytes(path)
-                    if name in answers and (answers[name][1] or not dispatch._same_reply(answers[name][0], raw)):
-                        answers[name] = ValueError(f"Conflicting results for {name}")
+                    _merge_answer(answers, name, raw, ckpt)
+                    if isinstance(answers.get(name), Exception):
                         break
-                    answers[name] = raw, ckpt
     return answers
+
+
+def _full_box_qc_inputs(r, base_view):
+    """Build complete ADV box context (including untouched English sibling segments) for QC."""
+    fields, lines, values = [], {}, {}
+    key_to_address: dict[str, str] = {}
+    touched_boxes = {p["box"] for p in r["parts"].values() if p.get("box") is not None}
+
+    if r["family"] == "adv" and base_view is not None and touched_boxes:
+        part_by_key_offset = {
+            (p["key"], p["offset"]): (address, p)
+            for address, p in r["parts"].items()
+        }
+        serial = 0
+        for slot in base_view.slots:
+            if slot.box not in touched_boxes or slot.role not in ("dialogue", "narration"):
+                continue
+            expected_text = r["expected"].get(slot.key, slot.text)
+            src_parts = story_packet.BREAK.split(slot.text)
+            exp_parts = story_packet.BREAK.split(expected_text)
+            if len(exp_parts) != len(src_parts):
+                exp_parts = src_parts
+            ids_map = {}
+            for offset in range(0, len(exp_parts), 2):
+                serial += 1
+                key = str(serial)
+                ids_map[str(offset)] = key
+                lines[key] = dict(text=src_parts[offset], box=slot.box, role=slot.role)
+                pair = part_by_key_offset.get((slot.key, offset))
+                if pair is not None:
+                    address, _part = pair
+                    key_to_address[key] = address
+                    values[key] = r["accepted"][address]
+                else:
+                    values[key] = exp_parts[offset]
+            fields.append(dict(
+                rows=[slot.index], arg=slot.arg, box=slot.box, role=slot.role,
+                segment=slot.segment, ids=ids_map, parts=src_parts,
+            ))
+        if key_to_address:
+            return fields, lines, values, key_to_address
+
+    for i, (address, part) in enumerate(r["parts"].items(), 1):
+        key = str(i)
+        role = r["family"] if r["family"] != "adv" else part["key"].split(":")[-1]
+        lines[key] = dict(text=part["text"], box=part["box"], role=role)
+        fields.append(dict(rows=[part["record"]], arg=part["arg"], box=part["box"], role=role,
+                           segment=part["segment"], ids={"0": key}, parts=[part["text"]]))
+        values[key] = r["accepted"][address]
+        key_to_address[key] = address
+    return fields, lines, values, key_to_address
 
 
 def collect(audit, r, cache):
@@ -249,14 +364,14 @@ def collect(audit, r, cache):
     if not worker.SAFE_NAME.fullmatch(fid):
         raise ValueError("Invalid assignment filename")
     lib = RepairLibrary(audit, run)
-    state.verify(audit, r)
+    _item, base_view = state.verify(audit, r)
     cache_key = (run, attempt["job"])
     if cache_key not in cache:
         cache[cache_key] = _answers(lib, attempt)
     answers = cache[cache_key]
     if answers is None:
         r["phase"] = "Pending"
-        r.pop("attempt")
+        r.pop("attempt", None)
         state.save(audit, r)
         return
     reply = answers.get(fid + ".json")
@@ -296,8 +411,11 @@ def collect(audit, r, cache):
     restored = {}
     for k, value in valid.items():
         text, _ = worker._audit_line(k, packet["lines"][k], value, assignment, sources)
-        if japanese(text) or story_packet.BREAK.search(text):
-            issues[k] = "Japanese or line break remains"
+        address = ids[k]
+        entry = r["parts"][address]
+        multi_seg = len(story_packet.BREAK.split(r["expected"][entry["key"]])) > 1
+        if japanese(text) or (multi_seg and story_packet.BREAK.search(text)):
+            issues[k] = "Japanese or unexpected line break remains"
         else:
             restored[k] = text
     for k, text in restored.items():
@@ -308,29 +426,121 @@ def collect(audit, r, cache):
     if finished:
         r["phase"] = "Pending"
     if not pending(r):
-        # Cross-line QC runs on the full private selection, including prior attempts.
-        fields, lines, values = [], {}, {}
-        for i, (address, part) in enumerate(r["parts"].items(), 1):
-            key = str(i)
-            role = r["family"] if r["family"] != "adv" else part["key"].split(":")[-1]
-            lines[key] = dict(text=part["text"], box=part["box"], role=role)
-            fields.append(dict(rows=[part["record"]], arg=part["arg"], box=part["box"], role=role,
-                               segment=part["segment"], ids={"0": key}, parts=[part["text"]]))
-            values[key] = r["accepted"][address]
+        fields, lines, values, key_to_address = _full_box_qc_inputs(r, base_view)
         errors, warnings = story_qc.check_translation_qc(
             {"lines": lines, "tokens": {}}, values, fields, family=FAMILIES[r["family"]], sid=r["sid"])
         r["warnings"] = [w.to_dict() for w in warnings]
         if errors:
+            episode_errors: list[str] = []
+            popped_any = False
             for issue in errors:
-                if issue.slot not in lines:
-                    r["phase"] = "Review"
-                    r["defects"]["episode"] = issue.message
+                address = key_to_address.get(issue.slot)
+                if address is None:
+                    episode_errors.append(issue.message)
                     continue
-                address = list(r["parts"])[int(issue.slot)-1]
                 r["accepted"].pop(address, None)
                 r["defects"][address] = issue.message
+                popped_any = True
+            if episode_errors:
+                r["defects"]["episode"] = episode_errors
+            r["phase"] = "QC Blocked" if (episode_errors or not popped_any) else "Pending"
         else:
             r["phase"] = "Ready"
     state.save(audit, r)
     if r["phase"] == "Ready":
         state.install(audit, r)
+
+
+_DASHBOARD_STATUS = {
+    "Installed": "Installed",
+    "Ready": "Ready",
+    "Running": "Translating",
+    "Pending": "Pending",
+    "Pending CDN Translation": "Pending",
+    "Installing": "Ready",
+    "QC Blocked": "Isolated",
+    "Review": "Isolated",
+}
+
+
+def dashboard_views(paths) -> list[dict]:
+    """Read-only adapter exposing active RepairJobs in story_dashboard.render_unified()."""
+    if not paths or not paths.work_dir or not paths.translation_root:
+        return []
+    resources = paths.translation_root / config._RESOURCES
+    if not resources.is_dir():
+        return []
+    state_dir = paths.work_dir / ".local"
+    recs = [
+        r for r in state.records(state_dir, resources, strict=False)
+        if r.get("phase") not in ("Undone", "Verified No Text")
+    ]
+    if not recs:
+        return []
+
+    grouped: dict[str, list[dict]] = defaultdict(list)
+    for r in recs:
+        attempt = r.get("attempt") or {}
+        run = attempt.get("run") or "repair-pending"
+        grouped[run].append(r)
+
+    dash_path = str(config.checked(paths.work_dir / "dashboards" / "latest_dashboard.html"))
+    views: list[dict] = []
+    for run, items in sorted(grouped.items(), reverse=True):
+        if all(r.get("phase") == "Installed" for r in items):
+            continue
+        items.sort(key=lambda x: x["key"])
+        attempt = next((r.get("attempt") for r in items if r.get("attempt")), {}) or {}
+        via = attempt.get("via", "agent")
+        dest = attempt.get("destination") or str(paths.work_dir / "RepairJobs")
+        prompt = attempt.get("prompt", "")
+        episodes = []
+        counts = Counter()
+        for r in items:
+            st = _DASHBOARD_STATUS.get(r.get("phase", ""), "Pending")
+            counts[st] += 1
+            episodes.append({
+                "id": r["key"],
+                "status": st,
+                "batch": "b01",
+                "file": (r.get("attempt") or {}).get("fid", _packet_fid(r)),
+                "reason": r.get("phase", ""),
+            })
+        folder = str(paths.work_dir / "RepairJobs" / run) if run != "repair-pending" and via in {"agent", "hybrid"} else None
+        zip_path = str(paths.work_dir / "RepairJobs" / f"{run}.zip") if run != "repair-pending" and via in {"zip", "hybrid"} else None
+        web_slug = attempt.get("web_slug") if via == "web" else None
+        web_prefix = attempt.get("exchange") if via == "web" else None
+        prompts = (
+            _repair_prompts(run, via, folder=folder, zip_path=zip_path, web_slug=web_slug, web_prefix=web_prefix)
+            if run != "repair-pending" else {}
+        )
+        card = {
+            "id": "b01",
+            "count": len(items),
+            "first_id": items[0]["key"],
+            "last_id": items[-1]["key"],
+            "est_tokens": attempt.get("est_tokens"),
+            "slots": attempt.get("slots", sum(len(r.get("parts") or {}) for r in items)),
+            "oversized": False,
+            "folder": folder,
+            "zip": zip_path,
+            "web_url": dest if via == "web" else None,
+            **{f"{lane}_prompt": text for lane, text in prompts.items()},
+            "counts": {s: counts[s] for s in ("Installed", "Ready", "Translating", "Pending", "Isolated", "Held")},
+        }
+        views.append({
+            "run": run,
+            "family": "Global Repair (Mixed)",
+            "mode": "ZIP" if via == "zip" else via.title(),
+            "db": "repair",
+            "path": dest,
+            "prompt": "" if card else prompt,
+            "episodes": episodes,
+            "batches": [card],
+            "open_isolations": counts["Isolated"],
+            "complete": all(r.get("phase") == "Installed" for r in items),
+            "web_configured": bool(paths.web_repo or paths.web_repo_dir or web_slug),
+            "web_publish_state": "published" if via == "web" else "",
+            "dashboard_path": dash_path,
+        })
+    return views

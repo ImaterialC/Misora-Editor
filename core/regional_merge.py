@@ -285,19 +285,30 @@ def _stage(audit, row, preview, directory):
     return stage_values(audit, item, item.source.path, jp, expected, directory)
 
 
-def stage_values(audit, item, source, jp, expected, directory):
+def stage_values(audit, item, source, jp, expected, directory, *, modified_keys=None):
     scratch = Path(directory) / item.canonical.name
     write_bytes_atomic(scratch, read(source, jp.sha)[0], overwrite=False)
+    adjusted = dict(expected)
     with opened(scratch, item.family, item.sid) as loaded:
         if loaded.fingerprint.sha256 != jp.sha:
             raise ValueError("Staged source changed")
         doc = loaded.doc
+        slot_by_uid_arg = {}
+        source_by_slot = {}
+        mod_set = set(modified_keys) if modified_keys is not None else None
         for slot in jp.slots:
-            text = expected[slot.key]
-            if text == _value(slot):
+            text = adjusted[slot.key]
+            original_text = _value(slot)
+            if item.family is ADV and slot.role in ("dialogue", "narration"):
+                rec = doc.records[slot.index]
+                slot_by_uid_arg[rec.uid, slot.arg] = slot.key
+            if text == original_text:
                 continue
             if item.family is ADV:
-                doc.records[slot.index].args[slot.arg] = text
+                rec = doc.records[slot.index]
+                rec.args[slot.arg] = text
+                if slot.role in ("dialogue", "narration") and (mod_set is None or slot.key in mod_set):
+                    source_by_slot[rec.uid, slot.arg] = original_text
             elif item.family is MOVIE:
                 doc.set_row_text(slot.index, text)
             else:
@@ -305,11 +316,24 @@ def stage_values(audit, item, source, jp, expected, directory):
                 if not line.is_translatable or lipsync_others.is_placeholder_lines(text):
                     raise ValueError(f"Protected LipSync row {slot.key}")
                 line.lines = text
+        if item.family is ADV and source_by_slot:
+            from .story_qc import glued_adv_boundaries
+            for _, left, i, right, j, _ in glued_adv_boundaries(doc, source_by_slot):
+                if (left.uid, i) in source_by_slot:
+                    left.args[i] += " "
+                    key = slot_by_uid_arg.get((left.uid, i))
+                    if key is not None:
+                        adjusted[key] = left.args[i]
+                else:
+                    right.args[j] = " " + right.args[j]
+                    key = slot_by_uid_arg.get((right.uid, j))
+                    if key is not None:
+                        adjusted[key] = right.args[j]
         integrity._save(loaded, doc, item.family, scratch, jp.sha)
     staged = inspect_file(item, scratch)
     if (staged.differences(jp) or staged.voices != jp.voices or staged.inactive != jp.inactive
-            or staged.hazards or staged.warnings or {s.key: _value(s) for s in staged.slots} != expected
-            or len(expected) != len(staged.slots)):
+            or staged.hazards or staged.warnings or {s.key: _value(s) for s in staged.slots} != adjusted
+            or len(adjusted) != len(staged.slots)):
         raise ValueError("Draft failed JP structure or text preservation check")
     result = classify(item, staged, jp)
     comparison = regional.compare(audit, item, staged, jp, result)

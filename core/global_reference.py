@@ -41,14 +41,48 @@ def reference_path(item):
         return config.checked(directory / item.canonical.name)
 
 
-def protect(item, sha, cdn_sha=None):
-    # Catalog membership alone does not identify a translated derivative.
-    # Only a distinct, verified JP original outside Legacy_Global is exempt.
-    legacy = any(p.casefold() == "legacy_global" for p in item.relative.parts)
-    regional = item.global_sha or item.family.name == "lipsync"
-    proven_jp = cdn_sha and sha == cdn_sha and item.source and item.source.md5 and item.source.listed
-    return bool(item.catalog_error or legacy or item.duplicate
-                or (regional and (sha == item.global_sha or not proven_jp)))
+PROVENANCE_OFFICIAL_GLOBAL = "OFFICIAL_GLOBAL"
+PROVENANCE_GLOBAL_DERIVATIVE = "GLOBAL_DERIVATIVE"
+PROVENANCE_JP_TRANSLATION = "JP_TRANSLATION"
+PROVENANCE_UNCATALOGUED = "UNCATALOGUED"
+
+
+def is_legacy_global_path(item) -> bool:
+    return any(p.casefold() == "legacy_global" for p in item.relative.parts)
+
+
+def classify_provenance(item, view=None, jp=None) -> str:
+    """Classify an installed bundle into 4-way provenance without false Global lockouts."""
+    legacy = is_legacy_global_path(item)
+    sha = getattr(view, "sha", "") if view is not None else ""
+    if item.global_sha and sha and sha == item.global_sha:
+        return PROVENANCE_OFFICIAL_GLOBAL
+    if legacy:
+        return PROVENANCE_GLOBAL_DERIVATIVE
+    if item.global_sha:
+        if jp is not None and view is not None and view.layout == jp.layout:
+            return PROVENANCE_JP_TRANSLATION
+        return PROVENANCE_GLOBAL_DERIVATIVE
+    return PROVENANCE_UNCATALOGUED
+
+
+def protect(item, sha, cdn_sha=None, *, view=None, jp=None):
+    """Protect official Global & Global-layout derivatives without locking out JP translations."""
+    if item.catalog_error or item.duplicate:
+        return True
+    if is_legacy_global_path(item):
+        return True
+    if not item.global_sha:
+        # Uncatalogued ADV, LipSync, and Movie bundles are JP-origin, not Global-protected.
+        return False
+    if sha and sha == item.global_sha:
+        return True
+    if cdn_sha and sha == cdn_sha and item.source and item.source.md5 and item.source.listed:
+        return False
+    if view is not None and jp is not None and view.layout == jp.layout:
+        # Non-Legacy_Global translations matching JP CDN layout (e.g. Auto/Misora overlaps).
+        return False
+    return True
 
 
 def baseline(item, view, siblings=(), audit=None):

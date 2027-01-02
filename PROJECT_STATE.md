@@ -1,7 +1,7 @@
 # Misora — Current Project State
 
-**Snapshot:** 2027-01-01 · v1.6.10 Wave 0 release candidate.
-**Version authority:** root `__init__.py` (1.6.10). Code merges advance compact +1 (DEC-31). See [release operations](docs/release.md) and [published versions](https://github.com/ImaterialC/Misora-Editor/releases).
+**Snapshot:** 2027-01-02 · v1.6.11 Integrity & Global Repair UX Redesign.
+**Version authority:** root `__init__.py` (1.6.11). Code merges advance compact +1 (DEC-31). See [release operations](docs/release.md) and [published versions](https://github.com/ImaterialC/Misora-Editor/releases).
 
 ## Current architecture
 
