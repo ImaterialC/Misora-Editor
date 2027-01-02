@@ -1,0 +1,408 @@
+def _show_reset_preview(plan, *, compact=False):
+    print(f"\nDelete / Reset preview ({plan.scope})")
+    if plan.runs:
+        print("Active runs:", ", ".join(plan.runs))
+    if plan.scope in ("installed", "all"):
+        print(f"Auto/Misora: {len(plan.bundles):,} bundles to remove, {plan.disputed:,} protected, "
+              f"{len(plan.receipts):,} receipts to undo, {len(plan.remaining):,} without receipts")
+    if compact:
+        # Group work under the outermost reviewed directory. A run never includes its siblings.
+        folders = {item.path for item in plan.work if item.directory}
+        groups = Counter(path.parent for path in plan.bundles)
+        for item in plan.work:
+            root = item.path
+            while root.parent in folders:
+                root = root.parent
+            groups[root] += 1
+        for path, count in groups.items():
+            print(f"  {count:>7,} items  {path}")
+    else:
+        for receipt in plan.receipts:
+            print("  Undo receipt", receipt.journal.path)
+        for path in plan.paths:
+            print("  Delete", path)
+    print(f"Local to delete: {plan.file_count:,} files and {plan.directory_count:,} directories")
+    if plan.remote_runs:
+        preview_list = ", ".join(plan.remote_runs[:6]) + ("..." if len(plan.remote_runs) > 6 else "")
+        print(f"GitHub ({plan.remote_slug}): {len(plan.remote_runs)} run folder(s) under Misora/ to remove: {preview_list}")
+    if plan.scope == "work":
+        print("This erases undo receipts and edit protection. Installed files stay in place.")
+    if plan.scope == "all":
+        print("Preserved: misora_config.json settings, configured folders, CDN, Global & glossary.")
+    for warning in plan.warnings:
+        print("WARNING:", warning)
+    for note in plan.remote_warnings:
+        print("Note:", note)
+
+
+def reset_action(paths, cfg, scope, run=None, *, interactive=False, yes=False, dry_run=False, include_remote=True):
+    plan = story_reset.preview_reset(
+        paths, scope, run, config_path=cfg, show_progress=interactive, include_remote=include_remote,
+    )
+    compact = interactive and len(plan.paths) > 30
+    _show_reset_preview(plan, compact=compact)
+    if plan.disputed and scope == "all":
+        print("Reset All blocked. Resolve the disputed files first. Nothing deleted.")
+        return 1
+    if dry_run or not (plan.paths or plan.receipts or plan.remote_runs):
+        print("Dry run. Nothing deleted." if dry_run else "Nothing to delete.")
+        return int(bool(plan.warnings))
+    if interactive:
+        prompt = "Type RESET to confirm > " if scope == "all" else "Delete these items? [y/N] "
+        answer = input(("D for full paths. " if compact else "") + prompt)
+        if compact and answer.lower() == "d":
+            _show_reset_preview(plan)
+            answer = input(prompt)
+        yes = answer == "RESET" if scope == "all" else answer.strip().lower() == "y"
+    if not yes:
+        print("Cancelled." if interactive else "Nothing deleted. Supply --yes to confirm.")
+        return 0 if interactive else 1
+    story_reset.execute_reset(paths, plan, config_path=cfg, show_progress=interactive)
+    remote_msg = f" and {len(plan.remote_runs)} GitHub run(s)" if plan.remote_runs else ""
+    print(f"Deleted {plan.file_count:,} files, {plan.directory_count:,} directories{remote_msg}.")
+    return int(bool(plan.warnings))
+
+
+def _reset_menu(paths, cfg):
+    _show_reset_menu()
+    command = input("Choice > ").strip()
+    if command in ("", "0"):
+        return
+    scopes = dict(zip(("1", "2", "3", "4"), story_reset.SCOPES))
+    if command not in scopes:
+        raise ValueError("Choose 1-4 or 0 to go back.")
+    scope = scopes[command]
+    run = None
+    if scope == "active":
+        runs = story_reset.active_runs(paths)
+        if not runs:
+            print("No active runs.")
+            return
+        options = {("All active runs", f"Delete all {len(runs):,} active queues across all types."): "all"}
+        options.update({(key, "Delete only this run and its job files."): key for key in runs})
+        selection = choose("Select active runs", options)
+        if selection is None:
+            return
+        if selection != "all":
+            run = selection
+    if reset_action(paths, cfg, scope, run, interactive=True) == 0:
+        return scope
+
+
+def hold_options(categories, *, interactive):
+    if not categories:
+        return "0"
+    print("Extraction holds:", len(categories))
+    for reason, count in Counter(categories.values()).items():
+        print(f"  {reason}: {count}")
+    if not interactive or set(categories.values()) == {"packet validation"}:
+        return "0"
+    _option(1, "Delete suspect CDN copies, re-download via Kyouka & re-verify",
+            "Replace only the affected CDN files after a verified download succeeds.")
+    _option(2, "Verify existing CDN files against official manifest MD5",
+            "Keep local files unchanged. No download.")
+    _option(0, "Keep as Held and continue", "")
+    return input("Choice [0]: ").strip() or "0"
+
+
+def _format_truth_versions(libraries) -> str:
+    by_tv: dict[tuple[str, str], list[str]] = {}
+    latest_ts = None
+    for lib in libraries:
+        tv = str(getattr(lib, "manifest_version", None) or "unknown")
+        src = getattr(lib, "manifest_source", None) or "manifest"
+        src_label = {"kyouka_cache": "Kyouka cache", "disk_manifest": "disk manifest",
+                     "pinned_manifest": "pinned manifest"}.get(src, src)
+        by_tv.setdefault((tv, src_label), []).append(_TYPES[lib.family.name])
+        ts = getattr(lib, "manifest_updated_at", None)
+        if ts is not None and (latest_ts is None or ts > latest_ts):
+            latest_ts = ts
+    updated_str = ""
+    if latest_ts is not None:
+        try:
+            updated_str = " · updated " + datetime.fromtimestamp(latest_ts).strftime("%Y-%m-%d %H:%M")
+        except (OSError, OverflowError, ValueError):
+            updated_str = ""
+    if len(by_tv) == 1:
+        (tv, src_label), _ = next(iter(by_tv.items()))
+        return f"{tv} ({src_label}{updated_str})"
+    return " · ".join(f"{'/'.join(names)}: {tv} ({src_label})"
+                      for (tv, src_label), names in by_tv.items())
+
+
+def _active_run_summary_line(lib, record) -> str:
+    run = record["run"]
+    rows = episodes(lib, run)
+    counts = Counter(r["status"] for r in rows)
+    total = len(rows)
+    via = record.get("via", "queued")
+    gh_state = record.get("web_publish_state")
+    if via == "hybrid":
+        if gh_state == "published":
+            mode_tag = "hybrid · GitHub live"
+        elif gh_state == "partial":
+            mode_tag = "hybrid · GitHub partial"
+        else:
+            mode_tag = "hybrid · local only"
+    else:
+        mode_tag = via
+    parts = [f"{counts['Installed']}/{total} installed"]
+    if counts["Ready"]:
+        parts.append(f"{counts['Ready']} READY")
+    translating = [r for r in rows if r["status"] == "Translating"]
+    if translating:
+        sample = translating[0]
+        parts.append(f"{len(translating)} translating ({sample['id']}: {sample['reason']})")
+    if counts["Pending"]:
+        parts.append(f"{counts['Pending']} pending")
+    if counts["Isolated"]:
+        parts.append(f"{counts['Isolated']} iso")
+    if counts["Held"]:
+        parts.append(f"{counts['Held']} held")
+    return f"  • {_TYPES[lib.family.name]:<7} {run} [{mode_tag}]  " + " · ".join(parts)
+
+
+def _inbox_zip_count(work_dir: Path | None) -> int:
+    if not work_dir:
+        return 0
+    try:
+        inbox = work_dir / "inbox"
+        if inbox.is_dir():
+            return sum(1 for p in inbox.glob("*.zip") if p.is_file())
+    except OSError:
+        pass
+    return 0
+
+
+def _show_runs(libraries, *, paths=None, sources=None, no_db=False, config_path=None, health=None, warnings=()):
+    base_paths = paths or libraries[0].paths
+    src_map = sources or {}
+    health_map = health or {}
+    ver = _app_version()
+    title = f"MISORA STORY v{ver} - Main Menu" if ver else "MISORA STORY - Main Menu"
+    print("\n" + "=" * 66)
+    print(f"  {title}")
+    print(f"  {_ALL_TYPES}")
+    print("=" * 66)
+
+    def _path_row(label, key, value, *, fallback_status=""):
+        src = src_map.get(key, "")
+        src_tag = f"[{src}]" if src else ""
+        h = health_map.get(key)
+        badge = h.badge() if h is not None else (f"[{fallback_status}]" if fallback_status else "")
+        text = str(value) if value else "- (not configured)"
+        print(f"  {label:<12} {src_tag:<9} {text}  {badge}".rstrip())
+
+    print("  Workspace & Paths")
+    _path_row("CDN root", "cdn_root", base_paths.cdn_root)
+    _path_row("TL project", "translation_root", base_paths.translation_root)
+    if base_paths.translation_root:
+        out_dir = base_paths.translation_root / _RESOURCES / base_paths.output_subdir
+        gloss_dir = base_paths.translation_root / "docs" / "glossary"
+        print(f"    Output     [fixed]   {out_dir}")
+        g_health = health_map.get("glossary")
+        g_badge = g_health.badge() if g_health is not None else ""
+        print(f"    Glossary   [auto]    {gloss_dir}  {g_badge}".rstrip())
+    _path_row("Work dir", "work_dir", base_paths.work_dir)
+    # UX-13: Honest Master DB status — never falsely say "--no-db" when user never passed it.
+    db_src = src_map.get("master_db", "")
+    if no_db:
+        if db_src == "cli":
+            print(f"  {'Master DB':<12} {'[cli]':<9} - (disabled via --no-db)")
+        elif src_map.get("no_db") == "saved":
+            print(f"  {'Master DB':<12} {'[saved]':<9} - (disabled in Settings)")
+        elif not base_paths.master_db:
+            print(f"  {'Master DB':<12} {'[auto]':<9} - (not found · optional)")
+        else:
+            print(f"  {'Master DB':<12} {'[off]':<9} - (disabled)")
+    else:
+        _path_row("Master DB", "master_db", base_paths.master_db)
+    _path_row("Kyouka", "kyouka_root", base_paths.kyouka_root)
+    # BUG-05: Display primary GitHub board repo (`web_repo`) honestly instead of `web_repo_dir [unset]`.
+    _path_row("Web board", "web_repo", base_paths.web_repo)
+    if base_paths.web_repo_dir:
+        _path_row("Web git", "web_repo_dir", base_paths.web_repo_dir)
+    if config_path is not None:
+        print(f"  {'Config':<12} {'[active]':<9} {config_path}")
+
+    print(_RULE)
+    print("  Metadata & Inventory")
+    if len(libraries) != len(_TYPES):
+        print("  Available only:", ", ".join(_TYPES[lib.family.name] for lib in libraries))
+    print(f"  TruthVersion  {_format_truth_versions(libraries)}")
+    print(f"  {'Type':<8} {'Listed':>6} {'Local':>6} {'NoCDN':>5} {'Inst':>6} {'Ready':>5} "
+          f"{'Activ':>5} {'Hld/I':>5} {'New':>4} {'Chg':>4} {'Bklg':>5}")
+    totals = Counter()
+    for lib in libraries:
+        g = _targets(lib)
+        listed = len(lib.manifest)
+        local = len(lib.available)
+        inst = len(lib.installed)
+        ready = sum(1 for s in lib.busy.values() if s == "received")
+        active_q = sum(1 for s in lib.busy.values() if s == "queued")
+        # BUG-12: Deduplicate Hld/I via SID set union (avoid double-counting isolated SIDs).
+        held_iso_sids = {
+            sid for sid, st in lib.busy.items()
+            if st in ("held", "Isolated", "invalid result") or st in _RECEIPT_ALERTS
+        } | set(lib.isolations.keys())
+        held_iso = len(held_iso_sids)
+        no_cdn = sum(1 for sid in lib.manifest if lib.status(sid) == "downloading")
+        row = {
+            "listed": listed, "local": local, "no_cdn": no_cdn, "inst": inst,
+            "ready": ready, "active": active_q, "held_iso": held_iso,
+            "new": len(g["new"]), "changed": len(g["changed"]), "backlog": len(g["backlog"]),
+        }
+        totals.update(row)
+        print(f"  {_TYPES[lib.family.name]:<8} {row['listed']:>6,} {row['local']:>6,} {row['no_cdn']:>5,} "
+              f"{row['inst']:>6,} {row['ready']:>5,} {row['active']:>5,} {row['held_iso']:>5,} "
+              f"{row['new']:>4,} {row['changed']:>4,} {row['backlog']:>5,}")
+    if len(libraries) > 1:
+        print(f"  {'TOTAL':<8} {totals['listed']:>6,} {totals['local']:>6,} {totals['no_cdn']:>5,} "
+              f"{totals['inst']:>6,} {totals['ready']:>5,} {totals['active']:>5,} {totals['held_iso']:>5,} "
+              f"{totals['new']:>4,} {totals['changed']:>4,} {totals['backlog']:>5,}")
+    print(f"  Proven non-translatable: {sum(len(lib.proven) for lib in libraries):,} skipped")
+    active_count = sum(len(_active(lib)) for lib in libraries)
+    iso_count = sum(len(lib.isolations) for lib in libraries)
+    held_count = sum(
+        1 for lib in libraries for st in lib.busy.values() if st == "held"
+    )
+    alert_count = sum(
+        1 for lib in libraries for st in lib.busy.values() if st in _RECEIPT_ALERTS
+    )
+    legacy = sum(len(lib.old) + sum(r.get("version") != 4 for r in lib.runs.values()) for lib in libraries)
+    auto_box_on = bool(getattr(libraries[0], "auto_insert_box", getattr(base_paths, "auto_insert_box", False)))
+    from . import story_parallel as _parallel
+    eff_workers = _parallel.default_cpu_workers(getattr(base_paths, "workers", 0))
+    worker_label = f"Auto ({eff_workers})" if getattr(base_paths, "workers", 0) == 0 else str(eff_workers)
+    summary_bits = [f"Active runs  {active_count:,}", f"Isolated  {iso_count:,}"]
+    if held_count:
+        summary_bits.append(f"Held  {held_count:,}")
+    if alert_count:
+        summary_bits.append(f"Receipt alerts  {alert_count:,}")
+    summary_bits.append(f"CPU Workers  {worker_label}")
+    if legacy:
+        summary_bits.append(f"Legacy jobs  {legacy:,} retained")
+    print("  " + "  |  ".join(summary_bits))
+    print(f"  ADV Auto Word Wrap: {'ON' if libraries[0].wrap else 'OFF'}  |  "
+          f"ADV Auto Insert Box (PA-04): {'ON' if auto_box_on else 'OFF'}")
+    for lib in libraries:
+        for reason, n in Counter(lib.skipped.values()).items():
+            print(f"  {_TYPES[lib.family.name]} excluded ({reason.removeprefix('skip/')}): {n:,}")
+
+    active_records = [(lib, r) for lib in libraries for r in _active(lib)]
+    active_records.sort(key=lambda pair: pair[1].get("created", 0), reverse=True)
+    inbox_zips = _inbox_zip_count(base_paths.work_dir)
+    if totals["ready"] or inbox_zips:
+        drift_parts = []
+        if totals["ready"]:
+            drift_parts.append(f"{totals['ready']:,} ready episode(s)")
+        if inbox_zips:
+            drift_parts.append(f"{inbox_zips:,} inbox ZIP(s)")
+        print(f"  Unapplied drift: {', '.join(drift_parts)} — choose Option 2 (Collect & Apply) to install.")
+    if active_records or inbox_zips:
+        print(_RULE)
+        print(f"  Active Runs ({len(active_records)}) · Inbox ZIPs: {inbox_zips}")
+        for lib, rec in active_records[:8]:
+            print(_active_run_summary_line(lib, rec))
+        if len(active_records) > 8:
+            print(f"  ... and {len(active_records) - 8} more active runs")
+
+    from . import repair_state as _repair_state
+    lib_state = getattr(libraries[0], "state", None) if libraries else None
+    lib_resources = getattr(libraries[0], "resources", None) if libraries else None
+    repair_summary = (
+        _repair_state.summarize_jobs(lib_state, lib_resources)
+        if lib_state is not None and lib_resources is not None
+        else _repair_state.RepairJobSummary()
+    )
+    if repair_summary.has_any:
+        print(f"  Repair Jobs: {repair_summary.one_line()}  (Option 7 -> Manage Repair Jobs)")
+    all_warnings: list[str] = [w.message if hasattr(w, "message") else str(w) for w in warnings]
+    all_warnings.extend(repair_summary.warnings)
+    if base_paths.work_dir and not is_path_within(base_paths.work_dir, _REPO_ROOT):
+        all_warnings.append(
+            f"work_dir ({base_paths.work_dir}) is outside Misora workspace ({_REPO_ROOT}) — "
+            "IDE-scoped Agents may report workspace-inaccessible unless added to the workspace or moved inside it."
+        )
+    work_rem_h = health_map.get("work_dir_remote")
+    work_remote_slug = work_rem_h.extra.get("slug") if work_rem_h and work_rem_h.ok else None
+    if work_remote_slug and base_paths.web_repo and work_remote_slug.casefold() == base_paths.web_repo.casefold():
+        all_warnings.append(
+            f"web_repo ({base_paths.web_repo}) matches work_dir's Git remote — "
+            "a dedicated board repo (e.g. owner/Misora-Board) is recommended to keep reports separate."
+        )
+    live_gloss_digest = (health_map.get("glossary").extra.get("digest")
+                         if health_map.get("glossary") and health_map["glossary"].ok else None)
+    if live_gloss_digest:
+        older_runs = sum(1 for _, r in active_records if r.get("glossary") and r.get("glossary") != live_gloss_digest)
+        if older_runs:
+            all_warnings.append(
+                f"{older_runs} active run(s) bound to an older glossary snapshot; "
+                "Collect/Apply uses their saved snapshot while new runs use the latest glossary."
+            )
+    seen_warn = set()
+    for lib in libraries:
+        for w in getattr(lib, "scan_warnings", ()):
+            msg = w.message if hasattr(w, "message") else str(w)
+            if msg not in seen_warn:
+                seen_warn.add(msg)
+                all_warnings.append(msg)
+    for key, h in health_map.items():
+        if key == "work_dir_remote":
+            continue
+        if h.status in ("DRIVE_OFFLINE", "IO_TIMEOUT", "CORRUPT", "ERROR"):
+            msg = f"{key}: {h.status} ({h.detail})" if h.detail else f"{key}: {h.status}"
+            if msg not in seen_warn:
+                seen_warn.add(msg)
+                all_warnings.append(msg)
+    if all_warnings:
+        print(_RULE)
+        print(f"  Health / Warnings ({len(all_warnings)})")
+        for msg in all_warnings[:10]:
+            print(f"    [!] {msg}")
+        if len(all_warnings) > 10:
+            print(f"    ... and {len(all_warnings) - 10} more warnings")
+
+    print(_RULE)
+    if active_records or repair_summary.active_total:
+        print(f"  {'D':>2}  Open Dashboard (HTML)       · Unified live dashboard for all active runs")
+    if active_records:
+        print(f"  {'W':>2}  Watch Live (terminal)       · Monitor active runs in real time (Ctrl+C stops)")
+    for key, (title, desc) in _MAIN.items():
+        first_line = desc.splitlines()[0]
+        print(f"  {key:>2}  {title:<28}· {first_line}")
+    print(_RULE)
+
+
+def _collect_all(libraries):
+    """Collect all families under the menu's shared state lock."""
+    exit_code = 0
+    active_pairs = []
+    for lib in libraries:
+        runs = _active(lib)
+        if runs:
+            active_pairs.extend((lib, r) for r in runs)
+        elif lib.isolations:
+            # Active families already run Stage 0 at the end of collect/apply.
+            try:
+                _dispatch.recover_isolations_stage0(lib)
+            except _ERRORS as exc:
+                print(f"  {_TYPES[lib.family.name]} recovery failed: {exc}")
+                exit_code = 1
+    if not active_pairs:
+        print("No active runs.")
+    for idx, (lib, record) in enumerate(active_pairs, 1):
+        if not record["active"]:  # An earlier collect may have recovered this run.
+            continue
+        run = record["run"]
+        print(f"\n[{idx}/{len(active_pairs)}] Collecting {_TYPES[lib.family.name]} · {run}")
+        try:
+            code = _collect_now(lib, run)
+            if code:
+                exit_code = max(exit_code, code)
+        except _ERRORS as exc:
+            print(f"  {_TYPES[lib.family.name]} {run} failed: {exc}")
+            exit_code = 1
+    return exit_code
+
+

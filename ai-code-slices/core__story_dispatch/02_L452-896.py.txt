@@ -1,0 +1,445 @@
+def _save_isolation_ledger(state_dir, ledger):
+    worker.save(checked(state_dir / "isolation.json"), ledger)
+
+
+def record_isolation(state_dir, family, sid, *, run, source_sha, isolated_slots, preserved_lines,
+                     episode_error="", isolated_candidates=None):
+    ledger = _read_isolation_ledger(state_dir)
+    case = {"state": "open", "run": run, "source_sha": source_sha,
+            "isolated_slots": isolated_slots, "preserved_lines": preserved_lines,
+            "episode_error": episode_error}
+    if isolated_candidates:
+        case["isolated_candidates"] = {
+            str(k): str(v)[:4000] for k, v in isolated_candidates.items()
+            if isinstance(v, str) and v
+        }
+    ledger[f"{family.name}:{sid}"] = case
+    _save_isolation_ledger(state_dir, ledger)
+    return case
+
+
+def resolve_isolation(state_dir, family, sid, *, run, stale=False):
+    ledger = _read_isolation_ledger(state_dir)
+    case = ledger.get(f"{family.name}:{sid}")
+    if case and case["state"] == "open":
+        if stale:
+            case.update(state="stale")
+        else:
+            case.update(state="resolved", resolved_by=run, isolated_slots={}, preserved_lines={})
+            case.pop("isolated_candidates", None)
+        _save_isolation_ledger(state_dir, ledger)
+
+
+def open_isolations(state_dir, family):
+    return {key.split(":", 1)[1]: case for key, case in _read_isolation_ledger(state_dir).items()
+            if key.startswith(family.name + ":") and case["state"] == "open"}
+
+
+def _job_files(run, family, via, bid, packets, seeds, retained, *,
+               segments=None, agent_groups=None, slot_counts=None, include_agents_md=True):
+    files = {f"packets/{name}.json": data for name, data in packets.items()}
+    if via != "web":
+        files["worker.py"] = Path(worker.__file__).read_bytes()
+    seg_keys = list(segments.keys()) if segments else None
+    if include_agents_md:
+        files["AGENTS.md"] = render_agents_md(
+            run, family, via=via, segments=seg_keys,
+            agent_groups=agent_groups, slot_counts=slot_counts,
+        ).encode()
+    job = {"version": 4, "run": run, "family": family.name, "ids": list(packets),
+           "hashes": {name: worker.digest(data) for name, data in files.items()}}
+    if bid:
+        job["batch"] = bid
+    if segments:
+        job["segments"] = segments
+    if agent_groups:
+        job["agent_groups"] = agent_groups
+    if via == "agent":
+        job["retained"] = retained
+    if bid or via == "agent":
+        job["dispatch"] = secrets.token_hex(8)
+    files["ASSIGNMENT.json"] = worker.encode(job)
+    job_hash = worker.digest(files["ASSIGNMENT.json"])
+    for name in packets:
+        if name not in seeds:
+            continue
+        saved, hints = seeds[name]
+        seed = {"job": job_hash, "t": saved, "hold": {}, "isolated": {}, "hints": hints,
+                "last": {"batch": "seed", "sha": worker.digest(worker.encode(saved))}}
+        data = worker.encode(seed)
+        if len(data) > worker.LIMIT:
+            raise ValueError(f"{name}: retry checkpoint too large")
+        files[f"results/.ckpt_{name}.json"] = data
+    return files, job_hash
+
+
+def _write_job(directory, files, prompt):
+    for name, data in files.items():
+        write_bytes_atomic(checked(directory / name), data, overwrite=False)
+    write_bytes_atomic(checked(directory / "PROMPT.txt"), prompt.encode(), overwrite=False)
+
+
+def _write_zip(path, files, prompt):
+    ensure_safe_directory(path.parent)
+    with zipfile.ZipFile(path, "x", compression=zipfile.ZIP_DEFLATED) as archive:
+        for name, data in files.items():
+            archive.writestr(name, data)
+        archive.writestr("PROMPT.txt", prompt.encode())
+
+
+def _prune_backups(jobs, *, keep=2):
+    """Best-effort cleanup only after a successful swap or explicit clear."""
+    try:
+        backups = []
+        for path in checked(jobs).glob("previous-*"):
+            info = path.lstat()
+            if stat.S_ISDIR(info.st_mode) and not is_reparse_or_symlink(info):
+                backups.append((info.st_mtime_ns, path))
+        for _, path in sorted(backups, reverse=True)[keep:]:
+            shutil.rmtree(checked(path), ignore_errors=True)
+    except (OSError, StoryError) as exc:
+        print("Warning: Could not prune previous dispatches:", exc)
+
+
+@contextmanager
+def _publish_dispatch(jobs, destinations):
+    """Swap whole dispatch trees on explicit resend, retaining the previous worker evidence."""
+    replaced = []
+    try:
+        for staged, dest in destinations:
+            if not staged.exists():
+                continue
+            ensure_safe_directory(dest.parent)
+            backup = None
+            if dest.exists():
+                backup = checked(jobs / f"previous-{staged.name}-{secrets.token_hex(6)}")
+                dest.rename(backup)
+            replaced.append((staged, dest, backup))
+            staged.rename(dest)
+        yield
+    except BaseException:
+        for staged, dest, backup in reversed(replaced):
+            if dest.exists() and not staged.exists():
+                dest.rename(staged)
+            if backup:
+                backup.rename(dest)
+        raise
+    _prune_backups(jobs)
+
+
+def _reply_name(filename):
+    if filename.endswith(".txt"):
+        return filename[:-4] + ".json"
+    return filename if filename.endswith(".json") else None
+
+
+def _same_reply(left, right):
+    """Compare decoded slot maps independent of formatting and object key order."""
+    a, b = worker.decode_episode_reply(left), worker.decode_episode_reply(right)
+    return a == b and type(a.get("version")) is type(b.get("version"))
+
+
+def _read_zip(path, names):
+    inputs = {}
+    seen = set()
+    try:
+        archive = zipfile.ZipFile(checked(path))
+    except zipfile.BadZipFile as exc:
+        raise ValueError("corrupt ZIP archive") from exc
+    with archive:
+        if len(archive.infolist()) > max(_MAX_ZIP_ENTRIES, 2 * len(names) + 1):
+            raise ValueError("ZIP entry limit")
+        total = 0
+        for item in archive.infolist():
+            if item.filename == "results/" and item.is_dir():
+                continue
+            checkpoint = item.filename.startswith("results/.ckpt_")
+            prefix = "results/.ckpt_" if checkpoint else "results/"
+            filename = item.filename.removeprefix(prefix)
+            name = filename if checkpoint else _reply_name(filename)
+            total += item.file_size
+            if (item.filename != prefix + filename or name not in names or filename in seen
+                    or (name in inputs and (checkpoint or inputs[name][1]))
+                    or item.file_size > worker.LIMIT or total > 128 * 1024**2
+                    or stat.S_ISLNK(item.external_attr >> 16) or item.flag_bits & 1):
+                raise ValueError("invalid ZIP member")
+            seen.add(filename)
+            try:
+                data = archive.read(item)
+                if name in inputs and not _same_reply(inputs[name][0], data):
+                    raise ValueError(f"{name}: conflicting .txt and .json replies")
+                inputs[name] = (data, checkpoint)
+            except zipfile.BadZipFile as exc:
+                raise ValueError("corrupt ZIP archive") from exc
+            except (EOFError, zlib.error) as exc:
+                raise ValueError("corrupt ZIP member") from exc
+    if not inputs:
+        raise ValueError("no responses")
+    return inputs
+
+
+def _archive_return(inbox, run, path):
+    folder = ensure_safe_directory(checked(inbox / "archive"))
+    archived = checked(folder / f"{run}-{secrets.token_hex(6)}.zip")
+    checked(path).rename(archived)
+    print("Archived", archived)
+
+
+def _collect_stage0_candidates(lib, orig_run, sid, case, packet):
+    """Assemble prior translated + failed candidate lines for Stage-0 zero-token recovery."""
+    cand = dict(case.get("preserved_lines", {}))
+    for k, v in (case.get("isolated_candidates") or {}).items():
+        if k not in cand and isinstance(v, str) and v:
+            cand[k] = v
+    if len(cand) >= len(packet["lines"]):
+        return cand
+    # Fallback for legacy isolation.json entries created before isolated_candidates existed.
+    try:
+        reply_path = lib._reply(orig_run, sid)
+        if reply_path.exists():
+            ans = worker.decode_episode_reply(reply_path.read_bytes())
+            lines = ans.get("lines") if isinstance(ans, dict) else None
+            if isinstance(lines, dict):
+                for k, v in lines.items():
+                    if k not in cand and isinstance(v, str) and v:
+                        cand[k] = v
+    except (ValueError, OSError, StoryError):
+        pass
+    if len(cand) >= len(packet["lines"]):
+        return cand
+    try:
+        local_json = lib.result(orig_run, sid)
+        ckpt = checked(local_json.with_name(".ckpt_" + local_json.name))
+        if ckpt.exists():
+            state = worker.read(ckpt)
+            for k, v in (state.get("t") or {}).items():
+                if k not in cand and isinstance(v, str) and v:
+                    cand[k] = v
+            for k, info in (state.get("isolated") or {}).items():
+                if k not in cand and isinstance(info, dict) and isinstance(info.get("candidate"), str):
+                    cand[k] = info["candidate"]
+    except (ValueError, OSError, StoryError):
+        pass
+    return cand
+
+
+def _reserves_episode(lib, record, sid):
+    """Match scan's live reservations, including queued bindings not yet populated."""
+    if (not record.get("active") or sid not in record["bindings"] or sid in lib.installed
+            or record.get("errors", {}).get(sid, {}).get("isolated")):
+        return False
+    binding = record["bindings"][sid]
+    if binding and "hold" in binding:
+        return sid not in lib.proven and record["manifest"][sid] == lib.manifest.get(sid)
+    return True
+
+
+def _reserved_elsewhere(lib, run, sid):
+    return any(other != run and record.get("version") == 4 and _reserves_episode(lib, record, sid)
+               for other, record in lib.runs.items())
+
+
+def recover_isolations_stage0(lib, ids=None, *, dry_run: bool = False) -> dict[str, Any]:
+    """Zero-token Stage-0 recovery: re-validate stored attempts under current host rules before LLM retry."""
+    cases = lib.isolations
+    if not cases:
+        return {"resolved": [], "improved": [], "remaining": []}
+    selected = select_targets(ids, cases, lib.family) if ids is not None else sorted(cases)
+    glossary_cache: dict[str, Any] = {}
+    wrap = None
+    resolved: list[str] = []
+    improved: list[str] = []
+    remaining: list[str] = []
+    touched_runs: set[str] = set()
+    for sid in selected:
+        case = cases.get(sid)
+        if not case:
+            continue
+        orig_run = case["run"]
+        record = lib.runs.get(orig_run)
+        binding = (record or {}).get("bindings", {}).get(sid)
+        if (not record or not binding or "hold" in binding
+                or lib.busy.get(sid) in _RECEIPT_ALERTS
+                or sid in lib.empty or sid in lib.installed or sid not in lib.available
+                or _reserved_elsewhere(lib, orig_run, sid)):
+            remaining.append(sid)
+            continue
+        original = record.get("manifest", {})
+        try:
+            if ((sid in original and original[sid] != lib.manifest.get(sid))
+                    or worker.digest(lib.source(sid).read_bytes()) != case["source_sha"]):
+                remaining.append(sid)
+                continue
+            glossary = glossary_cache.get(orig_run)
+            if glossary is None:
+                glossary = lib._load_run_glossary(record, dispatch=False)
+                glossary_cache[orig_run] = glossary
+            fields, packet, assignment = lib.replay(orig_run, sid, glossary)
+        except (ValueError, OSError, StoryError):
+            remaining.append(sid)
+            continue
+
+        cand_lines = _collect_stage0_candidates(lib, orig_run, sid, case, packet)
+        if not cand_lines:
+            remaining.append(sid)
+            continue
+
+        if cand_lines.keys() == packet["lines"].keys():
+            candidate_answer = {"version": 4, "lines": cand_lines}
+            try:
+                fields, restored, report = lib.review(orig_run, sid, glossary, candidate_answer)
+            except (ValueError, OSError, StoryError):
+                pass
+            else:
+                if dry_run:
+                    resolved.append(sid)
+                    continue
+                if wrap is None:
+                    wrap = story_apply.wrapper(lib.wrap and lib.family is ADV)
+                try:
+                    flags_by_id = record.setdefault("flags", {})
+                    flags_by_id[sid] = (sum(map(len, report["flags"].values()))
+                                        + sum(key[0] != "line" for key, _reason in report["gaps"]))
+                    review_path = checked(lib.jobs / orig_run / f"{sid}.review.json")
+
+                    def report_movie(cues, *, sid=sid, review_path=review_path, report=report, flags_by_id=flags_by_id):
+                        worker.save(review_path, report | {"cues": cues})
+                        flags = Counter(flag for cue in cues for flag in cue["flags"])
+                        flags_by_id[sid] += sum(flags.values())
+
+                    if lib.family is not MOVIE:
+                        worker.save(review_path, report)
+
+                    def occupied(sid=sid):
+                        installed, empty = _scan_redirected_resources(lib.resources, family=lib.family)
+                        return sid in installed or sid in empty
+
+                    extra_kw: dict[str, Any] = {"report_movie": report_movie} if lib.family is MOVIE else {}
+                    if lib.auto_insert_box and lib.family is ADV:
+                        extra_kw["auto_insert_box"] = True
+                    story_apply.install(
+                        sid, lib.source(sid), lib.output, binding, fields,
+                        restored, wrap, lib.receipt(orig_run, sid), occupied,
+                        run_id=orig_run, **extra_kw,
+                    )
+                    lib._resolve_case(sid, orig_run)
+                    record.get("errors", {}).pop(sid, None)
+                    # Only the origin could own this reservation under the caller's lock.
+                    lib.busy.pop(sid, None)
+                    touched_runs.add(orig_run)
+                    resolved.append(sid)
+                    continue
+                except Exception:  # noqa: BLE001 - Preserve isolation if install fails.
+                    pass
+
+        # Partial progress: promote any newly valid slots into preserved_lines at 0 tokens.
+        if not dry_run:
+            saved, defects = worker.audit_partial(
+                packet, {"version": 4, "lines": cand_lines}, assignment, sources(fields),
+                fallback=case.get("preserved_lines"),
+            )
+            if len(saved) > len(case.get("preserved_lines", {})):
+                rem_cand = {k: cand_lines[k] for k in defects if k in cand_lines}
+                lib.isolations[sid] = record_isolation(
+                    lib.state, lib.family, sid, run=orig_run, source_sha=case["source_sha"],
+                    preserved_lines=saved, isolated_slots=defects,
+                    isolated_candidates=rem_cand, episode_error=case["episode_error"],
+                )
+                improved.append(sid)
+        remaining.append(sid)
+
+    if resolved and not dry_run:
+        lib.installed, lib.empty = _scan_redirected_resources(lib.resources, family=lib.family)
+        for orig_run in sorted(touched_runs):
+            rec = lib.runs.get(orig_run)
+            if not rec:
+                continue
+            errs = rec.get("errors") or {}
+            all_done = all(
+                (s in lib.installed)
+                or (errs.get(s, {}).get("isolated") and lib.isolations.get(s, {}).get("run") != orig_run)
+                for s in rec["bindings"]
+            )
+            if all_done:
+                rec.update(active=False, phase="completed")
+            lib.persist(rec)
+            sync_collected_episodes(lib, orig_run)
+    if resolved or improved:
+        print(
+            f"Stage-0 zero-token recovery ({lib.family.name}): "
+            f"resolved {len(resolved)} | partially improved {len(improved)} | remaining {len(remaining)}"
+        )
+    return {"resolved": resolved, "improved": improved, "remaining": remaining}
+
+
+def retry_isolated(lib, ids=None, *, via="agent", no_db=False, batch_size=None, batch_tokens=None,
+                   web_publish=False, no_web_publish=False, _remaining=None):
+    """Reserve a fresh run under the same lock as scan and dispatch."""
+    _dispatch_options(via, batch_size, batch_tokens, web_publish, no_web_publish)
+    # The launcher may have already recovered this selection under the same lock.
+    selected = (_remaining if _remaining is not None
+                else recover_isolations_stage0(lib, ids=ids)["remaining"])
+    if not selected:
+        return 0
+    cases = lib.isolations
+    chosen = {}
+    with _progress.ProgressBar(len(selected), f"Checking {lib.family.name} isolations") as bar:
+        for sid in selected:
+            bar.advance(1, detail=sid)
+            case = cases.get(sid)
+            if not case:
+                print(sid, "no open isolation")
+                continue
+            original = lib.runs.get(case["run"], {}).get("manifest", {})
+            if lib.busy.get(sid) in _RECEIPT_ALERTS or sid in lib.empty:
+                print(sid, lib.status(sid))
+            elif sid in lib.installed:
+                if not lib.installed[sid].duplicates:
+                    lib._resolve_case(sid, case["run"])
+                print(sid, lib.status(sid))
+            elif sid in lib.busy or _reserved_elsewhere(lib, case["run"], sid):
+                print(sid, "busy/" + lib.busy.get(sid, "queued"))
+            elif sid not in lib.available:
+                print(sid, "source unavailable")
+            elif ((sid in original and original[sid] != lib.manifest[sid])
+                  or worker.digest(lib.source(sid).read_bytes()) != case["source_sha"]):
+                lib._resolve_case(sid, case["run"], stale=True)
+                print(sid, "stale isolation, CDN source changed. Use new --ids.")
+            else:
+                chosen[sid] = case["run"]
+    if not chosen:
+        print("No eligible isolated episodes.")
+        return 0
+    if via == "web" and any(cases[sid].get("preserved_lines") for sid in chosen):
+        print("Warning: Web retry does not pre-seed preserved partial lines; "
+              "the Web worker will translate these episodes from scratch.")
+    lib.inspect(chosen)
+    run = lib.create(chosen, no_db=no_db, retry_of=chosen)
+    if not run:
+        return 0
+    return lib.send(run, via, no_db=no_db, batch_size=batch_size, batch_tokens=batch_tokens,
+                     web_publish=web_publish, no_web_publish=no_web_publish)
+
+
+def _retry_seed(lib, run, sid, glossary):
+    record = lib.current(run)
+    case = lib.isolations.get(sid)
+    if (not case or case["run"] not in (record["retry_of"][sid], run)
+            or case["source_sha"] != record["bindings"][sid]["sha"]):
+        raise ValueError(f"{sid}: isolation or source changed before retry")
+    fields, packet, assignment = lib.replay(run, sid, glossary)
+    saved, defects = worker.audit_partial(
+        packet, {"version": 4, "lines": case["preserved_lines"]}, assignment, sources(fields))
+    hints = {key: case["isolated_slots"].get(key, reason) for key, reason in defects.items()}
+    for key, value in list(saved.items()):
+        try:
+            saved[key] = worker._preview(packet, packet["lines"][key], value)
+        except ValueError as exc:
+            del saved[key]
+            hints[key] = str(exc)
+    for key in worker._collapse(packet["lines"], saved):
+        del saved[key]
+        hints[key] = worker.COLLAPSE_REASON
+    return saved, {key: reason[:240] for key, reason in hints.items()}
+
+

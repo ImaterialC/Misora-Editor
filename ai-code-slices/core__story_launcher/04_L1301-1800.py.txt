@@ -1,0 +1,500 @@
+def watch_active_runs(paths, wrap, no_db, *, auto_apply: bool = False, interval: float = 2.5):
+    """Foreground live terminal monitor for active runs (polls checkpoints/results/inbox)."""
+    print("\nMISORA STORY - Live Watch Mode (Ctrl+C to return)")
+    print(f"Auto-apply: {'ON' if auto_apply else 'OFF'} · Poll interval: {interval:.1f}s")
+    print(_RULE)
+    sha_cache = {}
+    base = _workflow_module().Library(paths, wrap, ADV, launch=False, interactive=True)
+    ensure_safe_directory(base.state)
+    last_snapshot = None
+    try:
+        while True:
+            with lock(base.state, action="watch"):
+                libraries = _scan_libraries(base, snapshot=False, inspect=False,
+                                            sha_cache=sha_cache, show_progress=False)
+                active_pairs = [(lib, r) for lib in libraries for r in _active(lib)]
+                if not active_pairs:
+                    print(f"[{time.strftime('%H:%M:%S')}] All runs completed! Exiting Watch Mode.")
+                    return 0
+                lines = []
+                ready_runs = []
+                for lib, rec in active_pairs:
+                    run = rec["run"]
+                    rows = episodes(lib, run)
+                    counts = Counter(r["status"] for r in rows)
+                    if counts["Ready"] > 0:
+                        ready_runs.append((lib, run))
+                    lines.append(_active_run_summary_line(lib, rec))
+                    try:
+                        lib.handoff(run, present=False)
+                    except _ERRORS:
+                        pass
+                inbox_zips = _inbox_zip_count(paths.work_dir)
+                rendered = "\n".join(lines) + f"\n  Inbox ZIPs: {inbox_zips}"
+                if rendered != last_snapshot:
+                    print(f"\n[{time.strftime('%H:%M:%S')}] Live Status:")
+                    print(rendered)
+                    last_snapshot = rendered
+                if auto_apply and (ready_runs or inbox_zips):
+                    targets = ready_runs or [(lib, r["run"]) for lib, r in active_pairs]
+                    for lib, run in targets:
+                        try:
+                            print(f"[{time.strftime('%H:%M:%S')}] Auto-applying {run}...")
+                            _collect_now(lib, run)
+                        except _ERRORS as exc:
+                            print(f"  Auto-apply {run} paused: {exc}")
+                    last_snapshot = None
+            time.sleep(interval)
+    except KeyboardInterrupt:
+        print("\nWatch stopped.")
+        return 0
+
+
+def _resume(no_db, active, *, collect=False, libraries=None, server_url=None, cfg=None, sources=None):
+    if not active:
+        if collect and libraries:
+            return _collect_all(libraries)
+        print("No active runs.")
+        return
+    if collect:
+        choices = {}
+        offer_all = len(active) > 1 or any(item.isolations and not _active(item) for item in libraries or ())
+        if offer_all:
+            choices[(f"Collect & Apply ALL active runs ({len(active)})",
+                     "Validate and install verified work and recover open isolations across all story types.")] = "all"
+        else:
+            only_lib, only_run = next(iter(active.values()))
+            choices[(f"Collect & Apply {_TYPES[only_lib.family.name]} · {only_run}",
+                     "Validate (Check 1+2) and install verified work for this run.")] = (only_lib, only_run)
+        choices[("Watch Live (monitor progress)",
+                 "Poll active runs in-place without opening extra browser tabs. Ctrl+C stops.")] = "watch"
+        choices[("Watch Live + Auto-Apply",
+                 "Monitor active runs and automatically install verified episodes as they finish.")] = "watch_auto"
+        if offer_all:
+            choices.update(active)
+        selected = _workflow_module().choose("Collect & Apply", choices)
+        if not selected:
+            return
+        if selected == "all":
+            _collect_all(libraries or list({lib for lib, _ in active.values()}))
+            return
+        if selected in ("watch", "watch_auto"):
+            return selected
+    else:
+        selected = next(iter(active.values())) if len(active) == 1 else _workflow_module().choose("Active run", active)
+    if not selected:
+        return
+    lib, run = selected
+    record = lib.current(run)
+    if not record["active"]:
+        raise ValueError("Run closed while waiting. Refresh the menu.")
+    if collect:
+        _collect_now(lib, run)
+        return
+    # UX-17: Do NOT spam a new browser tab just for entering Option 9; print concise status summary.
+    print("\n" + _active_run_summary_line(lib, record))
+    actions = {
+        ("Open Dashboard (HTML)", "Open the unified HTML dashboard for active runs in your browser."): "dashboard",
+        ("Collect & Apply", "Validate (Check 1+2) returned work and install verified results."): "collect",
+        ("Inspect / Dry-Run Collect (No Apply)",
+         "Audit local, ZIP & Web returns (format, shift & QC) without installing or mutating state."): "dry_run_collect",
+        ("Verify Returned Work (Check 1 Health + Check 2 QC)",
+         "Dry-run compile & QC check on returned episodes without installing."): "verify_run",
+        ("Watch Live (monitor progress)", "Show live line-by-line progress from worker checkpoints."): "watch",
+        ("Watch Live + Auto-Apply", "Monitor and automatically install verified episodes."): "watch_auto",
+        ("Resend unfinished from scratch", "Choose a dispatch mode for unfinished episodes only."): "resend",
+        ("Cancel run", "Close this run after confirmation. Leave installed files in place."): "cancel",
+    }
+    if any(b and "hold" in b for b in record["bindings"].values()):
+        actions[("Verify extraction holds", "Check local files or re-download suspect CDN copies.")] = "verify"
+    if (record.get("via") == "hybrid" and (record.get("segments") or record.get("batches"))
+            and record.get("web_publish_state") != "published"):
+        transport = "local Git" if lib.paths.web_repo_dir else ("Git push" if story_web.has_git_cli() else "GitHub API")
+        actions[("Publish / Retry GitHub Push",
+                 f"Push unpublished Hybrid segments to GitHub via {transport}.")] = "publish"
+    action = _workflow_module().choose(f"Run {run}", actions)
+    if action == "dashboard":
+        if libraries:
+            _open_unified_dashboard(libraries, enabled=lib.launch, server_url=server_url)
+        else:
+            lib.handoff(run)
+    elif action == "verify":
+        lib.verify_holds(run=run, prompt=True)
+    elif action == "verify_run":
+        lib.verify_run(run, as_json=False)
+    elif action == "dry_run_collect":
+        lib.collect(run, dry_run=True)
+    elif action == "publish":
+        lib.publish_web(run)
+    elif action == "collect":
+        _collect_now(lib, run)
+    elif action in ("watch", "watch_auto"):
+        return action
+    elif action == "resend":
+        _start(lib, no_db, run, cfg=cfg, sources=sources)
+    elif action == "cancel" and input(f"Cancel {run}? [y/N] ").strip().lower() in ("y", "yes"):
+        lib.remove(run, "cancel", False)
+
+
+def _menu(lib, no_db, active, command, *, libraries=None, server_url=None, cfg=None, sources=None):
+    libraries = libraries or [lib]
+    if command == "1":
+        return _start(lib, no_db, libraries=libraries, server_url=server_url, cfg=cfg, sources=sources)
+    elif command in ("2", "9"):
+        return _resume(no_db, active, collect=command == "2", libraries=libraries, server_url=server_url, cfg=cfg, sources=sources)
+    elif command == "3":
+        _undo_latest(libraries)
+    elif command == "4":
+        item = _workflow_module().choose("Browse Episodes", {
+            (_TYPES[item.family.name], f"Browse {len(item.manifest):,} listed episodes and installed files."): item
+            for item in libraries})
+        if item:
+            _browse(item)
+    elif command == "6":
+        # The launcher holds the same lock from scan through dispatch. Recover
+        # every family before asking for a mode or touching GitHub.
+        pending = []
+        for item in libraries:
+            if not item.isolations:
+                continue
+            try:
+                stage0 = _dispatch.recover_isolations_stage0(item)
+            except _ERRORS as exc:
+                print(f"{_TYPES[item.family.name]} recovery failed: {exc}")
+                continue
+            if item.isolations:
+                pending.append((item, stage0["remaining"]))
+        if not pending:
+            if not any(item.isolations for item in libraries):
+                print("No open isolations.")
+            return
+        options = _choose_dispatch(lib, ask_github=True)
+        if options:
+            _preflight_github_if_needed(lib, options)
+            for item, remaining in pending:
+                try:
+                    retry = dict(options)
+                    if remaining:
+                        retry["_remaining"] = remaining
+                    item.retry_isolated(no_db=no_db, **retry)
+                except _ERRORS as exc:
+                    print(f"{_TYPES[item.family.name]} retry failed: {exc}")
+
+
+_ERRORS = (
+    OSError, sqlite3.Error, ValueError, KeyError, TypeError, RuntimeError,
+    StoryError, zipfile.BadZipFile, zlib.error, BundleIOError,
+)
+_RECEIPT_ALERTS = {"recoverable_clear", "recoverable_promote", "recoverable_undo", "conflict_blocked"}
+
+
+def _resolve(args, cfg, overrides, family):
+    raw = load_misora_config(cfg)
+    saved = normalize_workflow_config(raw.get("story_workflow"))
+    cli_map = dict(overrides or {})
+    if getattr(args, "auto_insert_box", None) is not None:
+        cli_map["auto_insert_box"] = bool(args.auto_insert_box)
+    paths, sources = resolve_workflow_paths(saved, cli=cli_map, raw_config=raw,
+                                            repo_root=_REPO_ROOT, family=family)
+    wrap = args.word_wrap == "on" if args.word_wrap else saved.get("word_wrap", False)
+    if args.word_wrap is not None:
+        sources["word_wrap"] = "cli"
+    else:
+        sources["word_wrap"] = "saved" if "word_wrap" in (raw.get("story_workflow") or {}) else "default"
+    if args.no_db:
+        sources["master_db"] = "cli"
+        sources["no_db"] = "cli"
+    elif saved.get("no_db") is True:
+        sources["no_db"] = "saved"
+    no_db = args.no_db or (not paths.master_db and saved.get("no_db") is True)
+    return paths, sources, wrap, no_db
+
+
+def _scope(title, verb):
+    choices = {(_ALL_TYPES, f"{verb} ADV, LipSync and Movie in one pass."): tuple(FAMILIES.values())}
+    choices.update({(FAMILY_LABEL[key], f"{verb} {name} only. Skip the other two types."): (FAMILIES[key],)
+                    for key, name in _TYPES.items()})
+    return _workflow_module().choose(title, choices)
+
+
+def _backup_corrupt_config(cfg: Path) -> Path | None:
+    try:
+        if cfg.exists():
+            stamp = time.strftime("%Y%m%d-%H%M%S")
+            backup = cfg.with_name(f"{cfg.stem}.corrupt-{stamp}{cfg.suffix}")
+            cfg.replace(backup)
+            return backup
+    except OSError as exc:
+        print(f"Could not back up {cfg}: {exc}")
+    return None
+
+
+def _collect_active_views(libraries) -> list[dict]:
+    records = [(lib, r) for lib in libraries for r in _active(lib)]
+    records.sort(key=lambda pair: pair[1].get("created", 0), reverse=True)
+    views = [_build_dashboard_view(lib, rec["run"]) for lib, rec in records]
+    if libraries:
+        from . import repair_story as _repair_story
+        views.extend(_repair_story.dashboard_views(libraries[0].paths))
+    return views
+
+
+def _open_unified_dashboard(libraries, *, enabled=True, server_url=None):
+    views = _collect_active_views(libraries)
+    if not views:
+        print("No active runs to display in dashboard.")
+        return None
+    unified_path = checked(libraries[0].root / "dashboards" / "latest_dashboard.html")
+    write_bytes_atomic(unified_path, dashboard.render_unified(views).encode())
+    dashboard.open_dashboard(
+        unified_path, enabled=enabled, url=server_url,
+        active_run=views[0].get("run") if views else None,
+    )
+    print("Dashboard:", server_url or unified_path)
+    return unified_path
+
+
+def _pause_after_action() -> None:
+    """Pause briefly in interactive TTY so summaries & errors aren't immediately scrolled away (UX-20)."""
+    try:
+        if sys.stdin.isatty() and sys.stdout.isatty():
+            input("\nPress Enter to return to Main Menu... ")
+    except (EOFError, KeyboardInterrupt, OSError):
+        pass
+
+
+def _launcher(args, cfg, overrides, family):
+    guided = True
+    snapshot = True
+    sha_cache = {}
+    live_sha_cache = {}
+    live_lock = threading.Lock()
+    live_ctx: dict[str, object] = {"paths": None, "wrap": False, "views": []}
+
+    def _live_views():
+        p = live_ctx.get("paths")
+        if p is None or not getattr(p, "work_dir", None):
+            return list(live_ctx.get("views") or ())
+        with live_lock:
+            try:
+                wf = _workflow_module()
+                base = wf.Library(p, bool(live_ctx.get("wrap", False)), family, launch=False, interactive=True)
+                libs = _scan_libraries(base, snapshot=False, inspect=False,
+                                       sha_cache=live_sha_cache, show_progress=False)
+                views = _collect_active_views(libs)
+                live_ctx["views"] = views
+                return views
+            except _ERRORS:
+                return list(live_ctx.get("views") or ())
+
+    server = None
+    server_url = None
+    if not args.no_open:
+        try:
+            server = dashboard.StoryDashboardServer(_live_views)
+            server_url = server.start()
+        except OSError:
+            server = None
+            server_url = None
+
+    need_rescan = True
+    paths = sources = wrap = no_db = None
+    health = {}
+    lib = None
+    libraries = []
+    try:
+        while True:
+            config_corrupt = False
+            try:
+                if need_rescan or not libraries or lib is None:
+                    paths, sources, wrap, no_db = _resolve(args, cfg, overrides, family)
+                    no_db = no_db or not paths.master_db
+                    health = _probe_workspace(paths, no_db, cfg)
+                    for key, valid in (("cdn_root", lambda p: not checked(p).exists() or p.is_dir()),
+                                       ("translation_root", _is_translation_root)):
+                        path = getattr(paths, key)
+                        h = health.get(key)
+                        if h and h.status in ("DRIVE_OFFLINE", "IO_TIMEOUT"):
+                            raise ValueError(f"{key} unavailable: {h.status} ({h.detail})")
+                        if not path or not valid(path):
+                            if guided and sources[key] not in ("cli", "env") and _configure(cfg, key, family, sources):
+                                break
+                            raise ValueError("Configure " + key + " in Settings.")
+                    else:
+                        guided = False
+                        if health.get("work_dir") and health["work_dir"].status in ("DRIVE_OFFLINE", "IO_TIMEOUT"):
+                            raise ValueError(f"work_dir unavailable: {health['work_dir'].status} ({health['work_dir'].detail})")
+                        lib = _workflow_module().Library(paths, wrap, family, launch=not args.no_open, interactive=True)
+                        ensure_safe_directory(lib.state)
+                        with lock(lib.state, action="scan"):
+                            libraries = _scan_libraries(lib, snapshot=snapshot, sha_cache=sha_cache)
+                            snapshot = True
+                            live_ctx["paths"] = paths
+                            live_ctx["wrap"] = wrap
+                            live_ctx["views"] = _collect_active_views(libraries)
+                        need_rescan = False
+                    if need_rescan:
+                        continue  # Reload configuration after each guided pick.
+
+                _show_runs(libraries, paths=paths, sources=sources, no_db=no_db,
+                           config_path=cfg, health=health)
+                # Waiting at the main prompt must not block a scripted apply.
+                try:
+                    command = input("Story > ").strip()
+                except (EOFError, KeyboardInterrupt):
+                    return 0
+                if command.lower() == "d":
+                    _open_unified_dashboard(libraries, enabled=not args.no_open, server_url=server_url)
+                    continue
+                if command.lower() == "w":
+                    watch_active_runs(paths, wrap, no_db, auto_apply=False)
+                    need_rescan = True
+                    continue
+                if command in ("1", "2", "3", "4", "6", "9"):
+                    try:
+                        with lock(lib.state, action=f"menu:{command}"):
+                            # UX-14/BUG-07: Avoid redundant double-scan on Option 4 (read-only) and
+                            # avoid redundant LipSync re-inspection on Option 1 when just scanned.
+                            if command in ("2", "3", "6", "9"):
+                                libraries = _scan_libraries(lib, inspect=False, sha_cache=sha_cache, show_progress=False)
+                            action = _menu(libraries[0], no_db, _run_choices(libraries), command,
+                                           libraries=libraries, server_url=server_url, cfg=cfg, sources=sources)
+                        # Watch acquires the state lock independently for each poll.
+                        if action in ("watch", "watch_auto"):
+                            watch_active_runs(paths, wrap, no_db, auto_apply=action == "watch_auto")
+                    except KeyboardInterrupt:
+                        print("\nCancelled. Returning to Main Menu.")
+                    except _ERRORS as exc:
+                        print("Story:", exc)
+                    if command != "4":
+                        need_rescan = True
+                        _pause_after_action()
+                    continue
+            except KeyboardInterrupt:
+                print("\nScan cancelled. Returning to recovery prompt.")
+                command = ""
+                lib = None
+                need_rescan = True
+            except _ERRORS as exc:
+                print("\nStory:", exc)
+                if paths is None:
+                    config_corrupt = True
+                    print(f"Config file: {cfg}")
+                guided = False
+                need_rescan = True
+                _option("Enter", "Retry", "Scan again after correcting paths or downloading sources.")
+                if config_corrupt:
+                    _option("R", "Backup corrupt config & reset", "Move unreadable misora_config.json aside and start fresh.")
+                else:
+                    for key in ("5", "7", "8", "10", "11"):
+                        _option(key, *_MAIN[key])
+                _option("0", *_MAIN["0"])
+                try:
+                    command = input("Story > ").strip()
+                except (EOFError, KeyboardInterrupt):
+                    return 0
+                lib = None
+            try:
+                if command == "0":
+                    return 0
+                if config_corrupt and command.lower() == "r":
+                    backed = _backup_corrupt_config(cfg)
+                    if backed:
+                        print("Backed up corrupt config to:", backed)
+                    need_rescan = True
+                    continue
+                if paths is None:
+                    continue
+                if command == "11":
+                    # Do not immediately recreate inventory caches after a work reset.
+                    snapshot = _reset_menu(paths, cfg) not in ("work", "all")
+                    need_rescan = True
+                    _pause_after_action()
+                elif command in ("7", "8"):
+                    action = "check-integrity" if command == "7" else "inspect-translations"
+                    installed_tools(args, cfg, paths, wrap, no_db, action, launcher=True)
+                    need_rescan = True
+                    _pause_after_action()
+                elif command.lower() in ("s", "10"):
+                    if not paths.cdn_root or not paths.translation_root or not _is_translation_root(paths.translation_root):
+                        raise ValueError("Configure CDN and translation project in Settings first.")
+                    scope = _scope("Sync CDN via Kyouka", "Download sources for")
+                    if not scope:
+                        continue
+                    lib = lib or _workflow_module().Library(paths, wrap, family, launch=not args.no_open, interactive=True)
+                    ensure_safe_directory(lib.state)
+                    with lock(lib.state, action="sync"):
+                        if lib.sync_cdn(families=scope):
+                            print("Some Kyouka downloads failed.")
+                    need_rescan = True
+                    _pause_after_action()
+                elif command == "5":
+                    if _settings(cfg, paths, sources, family, wrap, args=args, overrides=overrides):
+                        need_rescan = True
+                elif command:
+                    print("Invalid command. Enter 1-11, D, S, W, or 0.")
+            except KeyboardInterrupt:
+                print("\nCancelled. Returning to Main Menu.")
+                need_rescan = True
+            except _ERRORS as exc:
+                print("Story:", exc)
+                need_rescan = True
+                _pause_after_action()
+    finally:
+        if server is not None:
+            server.stop()
+
+
+def _report_installed(rows, *, summary=False):
+    from .bundle_integrity import INFORMATIONAL
+
+    counts = Counter(r.status for r in rows)
+    groups = {(r.item.family.name, r.item.sid) for r in rows}
+    print("Installed", len(rows), "paths in", len(groups), "groups",
+          *(f"{key}={n}" for key, n in sorted(counts.items())))
+    origins = Counter(r.comparison.origin for r in rows if getattr(r, "comparison", None))
+    if origins:
+        print("Origins", dict(origins), "protected", sum(r.protected for r in rows))
+    affected = {}
+    for row in rows:
+        if summary:
+            if row.status not in INFORMATIONAL:
+                label = f"{row.item.relative}  {row.status}"
+                affected[(label, "Inspect this file.")] = row
+            continue
+        if getattr(row, "cdn_missing", False):
+            print(row.item.relative, "cdn_missing", row.cdn_warning)
+        if getattr(row, "jp_labels", 0):
+            print(row.item.relative, "JP nameplates (info)", row.jp_labels)
+        if row.status in INFORMATIONAL or row.status in ("CLEAN", "CLEAN_CACHED"):
+            if len(rows) == 1 and row.status == "REGIONAL_DIFFERENCE":
+                print(row.item.relative, row.reason)
+            continue
+        label = f"{row.item.relative}  {row.status}"
+        affected[(label, "Review this file and its available recovery options.")] = row
+        print(label, row.reason)
+        if hasattr(row, "size"):
+            print(" ", row.size, "bytes", row.sha, "verified backups", len(row.backups))
+        if getattr(row, "has_health_issues", False):
+            metrics = []
+            if getattr(row, "wrapped_slots", 0):
+                metrics.append(f"wrapped={row.wrapped_slots}")
+            if getattr(row, "continuation_boxes", 0):
+                metrics.append(f"pa04={row.continuation_boxes}")
+            if getattr(row, "overflow_boxes", 0):
+                metrics.append(f"over3L={row.overflow_boxes}")
+            if getattr(row, "illegal_break_slots", 0):
+                metrics.append(f"illegal={row.illegal_break_slots}")
+            if getattr(row, "stripped_break_slots", 0):
+                metrics.append(f"stripped={row.stripped_break_slots}")
+            if getattr(row, "empty_continuations", 0):
+                metrics.append(f"empty_pa04={row.empty_continuations}")
+            if metrics:
+                print("  health:", " ".join(metrics))
+        for finding in getattr(row, "findings", ()):
+            slot = finding.slot
+            print(" ", finding.status, slot.key, "box", slot.box, "segment", slot.segment,
+                  "voice", slot.cues, "current", repr(slot.text[:160]), "JP", repr(finding.original[:160]))
+    return affected
+
+

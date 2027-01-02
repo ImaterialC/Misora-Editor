@@ -1,0 +1,435 @@
+def sync_pa01_footer_labels(app: Any, width: Optional[int] = None) -> bool:
+    """Shorten footer labels below PA01_COMPACT_TOOLBAR_WIDTH and restore full labels when wide."""
+    try:
+        measured = int(width if width is not None else app.winfo_width())
+    except Exception:
+        measured = 0
+    if measured <= 1:
+        return bool(getattr(app, "_pa01_compact_mode", False))
+    compact = measured < PA01_COMPACT_TOOLBAR_WIDTH
+    footer_specs = (
+        ("cb_sync_xuat", "Also update matching XUAT .txt dictionary on Save", "Sync XUAT"),
+        ("btn_revert", " Revert Box", "Revert"),
+        ("btn_save", " Inject / Export... (Ctrl+Shift+S)", "Inject"),
+    )
+    for attr_name, default_wide, default_compact in footer_specs:
+        widget = getattr(app, attr_name, None)
+        if widget is None:
+            continue
+        try:
+            if not widget.winfo_exists():
+                continue
+            wide_lbl = str(getattr(widget, "_pa01_wide_label", default_wide) or default_wide)
+            compact_lbl = str(getattr(widget, "_pa01_compact_label", default_compact) or default_compact)
+            widget.configure(text=compact_lbl if compact else wide_lbl)
+        except Exception:
+            continue
+    return compact
+
+
+def apply_pa01_adaptive_controls(app: Any, width: Optional[int] = None) -> bool:
+    """Switch Row 3/Row 4 ribbon actions and footer between labeled and compact presentations."""
+    try:
+        measured = int(width if width is not None else app.winfo_width())
+    except Exception:
+        measured = 0
+    if measured <= 1:
+        return bool(getattr(app, "_pa01_compact_mode", False))
+    compact = measured < PA01_COMPACT_TOOLBAR_WIDTH
+    app._pa01_compact_mode = compact
+    adaptive_widgets = []
+    for name in getattr(app, "_pa01_adaptive_button_names", ()):
+        widget = getattr(app, name, None)
+        if widget is not None:
+            adaptive_widgets.append(widget)
+    format_buttons = getattr(app, "btn_format_buttons", {})
+    if isinstance(format_buttons, dict):
+        adaptive_widgets.extend(format_buttons.values())
+
+    for widget in adaptive_widgets:
+        try:
+            if not widget.winfo_exists():
+                continue
+            if not hasattr(widget, "_pa01_wide_label"):
+                widget._pa01_wide_label = str(widget.cget("text") or "")
+            label = str(getattr(widget, "_pa01_wide_label", "") or "")
+            fallback = getattr(widget, "_pa01_compact_label", label[:1] or "•")
+            has_image = bool(str(widget.cget("image") or ""))
+            compact_width = int(getattr(widget, "_pa01_compact_width", max(2, min(3, len(fallback)))))
+            widget_class = str(widget.winfo_class()) if hasattr(widget, "winfo_class") else ""
+            classic_image_widget = widget_class in {"Button", "Checkbutton"} and has_image
+            tier_pady = int(getattr(widget, "_pa01_pady", 0) or 0)
+            # Tk classic Button/Checkbutton switch width to PIXELS when an image is set.
+            # Never pass character-count widths (2..N) to those image-bearing controls.
+            if classic_image_widget:
+                image_pixel_width = 0
+                image_pixel_height = 0
+                try:
+                    img_name = str(widget.cget("image"))
+                    image_pixel_width = int(widget.tk.call("image", "width", img_name))
+                    image_pixel_height = int(widget.tk.call("image", "height", img_name))
+                except Exception:
+                    pass
+                min_px_w = 26 if (tier_pady >= 4 or tier_pady == 0) else 24
+                min_px_h = 24 if tier_pady >= 4 else 20
+                pixel_width = max(min_px_w, image_pixel_width + 8) if compact else 0
+                pixel_height = max(min_px_h, image_pixel_height + 2 * tier_pady) if compact else 0
+            else:
+                # ttk always uses text units; classic text-only controls also use character units.
+                pixel_width = compact_width if compact else max(0, len(label) + 2)
+                pixel_height = 0
+            wide_compound = getattr(widget, "_pa01_compound", "left")
+            wide_padx = getattr(widget, "_pa01_wide_padx", 2)
+            compact_padx = int(getattr(widget, "_pa01_compact_padx", 0) or 0)
+            options = {
+                "text": fallback if compact and not has_image else ("" if compact else label),
+                "compound": "none" if compact else wide_compound,
+                "width": pixel_width,
+            }
+            if widget_class not in {"TButton", "TCheckbutton"}:
+                options.update({"padx": compact_padx if compact else wide_padx, "pady": tier_pady})
+                if classic_image_widget:
+                    options["height"] = pixel_height
+            widget.configure(**options)
+            min_sq_px = int(getattr(widget, "_pa01_min_compact_px", 0) or 0)
+            if compact and not classic_image_widget and min_sq_px > 0 and hasattr(widget, "winfo_reqwidth"):
+                req_w = int(widget.winfo_reqwidth())
+                req_h = int(widget.winfo_reqheight())
+                target_sq = max(min_sq_px, req_h)
+                if req_w < target_sq:
+                    extra_padx = compact_padx + ((target_sq - req_w + 1) // 2)
+                    widget.configure(padx=extra_padx)
+        except Exception:
+            continue
+
+    sync_pa01_view_segments(app)
+    sync_pa01_preview_button(app)
+    sync_pa01_nav_capsule(app)
+    sync_pa01_box_select_toggle(app)
+    sync_pa01_footer_labels(app, measured)
+    return compact
+
+
+def bind_editor_reflow(app: Any) -> None:
+    """Use actual pane and font measurements, including dock changes and DPI scaling."""
+    header = app.gd_header
+    center = app.header_center
+
+    def arrange_header(event):
+        if getattr(app, "_destroyed", False):
+            return
+        try:
+            if not (
+                header.winfo_exists()
+                and center.winfo_exists()
+                and app.header_left.winfo_exists()
+                and app.header_right.winfo_exists()
+            ):
+                return
+            left, right = app.header_left.winfo_reqwidth(), app.header_right.winfo_reqwidth()
+            needed = 2 * max(left, right) + center.winfo_reqwidth()
+            wrap = header.winfo_width() < needed
+            if int(center.grid_info().get("row", 0)) != int(wrap):
+                center.grid_configure(row=int(wrap), column=0 if wrap else 1,
+                                      columnspan=3 if wrap else 1)
+        except tk.TclError:
+            return
+
+    def arrange_actions(event):
+        if getattr(app, "_destroyed", False):
+            return
+        try:
+            first = app.text_actions_cluster
+            last = app.history_actions_cluster
+            mid = app.box_actions_cluster
+            bar = app.actions_bar
+            if not (
+                bar.winfo_exists()
+                and first.winfo_exists()
+                and mid.winfo_exists()
+                and last.winfo_exists()
+            ):
+                return
+            if last.winfo_manager() != "pack":
+                return
+            needed = sum(w.winfo_reqwidth() for w in (first, mid, last)) + 8
+            wrap = bar.winfo_width() < needed
+            if wrap and last.pack_info()["side"] != "bottom":
+                last.pack_configure(side="bottom", anchor="w", before=first)
+            elif not wrap and last.pack_info()["side"] != "left":
+                last.pack_configure(side="left", anchor="center", after=mid)
+        except tk.TclError:
+            return
+
+    for widget in (header, app.header_left, center, app.header_right):
+        if not getattr(widget, "_pa01_header_bound", False):
+            widget.bind("<Configure>", arrange_header, add="+")
+            widget._pa01_header_bound = True
+    for widget in (app.actions_bar, app.text_actions_cluster, app.box_actions_cluster,
+                   app.history_actions_cluster):
+        if not getattr(widget, "_pa01_actions_bound", False):
+            widget.bind("<Configure>", arrange_actions, add="+")
+            widget._pa01_actions_bound = True
+
+
+def arrange_inline_fields(app: Any) -> None:
+    """Reserve a separate line for Size and Type if the actor controls would clip them."""
+    if getattr(app, "_destroyed", False):
+        return
+    try:
+        inspector = getattr(app, "adv_inspector", None)
+        row = getattr(app, "speaker_view_row", None)
+        if inspector is None or row is None or not inspector.winfo_exists() or not row.winfo_exists():
+            return
+        if inspector.winfo_manager() != "pack" or inspector.master is not row:
+            return
+        pin = getattr(app, "btn_pin_speaker", None)
+        actor = [w for w in row.pack_slaves() if w is not inspector]
+        needed = inspector.winfo_reqwidth() + 24
+        for widget in actor:
+            needed += widget.winfo_reqwidth()
+            if widget is pin:
+                break
+        wrap = row.winfo_width() < needed
+        if wrap and actor and inspector.pack_info()["side"] != "bottom":
+            inspector.pack_configure(side="bottom", anchor="w", before=actor[0])
+        elif not wrap and inspector.pack_info()["side"] != "left" and pin is not None and pin.winfo_exists():
+            inspector.pack_configure(side="left", anchor="center", after=pin)
+    except tk.TclError:
+        return
+
+
+def sync_pa01_header_grid(app: Any, width: Optional[int] = None) -> bool:
+    """Use equal side tracks on wide headers and relax them at snap widths to prevent collisions."""
+    header = getattr(app, "gd_header", None)
+    if header is None:
+        return False
+    try:
+        measured = int(width if width is not None else app.winfo_width())
+    except Exception:
+        measured = 0
+    if measured <= 1:
+        return False
+    uniform = "hdr_side" if measured >= PA01_NARROW_WIDTH else ""
+    compact = measured < PA01_COMPACT_TOOLBAR_WIDTH
+    try:
+        if not header.winfo_exists():
+            return False
+        header.grid_columnconfigure(0, weight=1, uniform=uniform)
+        header.grid_columnconfigure(1, weight=0, uniform="")
+        header.grid_columnconfigure(2, weight=1, uniform=uniform)
+    except Exception:
+        return False
+    try:
+        if hasattr(header, "pack_configure") and header.winfo_manager() == "pack":
+            header.pack_configure(padx=4 if compact else 6)
+    except Exception:
+        pass
+    for attr_name, cfg_opts, pack_opts in (
+        ("btn_lock_box", {"padx": 1 if compact else 3}, {"padx": (0, 2 if compact else 4)}),
+        ("view_group", {}, {"padx": (0, 2 if compact else 4)}),
+        ("btn_prev", {"padx": 3 if compact else 6}, {}),
+        ("lbl_box_counter", {"padx": 2 if compact else 4}, {}),
+        ("btn_next", {"padx": 3 if compact else 6}, {}),
+        ("lbl_char_overflow", {"padx": 3 if compact else 6}, {"padx": (2 if compact else 4, 0 if compact else 2)}),
+    ):
+        widget = getattr(app, attr_name, None)
+        if widget is None:
+            continue
+        try:
+            if not widget.winfo_exists():
+                continue
+            if cfg_opts:
+                widget.configure(**cfg_opts)
+            if pack_opts and hasattr(widget, "pack_configure") and widget.winfo_manager() == "pack":
+                widget.pack_configure(**pack_opts)
+        except Exception:
+            pass
+    app._pa01_header_uniform = bool(uniform)
+    return bool(uniform)
+
+
+def select_active_editor_text(app: Any) -> None:
+    """Select the full contents of the currently active editor widget."""
+    try:
+        widget = app._get_active_text_widget()
+    except Exception:
+        widget = getattr(app, "txt_dialogue", None)
+    if widget is None:
+        return
+    try:
+        if not widget.winfo_exists():
+            return
+        widget.focus_set()
+        if hasattr(widget, "tag_add"):
+            if hasattr(widget, "tag_remove"):
+                widget.tag_remove("sel", "1.0", "end")
+            if not hasattr(widget, "compare") or widget.compare("1.0", "<", "end-1c"):
+                widget.tag_add("sel", "1.0", "end-1c")
+            widget.mark_set("insert", "end-1c")
+            widget.see("insert")
+        elif hasattr(widget, "selection_range"):
+            widget.selection_range(0, "end")
+            widget.icursor("end")
+    except Exception:
+        return
+
+
+def is_pa01_narrow_mode(app: Any) -> bool:
+    """Return True when the window is currently below PA01_NARROW_WIDTH."""
+    try:
+        measured = int(app.winfo_width())
+    except Exception:
+        measured = 0
+    if measured > 1:
+        return measured < PA01_NARROW_WIDTH
+    return bool(getattr(app, "_pa01_narrow_mode", False))
+
+
+def collapse_left_panel_if_narrow(app: Any) -> bool:
+    """Auto-collapse the left dock only when operating below PA01_NARROW_WIDTH."""
+    if is_pa01_narrow_mode(app) and not bool(getattr(app, "_dock_collapsed", False)):
+        setter = getattr(app, "_set_left_panel_visible", None)
+        if callable(setter):
+            setter(False)
+            return True
+    return False
+
+
+def sync_right_rail_visibility(app: Any) -> None:
+    """Show right_rail whenever the Right Drawer is closed, and hide it when open."""
+    right_rail = getattr(app, "right_rail", None)
+    if right_rail is None:
+        return
+    try:
+        if hasattr(right_rail, "winfo_exists") and not right_rail.winfo_exists():
+            return
+    except Exception:
+        return
+    if bool(getattr(app, "_side_drawer_visible", False)):
+        if right_rail.winfo_manager() == "pack":
+            try:
+                right_rail.pack_forget()
+            except Exception:
+                pass
+    elif right_rail.winfo_manager() != "pack":
+        v_paned = getattr(app, "v_paned", None)
+        if v_paned is not None and getattr(v_paned, "winfo_exists", lambda: False)() and v_paned.winfo_manager() == "pack":
+            right_rail.pack(side="right", fill="y", padx=(0, 2), pady=(2, 2), before=v_paned)
+        else:
+            right_rail.pack(side="right", fill="y", padx=(0, 2), pady=(2, 2))
+
+
+def drawer_pin_icon(app: Any) -> str:
+    return "📌" if getattr(app, "_side_drawer_pinned", False) else "📍"
+
+
+def cancel_drawer_restore(app: Any) -> None:
+    """An explicit open or close supersedes any earlier snap decision."""
+    app._pa01_restore_right_on_wide = False
+    app._pa01_restore_right_tab = None
+    app._pa01_restore_drawer_width = PA01_DRAWER_WIDTH
+
+
+def _drawer_width(app: Any) -> int:
+    # Use the sash-adjusted pane request, not the previous frame's editor width.
+    if not getattr(app, "_side_drawer_visible", False):
+        return getattr(app, "_pa01_restore_drawer_width", PA01_DRAWER_WIDTH)
+    try:
+        return int(str(app.h_paned.panecget(app.side_drawer, "width")))
+    except (tk.TclError, AttributeError, ValueError):
+        return PA01_DRAWER_WIDTH
+
+
+def apply_pa01_responsive_panels(app: Any, width: Optional[int] = None) -> bool:
+    """Collapse docked navigation into side rails below the PA-01 snap threshold."""
+    try:
+        measured = int(width if width is not None else app.winfo_width())
+    except Exception:
+        measured = 0
+    if measured <= 1:
+        return bool(getattr(app, "_pa01_narrow_mode", False))
+    narrow = measured < PA01_NARROW_WIDTH
+    previous = getattr(app, "_pa01_narrow_mode", None)
+    app._pa01_narrow_mode = narrow
+    if narrow and not previous:
+        app._pa01_restore_left_on_wide = not bool(getattr(app, "_dock_collapsed", False))
+        cancel_drawer_restore(app)
+        if app._pa01_restore_left_on_wide and hasattr(app, "_set_left_panel_visible"):
+            app._set_left_panel_visible(False)
+    elif not narrow and previous is not False:
+        if getattr(app, "_pa01_restore_left_on_wide", False) and bool(getattr(app, "_dock_collapsed", False)):
+            if hasattr(app, "_set_left_panel_visible"):
+                app._set_left_panel_visible(True)
+        app._pa01_restore_left_on_wide = False
+
+    # Unpinned drawers only snap on entry. A pin has a second breakpoint
+    # within narrow mode, so keep checking it as the window shrinks or grows.
+    pinned = bool(getattr(app, "_side_drawer_pinned", False))
+    drawer_width = _drawer_width(app) if narrow and pinned else PA01_DRAWER_WIDTH
+    keep_pinned = pinned and measured - drawer_width - _NARROW_CHROME_WIDTH >= PA01_MIN_EDITOR_WIDTH
+    visible = bool(getattr(app, "_side_drawer_visible", False))
+    if narrow and visible and (pinned or not previous) and not keep_pinned:
+        if hasattr(app, "_close_side_drawer"):
+            tab = getattr(app, "_side_drawer_tab", "mtl")
+            app._close_side_drawer()
+            # Only an automatic close earns a restore, after close clears it.
+            app._pa01_restore_right_tab = tab
+            app._pa01_restore_right_on_wide = True
+            # Re-add uses the default. Don't reopen a widened drawer on the
+            # next Configure at the same width, or a smaller one too early.
+            app._pa01_restore_drawer_width = max(drawer_width, PA01_DRAWER_WIDTH)
+    elif getattr(app, "_pa01_restore_right_on_wide", False) and (
+        not narrow or (keep_pinned and getattr(app, "_dock_collapsed", True))
+    ):
+        tab = getattr(app, "_pa01_restore_right_tab", None) or "mtl"
+        cancel_drawer_restore(app)
+        if not visible:
+            try:
+                app._open_side_drawer(tab)
+            except Exception:
+                pass
+
+    sync_right_rail_visibility(app)
+    return narrow
+
+
+def update_voice_cue_badge(app: Any, voice_cue: Any, segment_count: int) -> None:
+    """Render a compact speaker-icon voice-cue badge and retain the full value in its tooltip."""
+    raw_cue = str(voice_cue or "").strip()
+    segment_suffix = f" ({segment_count} segs)" if segment_count > 1 else ""
+    label = getattr(app, "lbl_voice_cue", None)
+    ico = None
+    if raw_cue or segment_count > 1:
+        theme = getattr(app, "theme", {}) or {}
+        if label is not None and getattr(label, "_pa01_uses_vector_icon", False):
+            ico = load_pa01_icon(app, "voice_cue", bg_hex=str(theme.get("bg_panel", "#ffffff")))
+    if raw_cue:
+        available = max(8, 27 - len(segment_suffix))
+        shown = raw_cue if len(raw_cue) <= available else raw_cue[: max(1, available - 1)] + "…"
+        display = f" {shown}{segment_suffix}" if ico is not None else f"🔊 {shown}{segment_suffix}"
+        tip_text = f"Voice Cue — {raw_cue}{segment_suffix}"
+    elif segment_count > 1:
+        display = f" {segment_suffix.strip()}" if ico is not None else f"🔊{segment_suffix}"
+        tip_text = f"Voice Cue — No voice command; {segment_count} text segments"
+    else:
+        display = ""
+        tip_text = "Voice Cue — No voice command"
+    try:
+        if label is not None and label.winfo_exists():
+            if ico is not None:
+                label.config(text=display, image=ico, compound="left")
+                label._pa01_icon_ref = ico
+            elif getattr(label, "_pa01_uses_vector_icon", False):
+                label.config(text=display, image="", compound="none")
+            else:
+                label.config(text=display)
+            set_tooltip_text(label, tip_text)
+        badge = getattr(app, "lbl_segs_badge", None)
+        if badge is not None and badge.winfo_exists():
+            badge.config(text="")
+    except Exception:
+        pass
+    sync_select_box_placement(app)
+
+

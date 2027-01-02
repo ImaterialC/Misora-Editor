@@ -1,0 +1,505 @@
+def on_inject_all(self) -> bool:
+    """Open Inject Confirmation modal pre-selected to All Dirty Opened Files."""
+    return self.on_inject(default_scope="all_dirty")
+
+
+def _find_open_doc_key(self, path: Union[str, legacy.Path]) -> Optional[legacy.Path]:
+    """Find matching canonical Path key in open_documents normalized for Windows path casing (BUG-24)."""
+    if not path or not hasattr(self, "open_documents") or not self.open_documents:
+        return None
+    try:
+        target_norm = legacy.os.path.normcase(str(legacy.Path(path).resolve()))
+    except Exception:
+        target_norm = legacy.os.path.normcase(str(path))
+    for k in self.open_documents.keys():
+        try:
+            k_norm = legacy.os.path.normcase(str(legacy.Path(k).resolve()))
+        except Exception:
+            k_norm = legacy.os.path.normcase(str(k))
+        if k_norm == target_norm:
+            return k if isinstance(k, legacy.Path) else legacy.Path(k)
+    return None
+
+
+def on_open_file(self) -> None:
+    init_dir = str(self.last_opened_dir) if getattr(self, "last_opened_dir", None) and self.last_opened_dir.exists() else None
+    raw_files = legacy.filedialog.askopenfilenames(
+        initialdir=init_dir,
+        title="Open Story Asset or Script",
+        filetypes=[
+            ("Priconne Assets & Scripts", "*.unity3d;*.asset;*.txt;*.json"),
+            ("Unity3D Bundles", "*.unity3d;*.asset"),
+            ("Text Scripts", "*.txt;*.json"),
+            ("All Files", "*.*")
+        ]
+    )
+    if not raw_files:
+        return
+    if isinstance(raw_files, str):
+        files = [raw_files] if raw_files else []
+    else:
+        files = [f for f in raw_files if f]
+    if not files:
+        return
+
+    opened_any = False
+    last_success: Optional[legacy.Path] = None
+    last_refreshed = False
+    last_idx = len(files) - 1
+    for idx_f, f in enumerate(files):
+        try:
+            p = legacy.Path(f).resolve()
+            is_last = idx_f == last_idx
+            if self.open_file(p, refresh_ui=is_last) and p in self.open_documents:
+                opened_any = True
+                last_success = p
+                last_refreshed = is_last
+        except Exception as e:
+            self.logger.exception(f"Failed to open '{f}':", e)
+
+    if opened_any and last_success is not None:
+        self.last_opened_dir = last_success.parent
+        if not last_refreshed:
+            self.open_file(last_success, refresh_ui=True)
+        self._save_user_prefs(silent=True)
+
+
+def on_open_folder(self) -> None:
+    """Open a folder from menu; prompts user to open all files or set search scope."""
+    init_dir = str(self.selected_search_folder) if getattr(self, "selected_search_folder", None) and self.selected_search_folder.exists() else (
+        str(self.last_opened_dir) if getattr(self, "last_opened_dir", None) and self.last_opened_dir.exists() else None
+    )
+    f = legacy.filedialog.askdirectory(initialdir=init_dir, title="Open Folder (Story Files or Search Scope)")
+    if f:
+        self._process_opened_folder(legacy.Path(f), source_label="Open Folder")
+
+
+def on_open_project(self) -> None:
+    """Prompt for a .misora file and open the workspace session."""
+    last_proj = getattr(self, "last_project_dir", None)
+    last_open = getattr(self, "last_opened_dir", None)
+    if last_proj and last_proj.exists():
+        init_dir = str(last_proj)
+    elif last_open and last_open.exists():
+        init_dir = str(last_open)
+    else:
+        init_dir = None
+    target = legacy.filedialog.askopenfilename(
+        initialdir=init_dir,
+        title="Open Misora Project",
+        filetypes=[("Misora Project", f"*{legacy.MISORA_WORKSPACE_EXT}"), ("All Files", "*.*")],
+    )
+    if target:
+        self.open_project(legacy.Path(target))
+
+
+def open_project(self, workspace_path: Union[str, legacy.Path]) -> bool:
+    """Open a .misora v1 workspace session with U-B18 diff dialog and stable lock matching."""
+    ws_path = legacy.Path(workspace_path).resolve()
+    ws_dir = ws_path.parent
+    try:
+        session = legacy.load_workspace(ws_path)
+    except (legacy.WorkspaceError, UnicodeDecodeError, OSError) as exc:
+        self.logger.error("Workspace", f"Failed to load '{ws_path}': {exc}")
+        legacy.messagebox.showerror("Open Project Error", f"Could not open project '{ws_path.name}':\n{exc}", parent=self)
+        return False
+
+    resolved_entries: List[Tuple[legacy.WorkspaceFileEntry, Optional[legacy.Path]]] = []
+    missing_labels: List[str] = []
+    for entry in session.files:
+        resolved = legacy.resolve_workspace_file_path(ws_dir, entry.rel_path, entry.abs_path)
+        resolved_entries.append((entry, resolved))
+        if resolved is None:
+            missing_labels.append(entry.rel_path or entry.abs_path)
+
+    target_paths = [resolved for _, resolved in resolved_entries if resolved is not None]
+
+    # Safeguard 3: Flush active widget & save active state BEFORE computing diff
+    if self.open_documents:
+        if not self._flush_active_widget():
+            return False
+        self._save_active_document_state()
+        diff_entries = legacy.compute_workspace_diff(
+            self.open_documents,
+            target_paths,
+            current_file_path=self.current_file_path,
+            current_is_dirty=getattr(self, "is_dirty", False),
+        )
+        dlg = legacy.ProjectDiffDialog(self, diff_entries, ws_path.name)
+        choice = getattr(dlg, "result", "cancel")
+        if choice == "cancel":
+            return False
+        if choice == "save":
+            for p in list(self.open_documents.keys()):
+                info = self.open_documents.get(p, {})
+                is_doc_dirty = (p == self.current_file_path and getattr(self, "is_dirty", False)) or bool(
+                    info.get("dirty", False) if isinstance(info, dict) else False
+                )
+                if is_doc_dirty and not self._save_document_entry(p):
+                    return False
+
+    self._close_all_documents_without_prompt()
+
+    unresolved_notices: List[str] = []
+    opened_entries: List[Tuple[legacy.WorkspaceFileEntry, legacy.Path]] = []
+    for entry, resolved in resolved_entries:
+        if resolved is None:
+            continue
+        try:
+            self.open_file(resolved, refresh_ui=False)
+        except Exception as exc:
+            self.logger.error("Workspace", f"Failed opening '{resolved}': {exc}")
+            missing_labels.append(str(resolved))
+            continue
+
+        doc_key = self._find_open_doc_key(resolved)
+        if doc_key is not None and doc_key in self.open_documents:
+            opened_entries.append((entry, doc_key))
+            doc_entry = self.open_documents[doc_key]
+            doc = doc_entry.get("doc")
+            orig_map = doc_entry.get("original_jp_by_uid", {})
+            stable_pairs = [(lk.box_ordinal, lk.jp_sha256) for lk in entry.locked_keys]
+            sub = doc_entry.get("subtitle")
+            if sub:
+                keys = set(stable_pairs)
+                sub.locked = {r.uid for r in sub.saved.rows
+                              if legacy.compute_stable_lock_key(r.orig_index, r.text) in keys}
+                if len(keys) != len(sub.locked):
+                    unresolved_notices.append(f"{doc_key.name}: {len(keys) - len(sub.locked)} cue lock(s) unresolved")
+                continue
+            if stable_pairs:
+                matched_uids, unresolved = legacy.restore_stable_locks(doc, stable_pairs, orig_map)
+                doc_entry["locked_box_uids"] = set(matched_uids)
+                if doc_key == self.current_file_path:
+                    self._locked_box_uids = set(matched_uids)
+                    self._resync_box_indices_from_uids()
+                if unresolved:
+                    unresolved_notices.append(
+                        f"{doc_key.name}: {len(unresolved)} lock(s) unresolved"
+                    )
+
+    # Restore view_mode & search_scope (Safeguard 4)
+    if hasattr(self, "var_continuous_view"):
+        self.var_continuous_view.set(session.view_mode == "continuous")
+    if hasattr(self, "scope_var"):
+        self.scope_var.set(session.search_scope)
+
+    # Safeguard 3: All files missing grace -> restore empty state cleanly
+    if not opened_entries:
+        self._current_project_path = None
+        self._workspace_baseline = None
+        self._update_top_header_title()
+        self._sync_scope_widgets()
+        self._update_views()
+        self._refresh_opened_files_list()
+        self._dirty_state_changed()
+        self._sync_edit_menu_states()
+        if missing_labels:
+            msg = f"All {len(missing_labels)} file(s) referenced by '{ws_path.name}' were not found on disk."
+            self.logger.warning("Workspace", msg)
+            legacy.messagebox.showwarning("Missing Project Files", msg, parent=self)
+            self.lbl_status.config(text=msg)
+        return True
+
+    # Safeguard 1 & 2: Match active_file against rel_path & abs_path, then apply cursor AFTER activation
+    target_active = legacy.match_active_file(session.active_file, ws_dir, resolved_entries)
+    if target_active is None:
+        target_active = opened_entries[0][1]
+    self.open_file(target_active, refresh_ui=False)
+    if vars(self).get("subtitle_session"):
+        self.subtitle_session.index = max(0, min(session.active_box_idx, len(self.subtitle_session.doc.rows) - 1))
+
+    if self.current_doc and self.current_doc.boxes:
+        self.current_box_idx = max(0, min(session.active_box_idx, len(self.current_doc.boxes) - 1))
+    else:
+        self.current_box_idx = 0
+    self.is_box0_active = bool(session.is_box0_active)
+
+    active_key = self._find_open_doc_key(target_active)
+    if active_key is not None and active_key in self.open_documents:
+        self._locked_box_uids = set(self.open_documents[active_key].get("locked_box_uids", set()))
+        self._resync_box_indices_from_uids()
+
+    # Safeguard 4: Sync view, header title, and scope UI controls together
+    self._update_top_header_title()
+    self._sync_scope_widgets()
+    self._update_views()
+    self._refresh_opened_files_list()
+    self._dirty_state_changed()
+    self._sync_edit_menu_states()
+
+    notices: List[str] = []
+    if missing_labels:
+        notices.append(f"Missing file(s) skipped ({len(missing_labels)}): " + ", ".join(missing_labels[:5]))
+    if unresolved_notices:
+        notices.append("Unresolved Translation Locks (not transferred): " + "; ".join(unresolved_notices))
+    if notices:
+        full_notice = "\n".join(notices)
+        self.logger.warning("Workspace", full_notice)
+        legacy.messagebox.showwarning("Project Open Notice", full_notice, parent=self)
+
+    from ui.kernels.persistence_kernel import workspace_session
+    self._current_project_path = ws_path
+    from ui.kernels import tier2_kernel
+    for path, entry in self.open_documents.items():
+        tier2_kernel.attach(self, path, entry)
+    # Missing files and unresolved locks during load are not user edits.
+    self._workspace_baseline = workspace_session(self, ws_path).to_dict()
+    self.last_project_dir = ws_path.parent
+    self.lbl_status.config(text=f"Opened project '{ws_path.name}' ({len(opened_entries)} file(s)).")
+    return True
+
+
+def on_import_script(self, file_path: Optional[Union[str, legacy.Path]] = None, confirm: bool = True) -> None:
+    """Import script from a file (CSIF / Text) and apply it via preview dialog (Ctrl+Shift+I)."""
+    if vars(self).get("subtitle_session"):
+        return self._subtitle_workspace.import_script(file_path)
+    self._flush_quick_edit_session()
+    if not self.current_doc or not self.current_doc.boxes:
+        legacy.messagebox.showwarning("No Story Open", "Open a story bundle or text file first.")
+        return
+
+    if not file_path:
+        file_types = [
+            ("CSIF / Text Files", "*.txt;*.csif;*.md"),
+            ("Text Files (*.txt)", "*.txt"),
+            ("CSIF Files (*.csif)", "*.csif"),
+            ("All Files (*.*)", "*.*"),
+        ]
+        selected = legacy.filedialog.askopenfilename(
+            title="Import Script (CSIF / Text)",
+            filetypes=file_types,
+            parent=self,
+        )
+        if not selected:
+            return
+        target_file = legacy.Path(selected)
+    else:
+        target_file = legacy.Path(file_path)
+
+    if not target_file.is_file():
+        legacy.messagebox.showerror("File Not Found", f"Cannot find import file:\n{target_file}", parent=self)
+        return
+
+    try:
+        decoded = legacy.read_text_file_strictly(target_file)
+        content = decoded.text
+    except UnicodeDecodeError as exc:
+        self.logger.exception("Failed to decode import file:", exc)
+        legacy.messagebox.showerror("Import Failed", f"Could not decode script file:\n{exc}", parent=self)
+        return
+    except Exception as exc:
+        self.logger.exception("Failed to read import file:", exc)
+        legacy.messagebox.showerror("Import Failed", f"Could not read script file:\n{exc}", parent=self)
+        return
+
+    self._show_paste_preview_and_apply(content, source_label=f"Import ({target_file.name})", confirm=confirm)
+
+
+def _is_point_in_editor_workspace(self, drop_screen_xy: Optional[Tuple[int, int]]) -> bool:
+    """Return True iff screen coordinates fall inside the active editor workspace (self.v_paned)."""
+    if drop_screen_xy is None:
+        return False
+    v_paned = getattr(self, "v_paned", None)
+    if v_paned is None:
+        return False
+    try:
+        if not v_paned.winfo_exists() or not v_paned.winfo_ismapped():
+            return False
+        sx, sy = int(drop_screen_xy[0]), int(drop_screen_xy[1])
+        x0 = int(v_paned.winfo_rootx())
+        y0 = int(v_paned.winfo_rooty())
+        w = int(v_paned.winfo_width())
+        h = int(v_paned.winfo_height())
+        if not (x0 <= sx < x0 + w and y0 <= sy < y0 + h):
+            return False
+        excluded = [
+            ex
+            for name in ("left_frame", "left_rail", "right_rail", "side_drawer")
+            if (ex := getattr(self, name, None)) is not None
+        ]
+        hit = self.winfo_containing(sx, sy)
+        if hit is None:
+            # On Windows, winfo_containing returns None when another OS window covers (sx, sy)
+            # (e.g., Explorer during drag-and-drop or a backgrounded test window). Still reject
+            # excluded docks and any mapped child Toplevel covering the drop point.
+            for ex in excluded:
+                try:
+                    if ex.winfo_exists() and ex.winfo_ismapped():
+                        ex0, ey0 = int(ex.winfo_rootx()), int(ex.winfo_rooty())
+                        ew, eh = int(ex.winfo_width()), int(ex.winfo_height())
+                        if ex0 <= sx < ex0 + ew and ey0 <= sy < ey0 + eh:
+                            return False
+                except Exception:
+                    pass
+            pending = list(self.winfo_children())
+            while pending:
+                child = pending.pop()
+                if isinstance(child, legacy.tk.Toplevel):
+                    try:
+                        if (
+                            child.winfo_exists()
+                            and child.winfo_ismapped()
+                            and child.state() not in ("withdrawn", "iconic")
+                        ):
+                            tx0, ty0 = int(child.winfo_rootx()), int(child.winfo_rooty())
+                            tw, th = int(child.winfo_width()), int(child.winfo_height())
+                            if tx0 <= sx < tx0 + tw and ty0 <= sy < ty0 + th:
+                                return False
+                    except Exception:
+                        pass
+                    try:
+                        pending.extend(child.winfo_children())
+                    except Exception:
+                        pass
+            return True
+        top_fn = getattr(hit, "winfo_toplevel", None)
+        if callable(top_fn) and top_fn() is not self:
+            return False
+        saw_v_paned = False
+        while hit is not None:
+            for ex in excluded:
+                if hit is ex:
+                    return False
+            if hit is v_paned:
+                saw_v_paned = True
+                break
+            hit = getattr(hit, "master", None)
+        return saw_v_paned
+    except Exception:
+        return False
+
+
+def _handle_workspace_unity3d_drop(
+    self,
+    bundle_path: legacy.Path,
+    drop_screen_xy: Optional[Tuple[int, int]],
+) -> bool:
+    """Prompt Replace vs Open when one .unity3d/.asset is dropped onto the editor workspace (WISH-06)."""
+    if not self._is_point_in_editor_workspace(drop_screen_xy):
+        return False
+    sub_session = vars(self).get("subtitle_session")
+    has_story = bool(getattr(self, "current_doc", None) and getattr(self.current_doc, "boxes", None))
+    if not sub_session and not has_story:
+        return False
+    if self.current_file_path is None:
+        return False
+    try:
+        if self.grab_current() is not None:
+            self.set_status("Drop cancelled while another dialog is open.")
+            return True
+    except Exception:
+        pass
+
+    if sub_session:
+        active_kind_label = legacy.bundle_kind_label("movie_subtitle")
+    elif self._is_lipsync_doc(self.current_doc):
+        active_kind_label = legacy.bundle_kind_label("lipsync_others")
+    else:
+        active_kind_label = legacy.bundle_kind_label("story")
+
+    choice = legacy.ask_workspace_bundle_drop_action(
+        self,
+        bundle_path,
+        self.current_file_path,
+        active_kind_label=active_kind_label,
+    )
+    if choice == "open":
+        return False
+    if choice == "replace":
+        self.on_import_from_unity3d(bundle_path, confirm=True)
+        return True
+    self.set_status("Bundle drop cancelled.")
+    return True
+
+
+def on_import_from_unity3d(
+    self,
+    file_path: Optional[Union[str, legacy.Path]] = None,
+    confirm: bool = True,
+) -> bool:
+    """Import dialogue/rows/cues from another .unity3d/.asset bundle via preview, locks, and 1-step Undo (WISH-06)."""
+    sub_session = vars(self).get("subtitle_session")
+    if sub_session:
+        sub_ws = vars(self).get("_subtitle_workspace")
+        if sub_ws is not None and not sub_ws.flush_pending_edits():
+            return False
+        active_kind = "movie_subtitle"
+    else:
+        self._flush_quick_edit_session()
+        if not self.current_doc or not self.current_doc.boxes:
+            legacy.messagebox.showwarning("No Story Open", "Open a story bundle or text file first.", parent=self)
+            return False
+        active_kind = "lipsync_others" if self._is_lipsync_doc(self.current_doc) else "story"
+
+    if not file_path:
+        init_dir = str(self.current_file_path.parent) if self.current_file_path else (
+            str(self.last_opened_dir) if getattr(self, "last_opened_dir", None) else ""
+        )
+        kw: Dict[str, Any] = {
+            "title": "Import from .unity3d Bundle",
+            "filetypes": [
+                ("Unity3D Bundles", "*.unity3d;*.asset"),
+                ("All Files (*.*)", "*.*"),
+            ],
+            "parent": self,
+        }
+        if init_dir and legacy.Path(init_dir).is_dir():
+            kw["initialdir"] = init_dir
+        selected = legacy.filedialog.askopenfilename(**kw)
+        if not selected:
+            return False
+        target_file = legacy.Path(selected)
+    else:
+        target_file = legacy.Path(file_path)
+
+    if not target_file.is_file():
+        legacy.messagebox.showerror("File Not Found", f"Cannot find bundle file:\n{target_file}", parent=self)
+        return False
+
+    try:
+        payload = legacy.extract_bundle_import_payload(target_file)
+    except Exception as exc:
+        self.logger.exception("Failed to read import bundle:", exc)
+        legacy.messagebox.showerror("Import from .unity3d Failed", f"Could not load bundle:\n{exc}", parent=self)
+        return False
+
+    if payload.bundle_kind != active_kind:
+        legacy.messagebox.showerror(
+            "Bundle Type Mismatch",
+            f"Cannot import a {legacy.bundle_kind_label(payload.bundle_kind)} bundle into an active "
+            f"{legacy.bundle_kind_label(active_kind)} document.",
+            parent=self,
+        )
+        return False
+
+    if active_kind == "movie_subtitle":
+        sub_ws = vars(self).get("_subtitle_workspace")
+        if sub_ws is None:
+            legacy.messagebox.showerror("Subtitle Workspace Unavailable", "Open a movie subtitle bundle first.", parent=self)
+            return False
+        return bool(
+            sub_ws.import_cues(
+                target_file,
+                list(payload.subtitle_cues),
+                [f"Imported from .unity3d bundle '{target_file.name}' ({payload.asset_name})."],
+            )
+        )
+
+    parsed = payload.parse_result
+    if parsed is None or (not parsed.blocks and parsed.metadata.is_empty()):
+        legacy.messagebox.showwarning(
+            "Empty Bundle",
+            f"No dialogue blocks or metadata found in '{target_file.name}'.",
+            parent=self,
+        )
+        return False
+
+    return self._show_paste_preview_and_apply(
+        script_text="",
+        source_label=f"Import .unity3d ({target_file.name})",
+        confirm=confirm,
+        _force_ordinary=True,
+        parsed_result=parsed,
+        start_box_index=0,
+    )

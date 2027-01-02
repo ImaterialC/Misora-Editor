@@ -1,0 +1,456 @@
+    def review(self, run, sid, glossary, answer):
+        fields, packet, assignment = self.replay(run, sid, glossary)
+        restored, flags, advisories, auto_fixes = worker.audit_with_meta(
+            packet, answer, assignment, sources(fields),
+        )
+        # Check 2a — Deterministic zero-false-positive QC (linebreak hacks, intra-box dupes, anti-stripping).
+        qc_errors, qc_warnings = story_qc.check_translation_qc(
+            packet, restored, fields, family=self.family, sid=sid,
+        )
+        if qc_errors:
+            summary = "; ".join(f"[{e.code}] {e.message}" for e in qc_errors[:3])
+            raise ValueError(f"QC rejected: {summary}")
+        for w in qc_warnings:
+            flags.setdefault(w.slot or "_episode", []).append(f"qc:{w.code}: {w.message}")
+        report = {"flags": flags, "gaps": list(assignment.gaps.items())}
+        if advisories:
+            report["advisories"] = advisories
+        if auto_fixes:
+            report["auto_fixes"] = auto_fixes
+        return fields, restored, report
+
+    def verify_run(self, run, *, as_json: bool = False):
+        """Scriptable 2-gate dry-run verifier (Check 1 Health + Check 2 QC) without installing."""
+        glossary = self.prepare(run)
+        record = self.current(run)
+        wrap_fn = story_apply.wrapper(self.wrap and self.family is ADV)
+        reports: list[dict[str, Any]] = []
+        health_failed = 0
+        qc_failed = 0
+        passed = 0
+        pending = 0
+        with tempfile.TemporaryDirectory(dir=ensure_safe_directory(self.jobs), prefix=".verify-") as tmp:
+            stage = Path(tmp)
+            for sid, binding in record["bindings"].items():
+                if not binding or "hold" in binding or sid in self.installed:
+                    continue
+                reply_path = self._reply(run, sid)
+                if not reply_path.exists():
+                    pending += 1
+                    continue
+                try:
+                    answer = worker.decode_episode_reply(reply_path.read_bytes())
+                    fields, restored, _report = self.review(run, sid, glossary, answer)
+                except (ValueError, OSError) as exc:
+                    qc_failed += 1
+                    reports.append(story_qc.QCReport(
+                        sid=sid, family=self.family.name, ok=False, health_ok=True, qc_ok=False,
+                        errors=(story_qc.QCFinding("qc", "error", "qc_failed", str(exc)),),
+                    ).to_dict())
+                    continue
+                try:
+                    src = self.source(sid)
+                    scratch = stage / f"{sid}-{src.name}"
+                    story_apply.rebuild(
+                        src, scratch, binding, fields, restored, wrap_fn,
+                        sid=sid,
+                        auto_insert_box=bool(self.auto_insert_box and self.family is ADV),
+                        wrap_enabled=bool(self.wrap and self.family is ADV),
+                    )
+                    passed += 1
+                    reports.append(story_qc.QCReport(
+                        sid=sid, family=self.family.name, ok=True, health_ok=True, qc_ok=True,
+                    ).to_dict())
+                except Exception as exc:  # noqa: BLE001
+                    err_str = str(exc)
+                    is_qc = any(tok in err_str for tok in (
+                        "stripped_native_linebreaks", "unwrapped_overflow_line", "compiled_illegal_break",
+                    ))
+                    if is_qc:
+                        qc_failed += 1
+                    else:
+                        health_failed += 1
+                    reports.append(story_qc.QCReport(
+                        sid=sid, family=self.family.name, ok=False,
+                        health_ok=is_qc, qc_ok=not is_qc,
+                        errors=(story_qc.QCFinding(
+                            "qc" if is_qc else "health", "error",
+                            "post_compile_qc" if is_qc else "post_compile_health", err_str,
+                        ),),
+                    ).to_dict())
+        summary = {
+            "run": run, "family": self.family.name,
+            "passed": passed, "health_failed": health_failed,
+            "qc_failed": qc_failed, "pending": pending,
+            "episodes": reports,
+        }
+        if as_json:
+            print(json.dumps(summary, ensure_ascii=False, indent=2))
+        else:
+            print(
+                f"Verify {run} ({self.family.name}): "
+                f"PASS {passed} | Health FAIL {health_failed} | QC FAIL {qc_failed} | Pending {pending}"
+            )
+            for row in reports:
+                if not row["ok"]:
+                    msgs = "; ".join(e["message"] for e in row["errors"])
+                    print(f"  [FAIL] {row['sid']}: {msgs}")
+        if health_failed:
+            return 1
+        if qc_failed:
+            return 2
+        return 0
+
+    def episodes(self, run):
+        return _interactive.episodes(self, run)
+
+    def handoff(self, run, *, present=True):
+        return _interactive.handoff(self, run, present=present)
+
+    def _resolve_case(self, sid, run, *, stale=False):
+        if sid in self.isolations:
+            resolve_isolation(self.state, self.family, sid, run=run, stale=stale)
+            del self.isolations[sid]
+
+    def _quarantine(self, run, sid, glossary, answer, reason, *, hints=None, fallback=None, candidates=None):
+        fields, packet, assignment = self.replay(run, sid, glossary)
+        binding = self.current(run)["bindings"][sid]
+        case = self.isolations.get(sid)
+        # A truncated retry must not erase earlier progress. Re-audit every
+        # reused value against this run, including cross-window collapse.
+        prior = {}
+        if case and case["source_sha"] == binding["sha"]:
+            prior.update(case["preserved_lines"])
+        if fallback:
+            prior.update(fallback)
+        saved, defects = worker.audit_partial(packet, answer, assignment, sources(fields), fallback=prior)
+        if hints:
+            for key in hints:
+                saved.pop(key, None)
+            defects.update(hints)
+        cand_map = {}
+        if case and case["source_sha"] == binding["sha"]:
+            for k, v in (case.get("isolated_candidates") or {}).items():
+                if k in defects and isinstance(v, str) and v:
+                    cand_map[k] = v
+        ans_lines = answer.get("lines") if isinstance(answer, dict) else None
+        if isinstance(ans_lines, dict):
+            for k in defects:
+                v = ans_lines.get(k)
+                if isinstance(v, str) and v:
+                    cand_map[k] = v
+        ans_cands = answer.get("isolated_candidates") if isinstance(answer, dict) else None
+        if isinstance(ans_cands, dict):
+            for k, v in ans_cands.items():
+                if k in defects and isinstance(v, str) and v:
+                    cand_map[k] = v
+        if isinstance(candidates, dict):
+            for k, v in candidates.items():
+                if k in defects and isinstance(v, str) and v:
+                    cand_map[k] = v
+        self.isolations[sid] = record_isolation(
+            self.state, self.family, sid, run=run, source_sha=binding["sha"],
+            preserved_lines=saved, isolated_slots=defects, episode_error=reason,
+            isolated_candidates=cand_map or None)
+        print(sid, "isolated", reason, "| preserved", len(saved))
+        path = self._reply(run, sid)
+        return {"isolated": True, "reason": reason, "mtime": path.stat().st_mtime_ns if path.exists() else 0}
+
+    def apply(self, run, *, rejected=None):
+        if rejected is None and self.current(run).get("batches"):
+            return self.collect(run)
+        code = self._apply_prepared(run, self.prepare(run), rejected or {})
+        if rejected is None and self.isolations:
+            stage0 = _dispatch.recover_isolations_stage0(self)
+            if stage0["resolved"] and code == 2 and not self.runs.get(run, {}).get("active"):
+                code = 0
+        return code
+
+    def _apply_prepared(self, run, glossary, rejected, *, blocked=None):
+        record = self.runs[run]
+        wrap = story_apply.wrapper(self.wrap and self.family is ADV)
+        retrying = {sid for other in self.runs.values() if other.get("active")
+                    for sid, origin in other.get("retry_of", {}).items() if origin == run}
+        counts = Counter()
+        errors = {}
+        flags_by_id = record.setdefault("flags", {})
+        binding_items = list(record["bindings"].items())
+        cpu_workers = _parallel.default_cpu_workers(getattr(self.paths, "workers", 0))
+        can_parallel_rebuild = (
+            story_apply.install is _DEFAULT_APPLY_INSTALL
+            and story_apply.rebuild is _DEFAULT_APPLY_REBUILD
+            and cpu_workers > 1
+        )
+        ready_installs = []
+        with _progress.ProgressBar(len(binding_items), f"Applying {self.family.name} ({run})") as bar:
+            for sid, binding in binding_items:
+                bar.advance(1, detail=sid)
+                previous = record.get("errors", {}).get(sid, {})
+                if previous.get("isolated") and self.isolations.get(sid, {}).get("run") != run:
+                    # A newer retry owns this case, or has already resolved it.
+                    errors[sid] = previous
+                    counts["superseded"] += 1
+                    continue
+                if previous.get("isolated") and sid in retrying:
+                    # A late return must not consume an active retry's reservation or seed.
+                    errors[sid] = previous
+                    counts["isolated"] += 1
+                    continue
+                try:
+                    if sid in self.empty or (sid in self.installed and self.installed[sid].duplicates):
+                        raise ValueError("installed elsewhere, refusing collision")
+                    state, _ = story_apply.reconcile_pending_receipt(
+                        sid, self.output, self.receipt(run, sid),
+                        expected_run=run, expected_source_sha=binding.get("sha"),
+                    )
+                    if state in ("already_installed", "promoted"):
+                        self._resolve_case(sid, run)
+                        counts["already installed"] += 1
+                        continue
+                    if state == "conflict_blocked" or sid in self.installed:
+                        raise ValueError("ownership uncertain, missing or edited, refusing collision")
+                except (ValueError, OSError, StoryError) as exc:
+                    print(sid, exc)
+                    errors[sid] = {"reason": str(exc), "collision": True}
+                    counts["failed"] += 1
+                    continue
+                if "hold" in binding:
+                    counts["held"] += 1
+                    continue
+                path = self._reply(run, sid)
+                # Detect conflicting local .json + .txt replies in the same folder.
+                local_json = self.result(run, sid)
+                local_txt = checked(local_json.with_suffix(".txt"))
+                if path in (local_json, local_txt) and local_json.exists() and local_txt.exists():
+                    try:
+                        if not _same_reply(local_json.read_bytes(), local_txt.read_bytes()):
+                            raise ValueError("conflicting local .txt and .json replies")
+                    except (ValueError, OSError) as exc:
+                        print(sid, "failed", exc)
+                        errors[sid] = {"reason": str(exc), "mtime": path.stat().st_mtime_ns}
+                        counts["failed"] += 1
+                        continue
+                if blocked and sid in blocked and not path.exists():
+                    errors[sid] = {"reason": blocked[sid], "mtime": 0}
+                    counts["held"] += 1
+                    continue
+                try:
+                    saved = {}
+                    agent_hash = _transport(record, binding).get("agent_hash")
+                    checkpoint = checked(local_json.with_name(".ckpt_" + local_json.name))
+                    # A verified final from another lane wins over any partial worker state.
+                    if agent_hash and checkpoint.exists():
+                        packet = worker.read(checked(self.jobs / run / f"{sid}.packet"))
+                        try:
+                            saved, held, isolated, finished = worker.checkpoint_details(
+                                checkpoint, agent_hash, binding["lines"], lines=packet["lines"])
+                        except (ValueError, OSError):
+                            if not path.exists():
+                                raise
+                            held, isolated, finished = {}, {}, False
+                        incoming_holds = sid in rejected and "hold" in rejected[sid][0] and rejected[sid][2]
+                        if finished and isolated and not incoming_holds and not path.exists():
+                            hints = {k: v["reason"] for k, v in isolated.items()} | held
+                            cand = {k: v["candidate"] for k, v in isolated.items()
+                                    if isinstance(v, dict) and isinstance(v.get("candidate"), str)}
+                            reason = f"{len(isolated)} isolated, {len(held)} held"
+                            errors[sid] = self._quarantine(
+                                run, sid, glossary, {"version": 4, "lines": saved}, reason,
+                                hints=hints, candidates=cand)
+                            counts["isolated"] += 1
+                            continue
+                        if finished and held and not incoming_holds and not path.exists():
+                            print(sid, "held slots", ", ".join(held))
+                            errors[sid] = self._quarantine(
+                                run, sid, glossary, {"version": 4, "lines": saved},
+                                f"{len(held)} held", hints=held)
+                            counts["isolated"] += 1
+                            continue
+                    if sid in rejected and not path.exists():
+                        answer, reason, hints = rejected[sid]
+                        errors[sid] = self._quarantine(run, sid, glossary, answer, reason, hints=hints, fallback=saved)
+                        counts["isolated"] += 1
+                        continue
+                    if not path.exists():
+                        case = self.isolations.get(sid)
+                        if case and case["run"] == run:
+                            errors[sid] = {"isolated": True, "reason": case["episode_error"], "mtime": 0}
+                            counts["isolated"] += 1
+                        else:
+                            counts["queued"] += 1
+                        continue
+                    answer = {}
+                    try:
+                        raw_reply = path.read_bytes()
+                        answer = worker.decode_episode_reply(raw_reply)
+                        if "hold" in answer and not raw_reply.removeprefix(b"\xef\xbb\xbf").lstrip().startswith(b"{"):
+                            holds = answer["hold"]
+                            errors[sid] = self._quarantine(
+                                run, sid, glossary, answer, f"{len(holds)} held", hints=holds, fallback=saved
+                            )
+                            counts["isolated"] += 1
+                            continue
+                        fields, restored, report = self.review(run, sid, glossary, answer)
+                    except ValueError as exc:
+                        reason = blocked[sid] if blocked and sid in blocked else str(exc)
+                        errors[sid] = self._quarantine(run, sid, glossary, answer, reason, fallback=saved)
+                        counts["isolated"] += 1
+                        continue
+                except (ValueError, OSError, StoryError) as exc:
+                    print(sid, "failed", exc)
+                    errors[sid] = {"reason": str(exc), "mtime": path.stat().st_mtime_ns if path.exists() else 0}
+                    counts["failed"] += 1
+                    continue
+                ready_installs.append((sid, binding, fields, restored, report, path))
+
+        if can_parallel_rebuild and len(ready_installs) >= _parallel.DEFAULT_PROCESS_THRESHOLD:
+            ensure_safe_directory(self.output)
+            with tempfile.TemporaryDirectory(dir=self.output, prefix=".stage-batch-") as batch_tmp:
+                stage_root = Path(batch_tmp)
+                rebuild_tasks = []
+                meta_by_sid = {}
+                for sid, binding, fields, restored, report, path in ready_installs:
+                    try:
+                        if self.manifest.get(sid) != record["manifest"][sid]:
+                            raise ValueError("CDN manifest changed")
+                        src = self.source(sid)
+                        scratch = stage_root / f"{sid}-{src.name}"
+                        dest = self.output / self.family.filename(sid)
+                        rebuild_tasks.append((
+                            sid, str(src), str(scratch), binding, fields, restored,
+                            bool(self.wrap and self.family is ADV),
+                            bool(self.auto_insert_box and self.family is ADV),
+                            str(dest),
+                        ))
+                        meta_by_sid[sid] = (binding, report, path, src, scratch)
+                    except Exception as exc:  # noqa: BLE001
+                        counts["failed"] += 1
+                        errors[sid] = {"reason": str(exc), "mtime": path.stat().st_mtime_ns if path.exists() else 0}
+                        print(sid, exc)
+
+                with _progress.ProgressBar(len(rebuild_tasks),
+                                           f"Rebuilding {self.family.name} bundles ({cpu_workers} CPUs)") as rbar:
+                    rebuilt = _parallel.parallel_process_map(
+                        rebuild_tasks,
+                        _parallel.rebuild_episode_worker,
+                        max_workers=cpu_workers,
+                        allow_processes=True,
+                        on_progress=lambda _n, _t, task: rbar.advance(1, detail=task[0]),
+                    )
+                for sid, diagnostics, scratch_sha, temp_reg_str, err in rebuilt:
+                    binding, report, path, src, scratch = meta_by_sid[sid]
+                    if err is not None:
+                        counts["failed"] += 1
+                        errors[sid] = {"reason": err, "mtime": path.stat().st_mtime_ns if path.exists() else 0}
+                        print(sid, err)
+                        continue
+                    try:
+                        flags_by_id[sid] = (sum(map(len, report["flags"].values()))
+                                            + sum(key[0] != "line" for key, _reason in report["gaps"]))
+                        review_path = checked(self.jobs / run / f"{sid}.review.json")
+                        if self.family is MOVIE:
+                            worker.save(review_path, report | {"cues": diagnostics})
+                            mflags = Counter(flag for cue in (diagnostics or ()) for flag in cue["flags"])
+                            flags_by_id[sid] += sum(mflags.values())
+                            print(sid, "subtitle review", sum(mflags.values()), "flags", review_path)
+                        else:
+                            worker.save(review_path, report)
+                        installed_now, empty_now = _scan_redirected_resources(self.resources, family=self.family)
+                        if sid in installed_now or sid in empty_now or worker.digest(src.read_bytes()) != binding["sha"]:
+                            raise ValueError("installed elsewhere or source changed")
+                        dest = self.output / self.family.filename(sid)
+                        journal = self.receipt(run, sid)
+                        receipt = {"sha": scratch_sha, "file": dest.name, "state": "pending",
+                                   "sid": str(sid), "source_sha": binding["sha"], "run": str(run)}
+                        if temp_reg_str:
+                            entry = worker.read(Path(temp_reg_str))["entries"][scratch_sha]
+                            receipt["pa04"] = {key: entry[key] for key in ("boxes", "synth_breakers")}
+                        story_apply.publish_install(scratch, dest, journal, receipt)
+                        self._resolve_case(sid, run)
+                        counts["installed"] += 1
+                    except Exception as exc:  # noqa: BLE001
+                        counts["failed"] += 1
+                        errors[sid] = {"reason": str(exc), "mtime": path.stat().st_mtime_ns if path.exists() else 0}
+                        print(sid, exc)
+        else:
+            for sid, binding, fields, restored, report, path in ready_installs:
+                try:
+                    if self.manifest.get(sid) != record["manifest"][sid]:
+                        raise ValueError("CDN manifest changed")
+                    # Assignment.finish already includes line gaps in its flags.
+                    flags_by_id[sid] = (sum(map(len, report["flags"].values()))
+                                        + sum(key[0] != "line" for key, _reason in report["gaps"]))
+                    review_path = checked(self.jobs / run / f"{sid}.review.json")
+
+                    def report_movie(cues, *, sid=sid, review_path=review_path, report=report):
+                        worker.save(review_path, report | {"cues": cues})
+                        flags = Counter(flag for cue in cues for flag in cue["flags"])
+                        flags_by_id[sid] += sum(flags.values())
+                        print(sid, "subtitle review", sum(flags.values()), "flags", review_path)
+
+                    if self.family is not MOVIE:
+                        worker.save(review_path, report)
+
+                    def occupied(sid=sid):
+                        installed, empty = _scan_redirected_resources(self.resources, family=self.family)
+                        return sid in installed or sid in empty
+
+                    extra_kw = {"report_movie": report_movie} if self.family is MOVIE else {}
+                    if self.auto_insert_box and self.family is ADV:
+                        extra_kw["auto_insert_box"] = True
+                    story_apply.install(sid, self.source(sid), self.output, binding, fields,
+                                        restored, wrap, self.receipt(run, sid), occupied,
+                                        run_id=run, **extra_kw)
+                    self._resolve_case(sid, run)
+                    counts["installed"] += 1
+                except Exception as exc:  # noqa: BLE001 - Isolate third-party bundle failures per episode.
+                    counts["failed"] += 1
+                    errors[sid] = {"reason": str(exc), "mtime": path.stat().st_mtime_ns if path.exists() else 0}
+                    print(sid, exc)
+        record["errors"] = errors
+        if counts["installed"] + counts["already installed"] + counts["superseded"] == len(record["bindings"]):
+            record.update(active=False, phase="completed")
+        else:
+            record.update(active=True, phase="sent")
+        self.persist(record)
+        self.installed, self.empty = _scan_redirected_resources(self.resources, family=self.family)
+        # Release completed and durably isolated slots just as a fresh scan would.
+        for sid in record["bindings"].keys() & self.busy.keys():
+            if self.busy[sid] in _RECEIPT_ALERTS:
+                continue
+            if sid in self.installed or (errors.get(sid, {}).get("isolated")
+                                         and not _dispatch._reserved_elsewhere(self, run, sid)):
+                self.busy.pop(sid)
+        _dispatch.sync_collected_episodes(self, run)
+        self.handoff(run, present=False)
+        summary = [f"{k} {counts[k]}" for k in
+                   ("installed", "already installed", "queued", "held", "isolated", "failed")]
+        if counts["superseded"]:
+            summary.append(f"superseded {counts['superseded']}")
+        summary.append(f"review flags {sum(flags_by_id.values())}")
+        if self.family is ADV:
+            summary.append("Wrap: ON" if self.wrap else "Wrap: OFF")
+            summary.append("Auto Insert Box: ON" if self.auto_insert_box else "Auto Insert Box: OFF")
+        print(run, " | ".join(summary))
+        if counts["isolated"]:
+            print(f"If isolations remain after recovery, run 'story.bat retry-isolated --type {self.family.name}' "
+                  "or choose Option 6.")
+        return 1 if counts["failed"] else 2 if counts["held"] or counts["isolated"] or counts["queued"] else 0
+
+    def web(self, *, write=True):
+        if not self.paths.web_repo_dir:
+            raise ValueError("set story_workflow.web_repo_dir to a dedicated GitHub checkout")
+        repo, slug = _validate_web_repo(self.paths.web_repo_dir, self.paths.web_repo,
+                                       self.protected + ((self.root, "work_dir"), (_REPO_ROOT, "Misora")),
+                                       require_clean_main=write)
+        for args in (((), ("--push",)) if write else ((),)):
+            actual = _infer_web_repo(_git(repo, "remote", "get-url", *args, "origin").strip())
+            if not actual or slug.casefold() != actual.casefold():
+                raise ValueError("web repository mismatch")
+        if not write:
+            return repo, slug
+        _sync_web_repo(repo)
+        if _git(repo, "rev-parse", "HEAD") != _git(repo, "rev-parse", "origin/main"):
+            raise ValueError("unexpected local commits")
+        return repo, slug
+

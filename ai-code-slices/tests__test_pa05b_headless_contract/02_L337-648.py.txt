@@ -1,0 +1,312 @@
+    def test_slow_drip_total_deadline_and_transport_hygiene(self):
+        started = threading.Event()
+        class SlowHandler(http.server.BaseHTTPRequestHandler):
+            def do_POST(self):
+                self.rfile.read(int(self.headers.get("Content-Length", 0)))
+                self.send_response(200); self.send_header("Content-Length", "8"); self.end_headers()
+                try:
+                    for b in b"12345678":
+                        self.wfile.write(bytes((b,))); self.wfile.flush(); started.set(); time.sleep(.22)
+                except (BrokenPipeError, ConnectionResetError, ConnectionAbortedError): pass
+            def log_message(self, *_args): pass
+        server = _Server(("127.0.0.1", 0), SlowHandler)
+        thread = threading.Thread(target=server.serve_forever, daemon=True); thread.start()
+        self.addCleanup(thread.join); self.addCleanup(server.shutdown)
+        begin = time.monotonic()
+        with self.assertRaises(TimeoutError):
+            http_transport.post_offline_raw(f"http://127.0.0.1:{server.server_port}/", b"x", timeout_sec=.6)
+        elapsed = time.monotonic() - begin
+        self.assertTrue(started.is_set())
+        self.assertLess(elapsed, 1.2, f"slow-drip exceeded bounded total budget: {elapsed:.3f}s")
+
+        fp = Mock(); handler = http_transport._RejectRedirectHandler()
+        with self.assertRaisesRegex(ValueError, "redirect"):
+            handler.http_error_302(None, fp, 302, "Found", {})
+        fp.close.assert_called_once()
+
+        cancelled = threading.Event()
+        class Response:
+            def __enter__(self): return self
+            def __exit__(self, *_): return False
+            def geturl(self): return "http://127.0.0.1/"
+            def read1(self, _n): cancelled.set(); return b"x"
+        opener = SimpleNamespace(open=Mock(return_value=Response()))
+        with patch.object(http_transport.urllib.request, "build_opener", return_value=opener):
+            with self.assertRaises(http_transport.RequestCancelledError):
+                http_transport.post_offline_raw("http://127.0.0.1/", b"x", cancel_event=cancelled)
+
+    def test_consent_is_rechecked_before_open_and_raw_adapter_urls_rejected(self):
+        opener = SimpleNamespace(open=Mock())
+        with patch.object(http_transport.urllib.request, "build_opener", return_value=opener):
+            with self.assertRaisesRegex(ValueError, "revoked"):
+                http_transport.post_offline_raw(
+                    "http://127.0.0.1/", b"x",
+                    consent_checker=lambda: (_ for _ in ()).throw(ValueError("revoked")),
+                )
+        opener.open.assert_not_called()
+        for module, url_field in ((sugoi_plugin, "local_mtl_url"), (custom_http_plugin, "custom_offline_http_url")):
+            for raw in (" http://127.0.0.1:9", "http://127.0.0.1:9 "):
+                cfg = MTLConfig(**{url_field: raw, "local_mtl_trusted": True, "custom_offline_http_trusted": True})
+                runtime = OfflinePluginRuntime(cfg, atlas_supervisor=Mock())
+                with self.subTest(adapter=module.__name__, raw=raw), self.assertRaisesRegex(ValueError, "whitespace"):
+                    module.translate("x", cfg, plugin_runtime=runtime)
+
+    def test_custom_http_error_field_scrubs_token_even_with_translation(self):
+        cfg = MTLConfig(custom_offline_http_url="http://127.0.0.1:1", custom_offline_http_trusted=True,
+                        custom_offline_http_trusted_url="http://127.0.0.1:1", custom_offline_http_token="topsecret")
+        runtime = OfflinePluginRuntime(cfg, atlas_supervisor=Mock())
+        with patch.object(custom_http_plugin, "post_offline_raw", return_value=b'{"translation":"ok","error":"bad topsecret"}'):
+            with self.assertRaises(ValueError) as caught:
+                custom_http_plugin.translate("x", cfg, plugin_runtime=runtime)
+        self.assertIn("[REDACTED]", str(caught.exception))
+        self.assertNotIn("topsecret", str(caught.exception))
+
+
+def _fake_spawner(mode="echo", pid_path=None):
+    code = r'''import json,sys,time,subprocess,os
+mode=sys.argv[1]
+child_file=sys.argv[2] if len(sys.argv)>2 else ""
+if mode=="grandchild":
+ p=subprocess.Popen([sys.executable,"-I","-B","-c","import time; time.sleep(60)"])
+ open(child_file,"w").write(str(p.pid))
+for line in sys.stdin:
+ try: q=json.loads(line)
+ except Exception: continue
+ rid=q.get("id")
+ if mode=="badversion": r={"v":99,"id":rid,"ok":True,"text":"x"}
+ elif mode=="badid": r={"v":1,"id":rid+1,"ok":True,"text":"x"}
+ elif mode=="oversize": sys.stdout.write("x"*131073+"\\n");sys.stdout.flush();break
+ elif q.get("op")=="translate": r={"v":1,"id":rid,"ok":True,"text":q.get("text","")}
+ else: r={"v":1,"id":rid,"ok":True,"engine":"fake"}
+ print(json.dumps(r),flush=True)
+'''
+    args = [mode] + ([str(pid_path)] if pid_path else [])
+    proc = subprocess.Popen([sys.executable, "-I", "-B", "-u", "-c", code, *args],
+                            stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.PIPE, bufsize=0)
+    return atlas_supervisor._WorkerHandle(generation=1, identity="fake", stdin_file=proc.stdin,
+        stdout_file=proc.stdout, stderr_file=proc.stderr, kill_fn=lambda: (proc.kill(), proc.wait(timeout=3)))
+
+
+class _ProtocolWorker:
+    """In-memory NDJSON worker for deterministic supervisor lifecycle tests."""
+    identity = atlas_supervisor.canonical_atlas_identity("p", "d")
+    def __init__(self, *, on_op=None, fail=None):
+        self.frame_queue = queue.Queue()
+        self.terminated = threading.Event()
+        self.on_op = on_op
+        self.fail = fail
+        self.application_error = fail == "application"
+        self.pending = b""
+        self.stdin_file = self
+    def write(self, data):
+        if self.fail == "write" and json.loads(data).get("op") == "translate":
+            raise BrokenPipeError("closed")
+        self.pending = data
+        return len(data)
+    def flush(self):
+        if self.fail == "flush" and json.loads(self.pending).get("op") == "translate":
+            raise OSError("flush failed")
+        request = json.loads(self.pending)
+        op = request.get("op")
+        if self.on_op is not None: self.on_op(op)
+        if op == "translate" and self.fail == "json":
+            self.frame_queue.put(("frame", b"{")); return
+        if op == "translate" and self.fail == "unicode":
+            self.frame_queue.put(("frame", b"\xff")); return
+        if op == "translate" and self.application_error:
+            response = {"v": 1, "id": request["id"], "ok": False, "error": "application failure"}
+        else:
+            response = {"v": 1, "id": request["id"], "ok": True,
+                        "text": request.get("text", ""), "engine": "fake"}
+        self.frame_queue.put(("frame", json.dumps(response).encode("utf-8")))
+    def get_stderr_tail(self): return ""
+    def terminate(self): self.terminated.set()
+
+
+class TestAtlasSupervisorAndAdapter(unittest.TestCase):
+    def test_fake_ndjson_worker_protocol_correlation_and_oversize(self):
+        sup = atlas_supervisor.AtlasSupervisor(spawner=lambda *_: _fake_spawner())
+        self.addCleanup(sup.shutdown)
+        self.assertEqual(sup.translate_span("hello", python32_path="py", dll_dir="dll"), "hello")
+        for mode, phrase in (("badversion", "protocol"), ("badid", "mismatch"), ("oversize", "128 KiB")):
+            sup.stop_worker()
+            sup._spawner = lambda *_, _m=mode: _fake_spawner(_m)
+            with self.subTest(mode=mode), self.assertRaisesRegex(ValueError, phrase):
+                sup.translate_span("x", python32_path="py", dll_dir="dll")
+
+    def test_bounded_stderr_scrubs_secrets_and_keeps_diagnostics(self):
+        import io
+        worker = atlas_supervisor._WorkerHandle(generation=1, identity="x", stdin_file=io.BytesIO(),
+            stdout_file=io.BytesIO(), stderr_file=io.BytesIO(b"diagnostic Bearer abcdefgh DeepL-Auth-Key secretkey dpapi:AAAA configured-token"), kill_fn=lambda: None)
+        worker._read_stderr_loop()
+        tail = worker.get_stderr_tail()
+        for word in ("diagnostic", "Bearer", "DeepL-Auth-Key", "[REDACTED_DPAPI]"):
+            self.assertIn(word, tail)
+        for secret in ("abcdefgh", "secretkey", "AAAA"):
+            self.assertNotIn(secret, tail)
+        self.assertIn("[REDACTED]", scrub_secrets("value configured-token", ("configured-token",)))
+
+    def test_stderr_tail_is_continuously_bounded(self):
+        import io
+        worker = atlas_supervisor._WorkerHandle(generation=1, identity="x", stdin_file=io.BytesIO(),
+            stdout_file=io.BytesIO(), stderr_file=io.BytesIO(("d" * 1000 + "\n").encode() * 80), kill_fn=lambda: None)
+        worker._read_stderr_loop()
+        self.assertLessEqual(len(worker.get_stderr_tail().encode("utf-8")), atlas_supervisor.MAX_STDERR_BYTES)
+
+    def test_reparse_component_rejected(self):
+        with tempfile.TemporaryDirectory() as d:
+            path = Path(d) / "python.exe"
+            with patch.object(atlas_supervisor, "_is_reparse_point", side_effect=lambda p: Path(p) == Path(d)):
+                with self.assertRaisesRegex(ValueError, "reparse point"):
+                    atlas_supervisor.validate_no_reparse_points(path, "test executable")
+
+    def test_tier1_queued_cancel_does_not_kill_but_tier2_kills_generation(self):
+        sup = atlas_supervisor.AtlasSupervisor(spawner=lambda *_: _fake_spawner())
+        self.addCleanup(sup.shutdown)
+        worker = Mock(); sup._worker = worker; sup._busy = True
+        cancel = threading.Event(); cancel.set()
+        with self.assertRaises(atlas_supervisor.RequestCancelledError):
+            sup.translate_span("x", python32_path="p", dll_dir="d", cancel_event=cancel)
+        worker.terminate.assert_not_called()
+        with sup._cond:
+            sup._busy = False
+            sup._cond.notify_all()
+        # A cancelled in-flight response is a tier-2 cancellation and discards the worker generation.
+        event = threading.Event()
+        blocker = threading.Event()
+        class Slow:
+            identity = atlas_supervisor.canonical_atlas_identity("p", "d")
+            def __init__(self): self.frame_queue = queue.Queue(); self.stdin_file = SimpleNamespace(write=lambda b: None, flush=lambda: None)
+            def get_stderr_tail(self): return ""
+            def terminate(self): blocker.set()
+        slow = Slow()
+        sup._spawner = lambda *_: slow
+        def cancel_later(): time.sleep(.12); event.set()
+        t = threading.Thread(target=cancel_later); t.start()
+        with self.assertRaises(atlas_supervisor.RequestCancelledError):
+            sup.translate_span("x", python32_path="p", dll_dir="d", cancel_event=event)
+        t.join(1); self.assertTrue(blocker.is_set()); self.assertIsNone(sup._worker)
+
+    def test_idle_timer_generation_guard(self):
+        sup = atlas_supervisor.AtlasSupervisor(spawner=lambda *_: _fake_spawner(), idle_timeout_sec=1)
+        self.addCleanup(sup.shutdown)
+        old = Mock(); sup._worker = old; sup._generation = 4; sup._idle_seq = 2
+        sup._on_idle_timeout(3, 2); old.terminate.assert_not_called()
+        sup._on_idle_timeout(4, 1); old.terminate.assert_not_called()
+
+    def test_idle_timeout_uses_guarded_generation_after_deadline(self):
+        sup = atlas_supervisor.AtlasSupervisor(spawner=lambda *_: _fake_spawner(), idle_timeout_sec=1)
+        self.addCleanup(sup.shutdown)
+        worker = Mock(); sup._worker = worker; sup._generation = 6; sup._idle_seq = 7
+        sup._on_idle_timeout(6, 7)
+        worker.terminate.assert_called_once()
+        self.assertIsNone(sup._worker)
+
+    def test_spawn_races_with_stop_shutdown_and_consent_revocation(self):
+        for action in ("stop", "shutdown", "revoke"):
+            with self.subTest(action=action):
+                entered = threading.Event(); release = threading.Event(); dispatched = []
+                worker = _ProtocolWorker(on_op=dispatched.append)
+                def spawner(*_args):
+                    entered.set()
+                    if not release.wait(2): raise TimeoutError("spawner barrier timeout")
+                    return worker
+                sup = atlas_supervisor.AtlasSupervisor(spawner=spawner)
+                cfg = MTLConfig(atlas_python32_path="p", atlas_dll_dir="d", atlas_trusted=True)
+                cfg.atlas_trusted_identity = canonical_atlas_identity("p", "d")
+                runtime = OfflinePluginRuntime(cfg, atlas_supervisor=sup)
+                runtime.require_consent("ATLAS V14 (32-bit Bridge)", cfg)
+                errors = []
+                def call():
+                    try:
+                        sup.translate_span("x", python32_path="p", dll_dir="d", consent_checker=lambda: runtime.require_consent("ATLAS V14 (32-bit Bridge)", cfg))
+                    except Exception as exc: errors.append(exc)
+                t = threading.Thread(target=call); t.start()
+                self.assertTrue(entered.wait(2), "spawner was not entered")
+                if action == "stop": sup.stop_worker()
+                elif action == "shutdown": sup.shutdown()
+                else:
+                    cfg.atlas_trusted = False
+                    runtime.sync_from_config(cfg)
+                release.set(); t.join(3)
+                try:
+                    self.assertFalse(t.is_alive())
+                    self.assertTrue(errors)
+                    self.assertIsNone(sup._worker)
+                    self.assertTrue(worker.terminated.is_set())
+                    self.assertNotIn("translate", dispatched)
+                finally:
+                    release.set(); sup.shutdown()
+
+    def test_atlas_revocation_after_hello_prevents_translate_dispatch(self):
+        revoked = threading.Event(); dispatched = []
+        worker = _ProtocolWorker(on_op=lambda op: (dispatched.append(op), revoked.set() if op == "hello" else None))
+        sup = atlas_supervisor.AtlasSupervisor(spawner=lambda *_: worker)
+        def check():
+            if revoked.is_set(): raise ValueError("consent revoked")
+        with self.assertRaisesRegex(ValueError, "consent revoked"):
+            sup.translate_span("x", python32_path="p", dll_dir="d", consent_checker=check)
+        self.assertEqual(dispatched, ["hello"])
+        self.assertIsNone(sup._worker)
+        self.assertTrue(worker.terminated.is_set())
+        sup.shutdown()
+
+    def test_pipe_and_corrupt_stdout_fail_closed_and_next_call_respawns(self):
+        for failure in ("write", "flush", "json", "unicode"):
+            with self.subTest(failure=failure):
+                first = _ProtocolWorker(fail=failure); second = _ProtocolWorker()
+                workers = iter((first, second))
+                sup = atlas_supervisor.AtlasSupervisor(spawner=lambda *_: next(workers))
+                with self.assertRaises((BrokenPipeError, OSError, json.JSONDecodeError, UnicodeDecodeError)):
+                    sup.translate_span("x", python32_path="p", dll_dir="d")
+                self.assertIsNone(sup._worker)
+                self.assertTrue(first.terminated.is_set())
+                self.assertEqual(sup.translate_span("y", python32_path="p", dll_dir="d"), "y")
+                self.assertIs(sup._worker, second)
+                sup.shutdown()
+
+    def test_application_error_and_oversize_request_keep_warm_worker(self):
+        worker = _ProtocolWorker(fail="application")
+        sup = atlas_supervisor.AtlasSupervisor(spawner=lambda *_: worker)
+        with self.assertRaises(atlas_supervisor._AtlasApplicationError):
+            sup.translate_span("x", python32_path="p", dll_dir="d")
+        self.assertIs(sup._worker, worker)
+        self.assertFalse(worker.terminated.is_set())
+        worker.application_error = False
+        with self.assertRaisesRegex(atlas_supervisor._AtlasApplicationError, "64 KiB"):
+            sup.translate_span("x" * (65 * 1024), python32_path="p", dll_dir="d")
+        self.assertIs(sup._worker, worker)
+        self.assertFalse(worker.terminated.is_set())
+        sup.shutdown()
+
+    @unittest.skipUnless(sys.platform == "win32", "Windows process polling")
+    def test_process_wait_outcomes(self):
+        from core.win32_process import _poll_process_exit
+
+        kernel = Mock()
+        kernel.WaitForSingleObject.side_effect = [0x102, 0xFFFFFFFF, 0]
+        self.assertEqual(_poll_process_exit(kernel, 1), (False, None))
+        with self.assertRaises(OSError):
+            _poll_process_exit(kernel, 1)
+        kernel.GetExitCodeProcess.assert_not_called()
+        self.assertEqual(_poll_process_exit(kernel, 1), (True, 0))
+
+    def test_cli_primary_failure_survives_cleanup_error(self):
+        from io import BytesIO
+        from core.mtl_plugins import custom_cli_plugin as cli
+
+        control = SimpleNamespace(kill=Mock(side_effect=TimeoutError("cleanup")))
+        pipes = (BytesIO(), BytesIO(), BytesIO(), control)
+        with patch.object(cli, "_spawn", return_value=pipes):
+            with self.assertRaisesRegex(ValueError, "original"):
+                cli._exchange("unused", [], b"x", 1, Mock(side_effect=[None, ValueError("original")]))
+        control.kill.assert_called_once()
+
+    def test_invalid_service_seconds(self):
+        for bad in (float("nan"), float("inf"), 10 ** 500):
+            cfg = MTLConfig.from_dict({"timeout_sec": bad, "rate_limit_delay": bad})
+            self.assertEqual(cfg.timeout_sec, MTLConfig().timeout_sec)
+            self.assertEqual(cfg.rate_limit_delay, MTLConfig().rate_limit_delay)
+            with self.assertRaises(ValueError):
+                atlas_supervisor.AtlasSupervisor(idle_timeout_sec=bad)
+

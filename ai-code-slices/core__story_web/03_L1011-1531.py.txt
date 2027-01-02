@@ -1,0 +1,521 @@
+def _publish_packets(lib, record, packets, *, remote_url_override: str | None = None):
+    """Publish verified private packets via local Git, Managed Bare Git (default), or inline-tree API."""
+    run = record["run"]
+    transport, slug_hint = _select_transport(lib, record)
+    board = None
+    repo = None
+    if transport == "local_git":
+        repo, slug = lib.web()
+    elif transport == "managed_git":
+        slug = slug_hint
+    else:
+        board = GitHubBoard(slug_hint)
+        slug = board.slug
+
+    if (record.get("web_publish_state") == "publishing"
+            and record["web_slug"].casefold() != slug.casefold()):
+        raise ValueError("Web board changed after reservation")
+
+    # Reuse existing exchange prefix when resuming a partial API/Git publish.
+    existing_base = record.get("exchange")
+    if existing_base and re.fullmatch(rf"{_WEB_PREFIX}/{run}/[a-f0-9]{{10}}", existing_base):
+        base = existing_base
+    else:
+        base = f"{_WEB_PREFIX}/{run}/{secrets.token_hex(5)}"
+    if repo is not None and checked(repo / base).exists():
+        raise ValueError("web destination exists")
+
+    url = f"https://github.com/{slug}"
+    published = dict(record, exchange=base, web_slug=slug, web_transport=transport)
+    if record.get("segments"):
+        targets = {wid: dict(meta) for wid, meta in record["segments"].items()}
+        published["segments"] = targets
+    elif record.get("batches"):
+        targets = {bid: dict(meta) for bid, meta in record["batches"].items()}
+        published["batches"] = targets
+        if record["via"] == "web":
+            published["destination"] = f"{url}/tree/main/{base}"
+    else:
+        targets = {None: published}
+
+    shard_map = _plan_web_shards(targets, packets)
+    existing_shards = dict(record.get("web_shards") or {})
+    shared_rules = render_agents_md(run, lib.family, via="web").encode("utf-8")
+
+    expected: set[str] = {f"{base}/WORKER_RULES.md"}
+    shard_files: dict[str, dict[str, bytes]] = {}
+    shard_units: dict[str, list[str]] = {}
+
+    with tempfile.TemporaryDirectory(dir=lib.root) as temp:
+        stage = Path(temp) / "web"
+        if transport in ("local_git", "managed_git"):
+            write_bytes_atomic(checked(stage / base / "WORKER_RULES.md"), shared_rules, overwrite=False)
+
+        for key, meta in targets.items():
+            ids = [sid for sid in meta["ids"] if sid in packets] if key else list(packets)
+            if not ids:
+                continue
+            batch = {record["bindings"][sid]["file"]: packets[sid] for sid in ids}
+            # Omit redundant per-segment AGENTS.md and PROMPT.txt on GitHub (1 shared WORKER_RULES.md at root).
+            files, _ = _job_files(run, lib.family, "web", key, batch, {}, [], include_agents_md=False)
+            shard = shard_map.get(key)
+            shard_key = shard or "s00"
+            prefix = f"{base}/{shard}/{key}" if (key and shard) else (f"{base}/{key}" if key else base)
+            branch = f"misora/{run}/{key or 'b01'}"
+            prompt = _batch_prompts(
+                run, lib.family,
+                zip_path=meta.get("zip"),
+                web_slug=slug, web_prefix=prefix, web_branch=branch,
+                segment_id=key if record.get("segments") else None,
+                rules_path=f"{base}/WORKER_RULES.md",
+            )["web"]
+            if transport == "api":
+                s_map = shard_files.setdefault(shard_key, {})
+                for name, raw in files.items():
+                    s_map[f"{prefix}/{name}"] = raw
+                shard_units.setdefault(shard_key, []).append(key or "b01")
+            else:
+                for name, raw in files.items():
+                    write_bytes_atomic(checked(stage / prefix / name), raw, overwrite=False)
+            expected.update(f"{prefix}/{name}" for name in files)
+            meta.update(web_prefix=prefix, web_branch=branch, web_url=f"{url}/tree/main/{prefix}")
+            if shard:
+                meta["web_shard"] = shard
+            if not key:
+                meta.update(destination=meta["web_url"], prompt=prompt)
+            elif ids != meta["ids"]:
+                meta["web_ids"] = ids
+
+        if len(expected) <= 1 or len(worker.encode(published)) > worker.LIMIT:
+            raise ValueError("empty or oversized Web dispatch")
+
+        if transport == "managed_git":
+            cache_dir = _managed_cache_dir(lib.state, slug)
+            pub_sha = _publish_managed_git(
+                cache_dir, slug, stage, base, expected, run,
+                remote_url=remote_url_override,
+            )
+            published["web_pub_sha"] = pub_sha
+            published["web_publish_state"] = "published"
+            if shard_map:
+                published["web_shards"] = {
+                    s: {"pub_sha": pub_sha} for s in sorted(set(shard_map.values()))
+                }
+        elif transport == "local_git":
+            pub_sha = _publish_web(repo, stage, base, expected, run)
+            published["web_pub_sha"] = pub_sha
+            published["web_publish_state"] = "published"
+        else:
+            # Resumable per-shard inline-tree API publish (fallback when git CLI unavailable).
+            assert board is not None
+            shards_state = dict(existing_shards)
+            shard_keys = sorted(shard_files.keys())
+            if shard_keys:
+                shard_files[shard_keys[0]][f"{base}/WORKER_RULES.md"] = shared_rules
+            published["web_shards"] = shards_state
+            published["web_publish_state"] = "partial"
+            lib.persist(published)
+            last_sha = record.get("web_pub_sha")
+            for idx, skey in enumerate(shard_keys, 1):
+                if isinstance(shards_state.get(skey), dict) and shards_state[skey].get("pub_sha"):
+                    last_sha = shards_state[skey]["pub_sha"]
+                    continue
+                s_files = shard_files[skey]
+                label = (
+                    f"GitHub API publishing {skey} ({idx}/{len(shard_keys)} · {len(s_files):,} files)"
+                    if len(shard_keys) > 1 else f"GitHub API publishing {len(s_files):,} files ({run})"
+                )
+                with _progress.ProgressBar(len(s_files), label) as bar:
+                    last_sha = board.publish_files(
+                        s_files,
+                        message=f"Translate story {run}" + (f" ({skey})" if len(shard_keys) > 1 else ""),
+                        on_progress=lambda done, _tot: bar.update(done),
+                    )
+                shards_state[skey] = {"pub_sha": last_sha, "units": shard_units.get(skey, [])}
+                published["web_shards"] = shards_state
+                published["web_pub_sha"] = last_sha
+                lib.persist(published)
+            published["web_publish_state"] = "published"
+
+    return published
+
+
+def publish_web(lib, run):
+    record = lib.current(run)
+    if (record.get("via") != "hybrid" or not record.get("active")
+            or not (record.get("segments") or record.get("batches"))
+            or record.get("web_publish_state") == "published"):
+        raise ValueError("select an active Hybrid run that is not yet fully published to GitHub")
+    lib.prepare(run)
+    packets = {}
+    for row in lib.episodes(run):
+        if not row["batch"] or row["status"] != "Pending":
+            continue
+        sid = row["id"]
+        binding = record["bindings"][sid]
+        packet = worker.encode(worker.read(checked(lib.jobs / run / f"{sid}.packet")))
+        if (worker.digest(packet) != binding["packet"] or lib.manifest.get(sid) != record["manifest"][sid]
+                or worker.digest(lib.source(sid).read_bytes()) != binding["sha"]):
+            raise ValueError(f"{run}/{sid}: packet or source changed")
+        packets[sid] = packet
+    if packets:
+        lib.persist(lib._publish_packets(record, packets))
+    else:
+        print("No pending Hybrid episodes to publish.")
+    lib.handoff(run)
+    return 0
+
+
+def _collect_git_results(repo, run, prefix, allowed, folders, by_unit, names, *, blocked=None, auth_args=None):
+    main, workers, refs = _fetch_web_refs(repo, run, auth_args=auth_args)
+    legacy = _web_entries(repo, refs[main], prefix, allowed)
+    total_candidates = sum(len(v) for v in by_unit.values())
+    with _progress.ProgressBar(total_candidates, f"Reading Web results ({run})") as bar:
+        for unit, (folder, _) in folders.items():
+            branch = workers + (unit or "b01")
+            remote = {}
+            if branch in refs:
+                remote = _web_entries(repo, refs[branch], folder + "/results", allowed)
+            preferred = None
+            for name in by_unit[unit]:
+                bar.advance(1, detail=name)
+                if name not in legacy and name not in remote:
+                    continue
+                failures = []
+                try:
+                    new = _web_blob(repo, remote.get(name, ()))
+                except (OSError, ValueError) as exc:
+                    new = None
+                    failures.append(str(exc))
+                try:
+                    old = _web_blob(repo, legacy.get(name, ()))
+                except (OSError, ValueError) as exc:
+                    old = None
+                    failures.append(str(exc))
+                try:
+                    if new is None and old is None:
+                        raise ValueError(" | ".join(failures) or "missing web result")
+                    source = branch if new is not None else main
+                    if old is not None and new is not None and not _same_reply(old, new):
+                        if preferred is None:
+                            preferred = _web_preference(repo, refs[main], refs[branch])
+                        source = branch if preferred == refs[branch] else main
+                except (OSError, ValueError) as exc:
+                    print(name, "web hold", exc)
+                    if blocked is not None:
+                        blocked[names[name]] = str(exc)
+                    continue
+                yield name, new if source == branch else old, source
+
+
+def _web_results(lib, run, names, *, blocked=None, remote_url_override: str | None = None):
+    record = lib.current(run)
+    prefix = record["exchange"]
+    if not RUN.fullmatch(run) or not re.fullmatch(rf"{_WEB_PREFIX}/{run}/[a-f0-9]{{10}}", prefix):
+        raise ValueError("invalid web dispatch for run")
+    folders = {}
+    if record.get("segments"):
+        for wid, meta in record["segments"].items():
+            if not meta.get("web_prefix"):
+                continue
+            shard = meta.get("web_shard")
+            expected_prefix = f"{prefix}/{shard}/{wid}" if shard else f"{prefix}/{wid}"
+            if meta["web_prefix"] != expected_prefix:
+                raise ValueError("web segment prefix mismatch")
+            folders[wid] = (meta["web_prefix"], set(meta.get("web_ids", meta["ids"])))
+        key_field = "segment"
+    elif record.get("batches"):
+        for bid, meta in record["batches"].items():
+            if not meta.get("web_prefix"):
+                continue
+            shard = meta.get("web_shard")
+            expected_prefix = f"{prefix}/{shard}/{bid}" if shard else f"{prefix}/{bid}"
+            if meta["web_prefix"] != expected_prefix:
+                raise ValueError("web batch prefix mismatch")
+            folders[bid] = (meta["web_prefix"], set(meta.get("web_ids", meta["ids"])))
+        key_field = "batch"
+    else:
+        folders[None] = (prefix, set(names.values()))
+        key_field = None
+    allowed = set()
+    by_unit = {unit: [] for unit in folders}
+    for name, sid in names.items():
+        unit = record["bindings"][sid].get(key_field) if key_field else None
+        if unit in folders and sid in folders[unit][1]:
+            allowed.add((folders[unit][0] + "/results", name))
+            by_unit[unit].append(name)
+
+    transport, slug_hint = _select_transport(lib, record)
+    if transport == "local_git":
+        repo, slug = lib.web(write=False)
+        if record.get("web_slug", slug).casefold() != slug.casefold():
+            raise ValueError("web repository changed since dispatch")
+        yield from _collect_git_results(repo, run, prefix, allowed, folders, by_unit, names, blocked=blocked)
+        return
+
+    if transport == "managed_git":
+        slug = slug_hint
+        if record.get("web_slug", slug).casefold() != slug.casefold():
+            raise ValueError("web repository changed since dispatch")
+        cache_dir = _managed_cache_dir(lib.state, slug)
+        _ensure_managed_bare_repo(cache_dir, remote_url_override or _managed_remote_url(slug))
+        yield from _collect_git_results(
+            cache_dir, run, prefix, allowed, folders, by_unit, names,
+            blocked=blocked, auth_args=_git_extra_auth_args(),
+        )
+        return
+
+    # API fallback (when git CLI is absent): subtree walk + bounded parallel blob reads.
+    slug = slug_hint
+    if record.get("web_slug", slug).casefold() != slug.casefold():
+        raise ValueError("web repository changed since dispatch")
+    board = GitHubBoard(slug)
+    main_sha = board.head_sha("main")
+    main_blobs = board.list_tree_blobs(main_sha, prefix)
+    branch_refs = board.worker_branch_refs(run)
+    hit_jobs = []
+    for unit, (folder, _) in folders.items():
+        br_key = unit or "b01"
+        br_blobs = (board.list_tree_blobs(branch_refs[br_key], folder + "/results")
+                    if br_key in branch_refs else {})
+        for name in by_unit[unit]:
+            res_dir = folder + "/results"
+            stem = name[:-5] if name.endswith(".json") else name
+            cand_paths = (f"{res_dir}/{stem}.txt", f"{res_dir}/{stem}.json")
+            for bmap, src in ((br_blobs, f"misora/{run}/{br_key}"), (main_blobs, "main")):
+                hits = [(p, bmap[p]) for p in cand_paths if p in bmap]
+                if hits:
+                    hit_jobs.append((name, hits, src))
+
+    def _fetch_one(job):
+        name, found, source = job
+        try:
+            data = None
+            for _p, (bsha, bsize) in found:
+                raw = board.read_blob(bsha, bsize)
+                if data is None:
+                    worker.decode_episode_reply(raw)
+                    data = raw
+                elif not _same_reply(data, raw):
+                    raise ValueError("conflicting .txt and .json replies")
+            return name, data, source, None
+        except (OSError, ValueError) as exc:
+            return name, None, source, str(exc)
+
+    with _progress.ProgressBar(len(hit_jobs), f"Reading GitHub API results ({run})") as bar:
+        if len(hit_jobs) <= 1:
+            fetched = [_fetch_one(j) for j in hit_jobs]
+            if hit_jobs:
+                bar.advance(len(hit_jobs))
+        else:
+            with ThreadPoolExecutor(max_workers=min(6, len(hit_jobs)), thread_name_prefix="misora-api-read") as pool:
+                fetched = []
+                for res in pool.map(_fetch_one, hit_jobs):
+                    bar.advance(1, detail=res[0])
+                    fetched.append(res)
+    results = {}
+    comparisons = {}
+    for name, data, source, err in fetched:
+        results.setdefault(name, {})[source] = (data, err)
+    for name, hits in results.items():
+        try:
+            valid = {src: raw for src, (raw, err) in hits.items() if err is None}
+            if not valid:
+                raise ValueError(" | ".join(err for _, err in hits.values()))
+            source = next(iter(valid))
+            if len(valid) == 2 and not _same_reply(valid[source], valid["main"]):
+                branch = branch_refs[source.rsplit("/", 1)[1]]
+                if branch not in comparisons:
+                    try:
+                        comparison = board.request(f"/compare/{main_sha}...{branch}")
+                    except (OSError, ValueError):
+                        comparison = None
+                    comparisons[branch] = comparison.get("status") if isinstance(comparison, dict) else None
+                status = comparisons[branch]
+                if status in ("behind", "identical"):
+                    source = "main"
+                elif status != "ahead":
+                    raise ValueError("conflicting web results: unknown or diverged ancestry")
+            yield name, valid[source], source
+        except (OSError, ValueError) as exc:
+            print(name, "web hold", exc)
+            if blocked is not None:
+                blocked[names[name]] = str(exc)
+
+
+def _git_run_trees(cache_dir: Path, base: str) -> dict[str, str]:
+    rows = _git_process(cache_dir, "ls-tree", "-d", base, f"{_WEB_PREFIX}/").stdout
+    trees = {}
+    for line in rows.decode("utf-8").splitlines():
+        meta, path = line.split("\t", 1)
+        name = path.removeprefix(f"{_WEB_PREFIX}/")
+        if RUN.fullmatch(name):
+            trees[name] = meta.split()[2]
+    return trees
+
+
+def list_remote_misora_runs(slug: str | None, *, state_dir: Path | None = None,
+                            remote_url: str | None = None) -> tuple[str, ...]:
+    _, trees = inspect_remote_misora_runs(slug, state_dir=state_dir, remote_url=remote_url)
+    return tuple(sorted(trees))
+
+
+def inspect_remote_misora_runs(slug: str | None, *, state_dir: Path | None = None,
+                               remote_url: str | None = None) -> tuple[str | None, dict[str, str]]:
+    """List RUN-formatted folders under ``Misora/`` on ``origin/main`` (read-only)."""
+    if not slug or not _WEB_REPO_SLUG.fullmatch(slug.strip()):
+        return None, {}
+    slug = slug.strip()
+    if has_git_cli():
+        url = remote_url or _managed_remote_url(slug)
+        auth_args = _git_extra_auth_args()
+        tmp_ctx = tempfile.TemporaryDirectory(prefix="misora_remote_list_") if state_dir is None else None
+        try:
+            cache_dir = (
+                Path(tmp_ctx.name) / "repo.git"
+                if tmp_ctx is not None
+                else _managed_cache_dir(state_dir, slug)
+            )
+            _ensure_managed_bare_repo(cache_dir, url)
+            fetch_proc = _git_process(
+                cache_dir, *auth_args, "fetch", "--no-tags", "--depth=1",
+                "origin", "+refs/heads/main:refs/remotes/origin/main",
+                timeout=60, allowed=(0, 1, 128),
+            )
+            if fetch_proc.returncode != 0:
+                detail = _redact_auth((fetch_proc.stderr or fetch_proc.stdout).decode("utf-8", "replace").strip())
+                if "couldn't find remote ref" in detail.lower():
+                    return None, {}
+                raise ValueError(f"git fetch failed for {slug}: {detail}")
+            head = _git_process(cache_dir, "rev-parse", "--verify", "refs/remotes/origin/main").stdout.decode().strip()
+            return head, _git_run_trees(cache_dir, head)
+        finally:
+            if tmp_ctx is not None:
+                tmp_ctx.cleanup()
+    board = GitHubBoard(slug)
+    head = board.head_sha()
+    return head, board.misora_run_trees(head)
+
+
+def prune_remote_misora_runs(
+    slug: str | None,
+    *,
+    runs: tuple[str, ...] | None = None,
+    all_runs: bool = False,
+    expected_head_sha: str | None = None,
+    state_dir: Path | None = None,
+    remote_url: str | None = None,
+) -> tuple[str | None, tuple[str, ...]]:
+    """Atomically delete validated ``Misora/<run_id>/`` folders from ``origin/main``.
+
+    Fail-closed guard: only paths strictly under ``Misora/<RUN_ID>/`` may ever be deleted.
+    """
+    if not slug or not _WEB_REPO_SLUG.fullmatch(slug.strip()):
+        return None, ()
+    slug = slug.strip()
+    requested = tuple(sorted({r for r in (runs or ()) if RUN.fullmatch(r)}))
+    if not all_runs and not requested:
+        return None, ()
+    if not has_git_cli():
+        board = GitHubBoard(slug)
+        targets = board.list_misora_runs() if all_runs else requested
+        if not targets:
+            return None, ()
+        msg = "Reset Story remote runs: " + (", ".join(targets[:4]) + ("..." if len(targets) > 4 else ""))
+        return board.delete_misora_runs(targets, message=msg, expected_head_sha=expected_head_sha)
+
+    url = remote_url or _managed_remote_url(slug)
+    auth_args = _git_extra_auth_args()
+    last_err = ""
+    tmp_ctx = tempfile.TemporaryDirectory(prefix="misora_remote_prune_")
+    try:
+        tmp_root = Path(tmp_ctx.name)
+        cache_dir = (
+            tmp_root / "repo.git"
+            if state_dir is None
+            else _managed_cache_dir(state_dir, slug)
+        )
+        _ensure_managed_bare_repo(cache_dir, url)
+        for attempt in range(1, 4):
+            fetch_proc = _git_process(
+                cache_dir, *auth_args, "fetch", "--no-tags", "--depth=1",
+                "origin", "+refs/heads/main:refs/remotes/origin/main",
+                timeout=90, allowed=(0, 1, 128),
+            )
+            if fetch_proc.returncode != 0:
+                detail = _redact_auth((fetch_proc.stderr or fetch_proc.stdout).decode("utf-8", "replace").strip())
+                if expected_head_sha is None and "couldn't find remote ref" in detail.lower():
+                    return None, ()
+                raise ValueError(f"git fetch failed for {slug}: {detail}")
+            rev = _git_process(cache_dir, "rev-parse", "--verify", "refs/remotes/origin/main",
+                               timeout=15, allowed=(0, 128))
+            if rev.returncode != 0:
+                raise ValueError("Cannot resolve remote main")
+            base = rev.stdout.decode("utf-8", "replace").strip()
+            if expected_head_sha is not None and base != expected_head_sha:
+                raise ValueError("Remote main changed. Preview again.")
+            existing = set(_git_run_trees(cache_dir, base))
+            if expected_head_sha is not None and not existing.issuperset(requested):
+                raise ValueError("Remote run selection changed")
+            targets = tuple(sorted(existing if all_runs else (existing & set(requested))))
+            if not targets:
+                return None, ()
+
+            index_file = tmp_root / f"index.{attempt}"
+            if index_file.exists():
+                index_file.unlink(missing_ok=True)
+            _git_process(cache_dir, "read-tree", base, index=index_file, timeout=60)
+            for run_id in targets:
+                _git_process(
+                    cache_dir, "rm", "--cached", "-r", "--ignore-unmatch", "--",
+                    f"{_WEB_PREFIX}/{run_id}", index=index_file, timeout=60,
+                )
+
+            # Fail-closed verification: ONLY deletions strictly under Misora/<target>/ allowed.
+            non_del = _git_process(
+                cache_dir, "diff", "--cached", "--name-only", "--diff-filter=AMCR", base,
+                index=index_file, timeout=60,
+            ).stdout.decode("utf-8", "replace").splitlines()
+            if non_del:
+                raise ValueError("Refusing remote prune: unexpected non-deletion changes staged")
+            deleted = _git_process(
+                cache_dir, "diff", "--cached", "--name-only", "--diff-filter=D", base,
+                index=index_file, timeout=60,
+            ).stdout.decode("utf-8", "replace").splitlines()
+            if not deleted:
+                return None, ()
+            allowed_prefixes = tuple(f"{_WEB_PREFIX}/{run_id}/" for run_id in targets)
+            for rel in deleted:
+                if not rel.startswith(allowed_prefixes):
+                    raise ValueError(f"Refusing remote prune outside Misora/<run>: {rel}")
+
+            tree_sha = _git_process(
+                cache_dir, "write-tree", index=index_file, timeout=60,
+            ).stdout.decode("utf-8", "replace").strip()
+            msg = "Reset Story remote runs: " + (", ".join(targets[:4]) + ("..." if len(targets) > 4 else ""))
+            commit = _git_process(
+                cache_dir,
+                "-c", "user.name=Misora Story",
+                "-c", "user.email=misora-story@local.invalid",
+                "commit-tree", tree_sha, "-p", base, "-m", msg,
+                index=index_file, timeout=60,
+            ).stdout.decode("utf-8", "replace").strip()
+
+            push_res = _git_push_with_progress(
+                cache_dir,
+                f"{commit}:refs/heads/main",
+                label=f"Cleaning {len(targets)} old run(s) on GitHub ({slug})",
+                extra_args=auth_args,
+                timeout=180, expected_head_sha=base,
+            )
+            if push_res.returncode == 0:
+                return commit, targets
+            detail = _redact_auth((push_res.stderr or push_res.stdout).decode("utf-8", "replace").strip())
+            last_err = detail or f"exit code {push_res.returncode}"
+            if any(tok in last_err.lower() for tok in ("non-fast-forward", "fetch first", "[rejected]", "cannot lock ref")):
+                if expected_head_sha is None and attempt < 3:
+                    continue
+            raise ValueError(f"git push failed for {slug}: {last_err}")
+        raise ValueError(f"git push failed after 3 attempts due to concurrent main updates: {last_err}")
+    finally:
+        tmp_ctx.cleanup()

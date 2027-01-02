@@ -1,0 +1,435 @@
+"""Pure-Python/headless tests for PA-01 adaptive presentation helpers."""
+from __future__ import annotations
+
+import unittest
+from types import SimpleNamespace
+
+from ui.pa01_layout import (
+    BOX0_SUMMARY_MAX_DIGITS,
+    BOX0_SUMMARY_MAX_LINES,
+    PA01_COMPACT_TOOLBAR_WIDTH,
+    PA01_NARROW_WIDTH,
+    apply_pa01_adaptive_controls,
+    apply_pa01_responsive_panels,
+    box_action_state,
+    cancel_drawer_restore,
+    collapse_left_panel_if_narrow,
+    delete_artificial_action_state,
+    drawer_pin_icon,
+    format_box_counter_text,
+    get_pa01_box_cluster_palette,
+    get_pa01_select_state,
+    is_pa01_narrow_mode,
+    measure_box0_summary_metrics,
+    select_active_editor_text,
+    set_tooltip_text,
+    sync_pa01_box_select_toggle,
+    sync_pa01_footer_labels,
+    sync_pa01_nav_capsule,
+    sync_pa01_preview_button,
+    sync_pa01_view_segments,
+    sync_box_actions,
+    sync_right_rail_visibility,
+    sync_select_box_placement,
+    toggle_pa01_box_selection,
+    update_voice_cue_badge,
+)
+from ui.theme_utils import THEME_PRESETS, wcag_contrast_ratio
+
+
+class FakeWidget:
+    def __init__(self, *, manager: str = "", text: str = "", image: str = "", klass: str = "Button"):
+        self.manager = manager
+        self.options = {"text": text, "image": image}
+        self.options.update({"state": "normal", "cursor": "arrow"})
+        self.klass = klass
+        self.pack_calls = []
+        self.config_calls = []
+        self.grid_configures = {}
+
+    def winfo_exists(self):
+        return True
+
+    def winfo_manager(self):
+        return self.manager
+
+    def winfo_class(self):
+        return self.klass
+
+    def cget(self, name):
+        return self.options.get(name, "")
+
+    def configure(self, **kwargs):
+        self.options.update(kwargs)
+        self.config_calls.append(kwargs)
+
+    config = configure
+
+    def pack(self, **kwargs):
+        self.manager = "pack"
+        self.pack_calls.append(kwargs)
+
+    def pack_forget(self):
+        self.manager = ""
+
+    def grid_columnconfigure(self, index, **kwargs):
+        self.grid_configures[index] = kwargs
+
+
+class FakeCanvas(FakeWidget):
+    def __init__(self):
+        super().__init__(klass="Canvas")
+        self.item_configures = []
+
+    def itemconfigure(self, item_id, **kwargs):
+        self.item_configures.append((item_id, kwargs))
+
+
+class FakeMenu:
+    def __init__(self, entries):
+        self.entries = dict(entries)
+        self.configure_calls = []
+
+    def entrycget(self, index, option):
+        return self.entries[index][option]
+
+    def entryconfigure(self, index, **kwargs):
+        self.entries[index].update(kwargs)
+        self.configure_calls.append((index, kwargs))
+
+
+class FakeTooltip:
+    def __init__(self, text):
+        self.text = text
+        self.calls = []
+
+    def set_text(self, text):
+        self.text = text
+        self.calls.append(text)
+
+
+class TestPA01LayoutHelpers(unittest.TestCase):
+    def test_delete_artificial_action_state_and_sync_box_actions(self):
+        from core.continuation_box import insert_continuation_box
+        from core.story_ast import Record, StoryDocument
+
+        doc = StoryDocument([
+            Record(cmd_id=6, cmd_name="print", args=["A", "original"]),
+            Record(cmd_id=10, cmd_name="touch", args=[]),
+            Record(cmd_id=6, cmd_name="print", args=["B", "second"]),
+        ])
+        insert_continuation_box(doc, 0)
+        insert_continuation_box(doc, 2)
+        app = SimpleNamespace(current_doc=doc, current_box_idx=1, is_box0_active=False, _selected_boxes=set())
+        self.assertEqual(delete_artificial_action_state(app), (None, True, True))
+        app._locked_boxes = {1}
+        self.assertFalse(delete_artificial_action_state(app)[2])
+        app._selected_boxes = {0, 1, 2, 3}
+        app.is_box_locked = lambda i: i == 1
+        self.assertEqual(delete_artificial_action_state(app), (None, True, True))
+        button = FakeWidget(text="Delete Box")
+        badge = FakeWidget()
+        app.btn_delete_artificial_box = button
+        app.lbl_inserted_badge = badge
+        app.btn_box_insert = FakeWidget()
+        sync_box_actions(app)
+        self.assertEqual(button.cget("text"), "Delete Selected (1)")
+        app._selected_boxes = {0, 2}
+        self.assertFalse(delete_artificial_action_state(app)[2])
+        sync_box_actions(app)
+        self.assertEqual(button.winfo_manager(), "")
+
+    def test_empirical_tier_matrix_palette_and_tolerance_wrap(self):
+        from core.ruler_tiers import compute_dialogue_tier, get_tier_palette
+        from core.word_wrap import wrap_text
+        from ui.theme_utils import wcag_contrast_ratio
+
+        widths = {54: 540, 59: 590, 66: 660, 74: 740}
+        cases = ((540, 3, 1), (590, 3, 2), (600, 3, 3), (700, 3, 4), (741, 3, 5), (1, 4, 3), (1, 5, 5))
+        for px, lines, expected in cases:
+            self.assertEqual(compute_dialogue_tier(px, lines, widths).tier, expected)
+        for light in (True, False):
+            palette = get_tier_palette(light)
+            for tier in range(2, 6):
+                self.assertGreaterEqual(wcag_contrast_ratio(palette[tier]["hl_fg"], palette[tier]["hl_bg"]), 4.5)
+        measure = lambda text: len(text) * 10
+        text = "x" * 56
+        self.assertFalse(wrap_text(text, measure, safe_width=540, tolerance_max_width_px=590).changed)
+        self.assertTrue(wrap_text(text, measure, safe_width=540, tolerance_max_width_px=590).still_overflows_width)
+        self.assertTrue(wrap_text("x" * 61, measure, safe_width=540, tolerance_max_width_px=590).changed)
+
+    def test_box_action_state_covers_document_and_selection_reasons(self):
+        app = SimpleNamespace()
+        self.assertEqual(box_action_state(app), ("Open a story file first", False))
+
+        app.subtitle_session = True
+        self.assertEqual(box_action_state(app), ("Unavailable in Movie Subtitle mode", False))
+        app.subtitle_session = False
+
+        app.current_doc = SimpleNamespace(boxes=[], supports_structural_edits=True)
+        app.current_box_idx = 0
+        app.is_box0_active = False
+        self.assertEqual(box_action_state(app), ("This story has no dialogue box to continue", True))
+
+        app.current_doc = SimpleNamespace(boxes=[object(), object()], supports_structural_edits=True)
+        app.is_box0_active = True
+        self.assertEqual(box_action_state(app), ("Select a dialogue box after Meta (Dialogue Box #0)", True))
+
+        app.is_box0_active = False
+        app.current_box_idx = 9
+        self.assertEqual(box_action_state(app), ("Select a dialogue box to continue", False))
+        app.current_box_idx = 0
+        self.assertEqual(box_action_state(app), (None, True))
+
+        app.current_doc = SimpleNamespace(
+            boxes=[object()], supports_structural_edits=False, doc_kind="lipsync_others",
+        )
+        self.assertEqual(box_action_state(app), ("Unavailable for LipSyncOthers bundles", True))
+
+    def test_box_action_sync_updates_live_controls_independently_and_idempotently(self):
+        button = FakeWidget()
+        button.options["state"] = "disabled"
+        tooltip = FakeTooltip("old tip")
+        button._tooltip = tooltip
+        menu = FakeMenu({4: {"state": "disabled"}, 5: {"state": "disabled"}})
+        app = SimpleNamespace(
+            current_doc=SimpleNamespace(boxes=[object()], supports_structural_edits=True),
+            current_box_idx=0,
+            is_box0_active=False,
+            btn_box_insert=button,
+            edit_menu=menu,
+            _idx_edit_insert_continuation=4,
+            _idx_edit_paste_boxes=5,
+        )
+
+        sync_box_actions(app)
+        self.assertEqual(button.cget("state"), "normal")
+        self.assertEqual(button.cget("cursor"), "hand2")
+        self.assertEqual(tooltip.text, "Insert Continuation Box — Add a blank dialogue box after this one with the same speaker and no audio or lip-sync")
+        self.assertEqual(menu.entries[4]["state"], "normal")
+        self.assertEqual(menu.entries[5]["state"], "normal")
+        first_tip_count = len(tooltip.calls)
+        first_menu_count = len(menu.configure_calls)
+        sync_box_actions(app)
+        self.assertEqual(len(tooltip.calls), first_tip_count)
+        self.assertEqual(len(menu.configure_calls), first_menu_count)
+
+        app.is_box0_active = True
+        sync_box_actions(app)
+        self.assertEqual(button.cget("state"), "disabled")
+        self.assertEqual(button.cget("cursor"), "arrow")
+        self.assertEqual(menu.entries[4]["state"], "disabled")
+        self.assertEqual(menu.entries[5]["state"], "normal")
+
+        # Missing/destroyed button does not prevent the live menu from syncing.
+        app.btn_box_insert = None
+        app.is_box0_active = False
+        app.current_box_idx = -1
+        sync_box_actions(app)
+        self.assertEqual(menu.entries[4]["state"], "disabled")
+        self.assertEqual(menu.entries[5]["state"], "disabled")
+
+        # Missing menu indices and menu do not prevent button availability/tip updates.
+        app.edit_menu = None
+        app.current_box_idx = 0
+        sync_box_actions(app)
+
+    def test_select_box_gutter_and_fallback_placements_are_deterministic(self):
+        canvas = FakeCanvas()
+        fallback = FakeWidget()
+        clean_editor = FakeWidget(manager="pack")
+        box0_panel = FakeWidget(manager="pack")
+        app = SimpleNamespace(
+            ruler_clean=canvas,
+            _pa01_select_box_canvas_item=17,
+            selection_fallback_strip=fallback,
+            clean_editor_row=clean_editor,
+            panel_box0_metadata=box0_panel,
+            show_line_numbers=True,
+            show_column_ruler=True,
+            is_box0_active=False,
+            var_continuous_view=SimpleNamespace(get=lambda: False),
+        )
+
+        sync_select_box_placement(app)
+        self.assertEqual(canvas.item_configures[-1], (17, {"state": "normal"}))
+        self.assertEqual(fallback.winfo_manager(), "")
+
+        app.show_line_numbers = False
+        sync_select_box_placement(app)
+        self.assertEqual(canvas.item_configures[-1], (17, {"state": "hidden"}))
+        self.assertEqual(fallback.winfo_manager(), "pack")
+        self.assertIs(fallback.pack_calls[-1]["before"], clean_editor)
+
+        fallback.pack_forget()
+        app.show_line_numbers = True
+        app.is_box0_active = True
+        sync_select_box_placement(app)
+        self.assertEqual(canvas.item_configures[-1], (17, {"state": "hidden"}))
+        self.assertIs(fallback.pack_calls[-1]["before"], box0_panel)
+
+        fallback.pack_forget()
+        app.is_box0_active = False
+        app.var_continuous_view = SimpleNamespace(get=lambda: True)
+        sync_select_box_placement(app)
+        self.assertEqual(canvas.item_configures[-1], (17, {"state": "hidden"}))
+        self.assertEqual(fallback.winfo_manager(), "")
+
+    def test_adaptive_controls_compact_then_restore_with_pixel_safe_image_widths(self):
+        with_image = FakeWidget(text="Select All", image="photo", klass="Button")
+        image_check = FakeWidget(text="Select Boxes", image="photo", klass="Checkbutton")
+        dpi_image = FakeWidget(text="Replace", image="photo", klass="Button")
+        dpi_image.tk = SimpleNamespace(call=lambda *_args: 30)
+        no_image = FakeWidget(text="Cut", image="", klass="Button")
+        ttk_button = FakeWidget(text="All", image="", klass="TButton")
+        app = SimpleNamespace(
+            _pa01_adaptive_button_names=(
+                "with_image", "image_check", "dpi_image", "no_image", "ttk_button",
+            ),
+            with_image=with_image,
+            image_check=image_check,
+            dpi_image=dpi_image,
+            no_image=no_image,
+            ttk_button=ttk_button,
+            winfo_width=lambda: 800,
+        )
+
+        self.assertEqual(PA01_NARROW_WIDTH, 1000)
+        self.assertEqual(PA01_COMPACT_TOOLBAR_WIDTH, 760)
+        self.assertFalse(apply_pa01_adaptive_controls(app, 800))
+        self.assertTrue(apply_pa01_adaptive_controls(app, 700))
+        for widget in (with_image, image_check, dpi_image):
+            # Classic Tk image-bearing controls use pixel units for width.
+            expected_width = 38 if widget is dpi_image else 26
+            self.assertEqual(widget.options["width"], expected_width)
+            self.assertGreater(widget.options["width"], 12, "image buttons must not be clipped to character-count pixels")
+            self.assertEqual(widget.options["text"], "")
+            self.assertEqual(widget.options["compound"], "none")
+        self.assertEqual(no_image.options["text"], "C")
+        self.assertEqual(no_image.options["width"], 2)
+        self.assertNotIn("padx", ttk_button.config_calls[-1])
+        self.assertNotIn("pady", ttk_button.config_calls[-1])
+
+        self.assertFalse(apply_pa01_adaptive_controls(app, 1280))
+        for widget in (with_image, image_check, dpi_image):
+            self.assertEqual(widget.options["width"], 0, "wide image-bearing classic widgets must use natural width")
+            self.assertEqual(
+                widget.options["text"],
+                "Select All" if widget is with_image else ("Select Boxes" if widget is image_check else "Replace"),
+            )
+        self.assertEqual(no_image.options["text"], "Cut")
+        self.assertEqual(no_image.options["width"], 5)
+        self.assertEqual(ttk_button.options["text"], "All")
+        self.assertEqual(ttk_button.options["width"], 5)
+
+    def test_header_grid_uses_balanced_tracks_wide_and_relaxed_tracks_narrow(self):
+        from ui.pa01_layout import sync_pa01_header_grid
+
+        header = FakeWidget()
+        app = SimpleNamespace(gd_header=header, winfo_width=lambda: 1280)
+        self.assertTrue(sync_pa01_header_grid(app, 1280))
+        self.assertEqual(header.grid_configures[0], {"weight": 1, "uniform": "hdr_side"})
+        self.assertEqual(header.grid_configures[1], {"weight": 0, "uniform": ""})
+        self.assertEqual(header.grid_configures[2], {"weight": 1, "uniform": "hdr_side"})
+
+        self.assertFalse(sync_pa01_header_grid(app, 768))
+        self.assertEqual(header.grid_configures[0], {"weight": 1, "uniform": ""})
+        self.assertEqual(header.grid_configures[2], {"weight": 1, "uniform": ""})
+
+    def test_snap_mode_collapses_and_restores_only_previously_visible_panels(self):
+        left = FakeWidget()
+        right = FakeWidget()
+        transitions = []
+        app = SimpleNamespace(
+            _dock_collapsed=False,
+            _side_drawer_visible=True,
+            _side_drawer_tab="glossary",
+            left_rail=left,
+            right_rail=right,
+            winfo_width=lambda: 946,
+            _set_left_panel_visible=lambda visible: (transitions.append(("left", visible)), setattr(app, "_dock_collapsed", not visible)),
+            _close_side_drawer=lambda: (transitions.append(("right-close",)), setattr(app, "_side_drawer_visible", False)),
+            _open_side_drawer=lambda tab: (transitions.append(("right-open", tab)), setattr(app, "_side_drawer_visible", True)),
+        )
+
+        self.assertTrue(apply_pa01_responsive_panels(app, 946))
+        self.assertEqual(transitions, [("left", False), ("right-close",)])
+        self.assertEqual(right.winfo_manager(), "pack")
+        self.assertTrue(app._pa01_restore_left_on_wide)
+        self.assertTrue(app._pa01_restore_right_on_wide)
+
+        self.assertFalse(apply_pa01_responsive_panels(app, 1280))
+        self.assertEqual(transitions[-2:], [("left", True), ("right-open", "glossary")])
+        self.assertEqual(right.winfo_manager(), "")
+        self.assertFalse(app._pa01_restore_left_on_wide)
+        self.assertFalse(app._pa01_restore_right_on_wide)
+
+    def test_session_pin_keeps_drawer_until_editor_would_drop_below_420(self):
+        restored = []
+        app = SimpleNamespace(
+            _side_drawer_visible=True, _side_drawer_tab="mtl", _dock_collapsed=False,
+            _set_left_panel_visible=lambda visible: setattr(app, "_dock_collapsed", not visible),
+            _close_side_drawer=lambda: setattr(app, "_side_drawer_visible", False),
+            _open_side_drawer=lambda tab: (restored.append(tab), setattr(app, "_side_drawer_visible", True)),
+        )
+        app._side_drawer_pinned = False
+        self.assertEqual(drawer_pin_icon(app), "📍")
+        app._side_drawer_pinned = True
+        self.assertEqual(drawer_pin_icon(app), "📌")
+        apply_pa01_responsive_panels(app, 1280)
+        apply_pa01_responsive_panels(app, 946)
+        self.assertTrue(app._dock_collapsed)
+        self.assertTrue(app._side_drawer_visible)
+        app._side_drawer_tab = "ai_prompt"
+        # 420 editor + 330 drawer + 54 padding, rail, borders and sash.
+        apply_pa01_responsive_panels(app, 804)
+        self.assertTrue(app._side_drawer_visible)
+        apply_pa01_responsive_panels(app, 803)
+        self.assertFalse(app._side_drawer_visible)
+        app._side_drawer_tab = "mtl"
+        apply_pa01_responsive_panels(app, 804)
+        self.assertEqual(restored, ["ai_prompt"])
+        apply_pa01_responsive_panels(app, 1280)
+        self.assertFalse(app._dock_collapsed)
+        self.assertEqual(restored, ["ai_prompt"])
+
+    def test_widened_drawer_does_not_reopen_on_repeated_configure(self):
+        restored = []
+        app = SimpleNamespace(
+            _side_drawer_pinned=True, _side_drawer_visible=True, _dock_collapsed=True,
+            _side_drawer_tab="glossary", side_drawer=object(),
+            h_paned=SimpleNamespace(panecget=lambda pane, option: "480"),
+            _close_side_drawer=lambda: setattr(app, "_side_drawer_visible", False),
+            _open_side_drawer=restored.append,
+        )
+        apply_pa01_responsive_panels(app, 946)
+        self.assertFalse(app._side_drawer_visible)
+        apply_pa01_responsive_panels(app, 946)
+        self.assertEqual(restored, [])
+        apply_pa01_responsive_panels(app, 1280)
+        self.assertEqual(restored, ["glossary"])
+
+    def test_manual_close_cancels_snap_restore_even_when_pinned(self):
+        class Drawer(SimpleNamespace):
+            def _open_side_drawer(self, tab):
+                self._side_drawer_visible = True
+
+            def _close_side_drawer(self):
+                cancel_drawer_restore(self)
+                self._side_drawer_visible = False
+
+        for pinned in (False, True):
+            with self.subTest(pinned=pinned):
+                app = Drawer(
+                    _side_drawer_pinned=pinned, _side_drawer_visible=True,
+                    _side_drawer_tab="glossary", _dock_collapsed=True,
+                )
+                apply_pa01_responsive_panels(app, 740)
+                self.assertTrue(app._pa01_restore_right_on_wide)
+                app._close_side_drawer()
+                self.assertFalse(app._pa01_restore_right_on_wide)
+                self.assertIsNone(app._pa01_restore_right_tab)
+                apply_pa01_responsive_panels(app, 946)
+                apply_pa01_responsive_panels(app, 1280)
+                self.assertFalse(app._side_drawer_visible)
+

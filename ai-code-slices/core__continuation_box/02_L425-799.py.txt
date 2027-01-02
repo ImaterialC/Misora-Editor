@@ -1,0 +1,375 @@
+def _canonical_arg_text(text: str, *, is_bundle: bool) -> str:
+    """Normalize blank args identically to StoryDocument.to_binary() (DEF-01) when saving bundles."""
+    if is_bundle and text == "":
+        return " "
+    return text
+
+
+def _sha256_text(text: str) -> str:
+    return hashlib.sha256(text.encode("utf-8", "surrogateescape")).hexdigest()
+
+
+def build_artificial_box_descriptors(
+    doc: StoryDocument,
+    *,
+    is_bundle: bool = True,
+) -> Tuple[List[Dict[str, Any]], List[Dict[str, Any]]]:
+    """Build fail-closed exact descriptors and owned synthetic breaker pointers for artificial boxes."""
+    if not isinstance(doc, StoryDocument) or not doc.boxes:
+        return [], []
+    uid_to_idx = {r.uid: i for i, r in enumerate(doc.records)}
+    removed = doc.removed_records
+    descriptors: List[Dict[str, Any]] = []
+    owner_uid_to_box_idx: Dict[int, int] = {}
+
+    for b_idx, box in enumerate(doc.boxes):
+        if not is_artificial_box(doc, b_idx) or len(box.segs) != 1:
+            continue
+        rec = box.segs[0].record
+        rec_idx = uid_to_idx.get(rec.uid)
+        if rec_idx is None or rec.uid in removed:
+            continue
+        if rec.cmd_name == "print" and len(rec.args) >= 2:
+            speaker = _canonical_arg_text(rec.args[0], is_bundle=is_bundle)
+            raw_text = _canonical_arg_text(rec.args[1], is_bundle=is_bundle)
+            extras = [_canonical_arg_text(a, is_bundle=is_bundle) for a in rec.args[2:]]
+            kind = "print"
+        elif rec.cmd_name == "tag" and len(rec.args) >= 1:
+            speaker = ""
+            raw_text = _canonical_arg_text(rec.args[0], is_bundle=is_bundle)
+            extras = [_canonical_arg_text(a, is_bundle=is_bundle) for a in rec.args[1:]]
+            kind = "tag"
+        else:
+            continue
+        descriptors.append({
+            "box_idx": b_idx,
+            **({"parent_box_idx": b_idx - 1} if b_idx and
+               getattr(rec, "_pa04_parent_uid", None) == doc.boxes[b_idx - 1].uid
+               else {"parent_unverified": True}),
+            "record_idx": rec_idx,
+            "kind": kind,
+            "speaker": speaker,
+            "text_sha256": _sha256_text(raw_text),
+            "extra_args": extras,
+        })
+        owner_uid_to_box_idx[rec.uid] = b_idx
+
+    synth_breakers: List[Dict[str, Any]] = []
+    if owner_uid_to_box_idx:
+        for r_idx, rec in enumerate(doc.records):
+            if rec.uid in removed:
+                continue
+            if rec.cmd_id == 10 and not rec.args:
+                owner_uid = getattr(rec, _PA04_OWNER_UID_ATTR, None)
+                if owner_uid in owner_uid_to_box_idx:
+                    synth_breakers.append({
+                        "record_idx": r_idx,
+                        "owner_box_idx": owner_uid_to_box_idx[owner_uid],
+                    })
+
+    return descriptors, synth_breakers
+
+
+def _load_registry_payload(registry_path: Path) -> Dict[str, Any]:
+    if not registry_path.is_file():
+        return {"schema_version": ARTIFICIAL_BOX_REGISTRY_SCHEMA, "entries": {}}
+    try:
+        raw = registry_path.read_text(encoding="utf-8")
+        data = json.loads(raw)
+        if (
+            isinstance(data, dict)
+            and data.get("schema_version") == ARTIFICIAL_BOX_REGISTRY_SCHEMA
+            and isinstance(data.get("entries"), dict)
+        ):
+            return data
+    except Exception:
+        pass
+    return {"schema_version": ARTIFICIAL_BOX_REGISTRY_SCHEMA, "entries": {}}
+
+
+def save_artificial_box_registry_entry(
+    registry_path: Path,
+    file_sha256: str,
+    doc: StoryDocument,
+    *,
+    source_path: str = "",
+    is_bundle: bool = True,
+) -> None:
+    """Persist or clear artificial-box descriptors for a saved file keyed strictly by exact file SHA-256."""
+    if not file_sha256 or not isinstance(file_sha256, str):
+        return
+    descriptors, synth_breakers = build_artificial_box_descriptors(doc, is_bundle=is_bundle)
+    data = _load_registry_payload(registry_path)
+    entries: Dict[str, Any] = data["entries"]
+
+    if not descriptors:
+        if file_sha256 not in entries:
+            return
+        entries.pop(file_sha256, None)
+    else:
+        entries[file_sha256] = {
+            "source_path": str(source_path or ""),
+            "is_bundle": bool(is_bundle),
+            "updated_at": float(time.time()),
+            "boxes": descriptors,
+            "synth_breakers": synth_breakers,
+        }
+        if len(entries) > MAX_ARTIFICIAL_BOX_REGISTRY_ENTRIES:
+            ordered = sorted(
+                entries.items(),
+                key=lambda kv: float(kv[1].get("updated_at", 0.0)) if isinstance(kv[1], dict) else 0.0,
+            )
+            excess = len(ordered) - MAX_ARTIFICIAL_BOX_REGISTRY_ENTRIES
+            for old_key, _ in ordered[:excess]:
+                entries.pop(old_key, None)
+
+    registry_path.parent.mkdir(parents=True, exist_ok=True)
+    serialized = json.dumps(data, indent=2, ensure_ascii=False) + "\n"
+    write_atomic_encoded(registry_path, serialized, encoding="utf-8", has_bom=False, newline="\n")
+
+
+def restore_artificial_box_tags(
+    registry_path: Path,
+    file_sha256: str,
+    doc: StoryDocument,
+    *,
+    is_bundle: Optional[bool] = None,
+) -> int:
+    """Re-tag artificial boxes ONLY on exact file SHA-256 and 100% descriptor match (fail-closed)."""
+    if not isinstance(doc, StoryDocument) or not doc.boxes or not file_sha256:
+        return 0
+    if not registry_path.is_file():
+        return 0
+    data = _load_registry_payload(registry_path)
+    entry = data["entries"].get(file_sha256)
+    if not isinstance(entry, dict):
+        return 0
+    raw_boxes = entry.get("boxes")
+    raw_breakers = entry.get("synth_breakers", [])
+    if not isinstance(raw_boxes, list) or not raw_boxes or not isinstance(raw_breakers, list):
+        return 0
+    entry_is_bundle = bool(entry.get("is_bundle", True)) if is_bundle is None else bool(is_bundle)
+    if is_bundle is not None and "is_bundle" in entry and bool(entry["is_bundle"]) != entry_is_bundle:
+        return 0
+
+    removed = doc.removed_records
+    verified_box_records: Dict[int, Record] = {}
+    seen_rec_indices: set[int] = set()
+
+    parents = {}
+    legacy = set()
+    for desc in raw_boxes:
+        if not isinstance(desc, dict):
+            return 0
+        b_idx = desc.get("box_idx")
+        r_idx = desc.get("record_idx")
+        kind = desc.get("kind")
+        speaker = desc.get("speaker")
+        text_sha = desc.get("text_sha256")
+        extras = desc.get("extra_args")
+        if (
+            isinstance(b_idx, bool) or not isinstance(b_idx, int)
+            or isinstance(r_idx, bool) or not isinstance(r_idx, int)
+            or kind not in ("print", "tag")
+            or not isinstance(speaker, str)
+            or not isinstance(text_sha, str)
+            or not isinstance(extras, list)
+            or not all(isinstance(x, str) for x in extras)
+        ):
+            return 0
+        if not (0 <= b_idx < len(doc.boxes)) or not (0 <= r_idx < len(doc.records)):
+            return 0
+        if b_idx in verified_box_records or r_idx in seen_rec_indices:
+            return 0
+        box = doc.boxes[b_idx]
+        if len(box.segs) != 1 or box.voice_cue != "" or box.kind != kind:
+            return 0
+        rec = doc.records[r_idx]
+        if rec is not box.segs[0].record or rec.uid in removed:
+            return 0
+        if kind == "print":
+            if len(rec.args) < 2:
+                return 0
+            actual_sp = _canonical_arg_text(rec.args[0], is_bundle=entry_is_bundle)
+            actual_tx = _canonical_arg_text(rec.args[1], is_bundle=entry_is_bundle)
+            actual_extras = [_canonical_arg_text(a, is_bundle=entry_is_bundle) for a in rec.args[2:]]
+        else:
+            if len(rec.args) < 1:
+                return 0
+            actual_sp = ""
+            actual_tx = _canonical_arg_text(rec.args[0], is_bundle=entry_is_bundle)
+            actual_extras = [_canonical_arg_text(a, is_bundle=entry_is_bundle) for a in rec.args[1:]]
+        if actual_sp != speaker or _sha256_text(actual_tx) != text_sha or actual_extras != extras:
+            return 0
+        if "parent_box_idx" in desc:
+            parent_idx = desc["parent_box_idx"]
+            if type(parent_idx) is not int or not b_idx or parent_idx != b_idx - 1:
+                return 0
+            parents[b_idx] = doc.boxes[parent_idx].uid
+        elif b_idx and "parent_unverified" not in desc:
+            legacy.add(b_idx)
+        verified_box_records[b_idx] = rec
+        seen_rec_indices.add(r_idx)
+
+    verified_breakers: List[Tuple[Record, int]] = []
+    seen_breaker_indices: set[int] = set()
+    for br in raw_breakers:
+        if not isinstance(br, dict):
+            return 0
+        br_idx = br.get("record_idx")
+        owner_b_idx = br.get("owner_box_idx")
+        if (
+            isinstance(br_idx, bool) or not isinstance(br_idx, int)
+            or isinstance(owner_b_idx, bool) or not isinstance(owner_b_idx, int)
+        ):
+            return 0
+        if not (0 <= br_idx < len(doc.records)) or owner_b_idx not in verified_box_records:
+            return 0
+        if br_idx in seen_rec_indices or br_idx in seen_breaker_indices:
+            return 0
+        br_rec = doc.records[br_idx]
+        if br_rec.uid in removed or br_rec.cmd_id != 10 or br_rec.args:
+            return 0
+        verified_breakers.append((br_rec, verified_box_records[owner_b_idx].uid))
+        seen_breaker_indices.add(br_idx)
+
+    # Pre-1.6.10 descriptors have no parent field. Only infer the previous
+    # box from the exact registry's own leading tap and a compatible span.
+    if legacy:
+        active, positions = _active_positions(doc)
+        owners = {br.uid: uid for br, uid in verified_breakers}
+        for idx in sorted(legacy):
+            parent, box = doc.boxes[idx - 1:idx + 1]
+            if idx - 1 in verified_box_records and idx - 1 not in parents:
+                continue
+            if (parent.kind, parent.speaker) != (box.kind, box.speaker):
+                continue
+            rec = verified_box_records[idx]
+            lead = _continuation_lead(active, positions, parent, rec)
+            if lead is not None and owners.get(lead.uid) == rec.uid:
+                parents[idx] = parent.uid
+
+    for idx, rec in verified_box_records.items():
+        if idx in parents:
+            rec._pa04_parent_uid = parents[idx]
+        else:
+            vars(rec).pop("_pa04_parent_uid", None)
+        setattr(rec, _PA04_CONTINUATION_ATTR, True)
+    for br_rec, owner_uid in verified_breakers:
+        setattr(br_rec, _PA04_OWNER_UID_ATTR, owner_uid)
+
+    return len(verified_box_records)
+
+
+def _normalize_merge_breaks(text: str, break_char: str) -> str:
+    if not text:
+        return ""
+    out = text
+    if break_char and break_char != "\n":
+        out = out.replace(break_char, "\n")
+    return out.replace("\r\n", "\n").replace("\r", "\n").replace("\\n", "\n")
+
+
+@_atomic_structure
+def merge_artificial_continuation_boxes(
+    doc: StoryDocument,
+    *,
+    target_box_indices: Optional[Set[int]] = None,
+    locked_box_indices: Optional[Set[int]] = None,
+) -> Tuple[int, Set[int]]:
+    """Merge verified PA-04 artificial continuation boxes back into their preceding box.
+
+    Fail-closed: only boxes where ``is_artificial_box(doc, idx)`` is True are ever
+    merged/deleted. Original story boxes are never deleted.
+
+    Returns ``(merged_count, touched_parent_uids)``.
+    """
+    if not isinstance(doc, StoryDocument) or len(doc.boxes) < 2:
+        return 0, set()
+
+    from .word_wrap import _join_unwrap_lines, strip_carryover_tag_seam
+
+    locked: Set[int] = set(locked_box_indices or ())
+
+    # Pre-compute root original ancestor for each artificial chain so targeting
+    # either a parent box or any of its continuations merges the chain cleanly.
+    root_of = _verified_roots(doc)
+    # A broken link vetoes its own chain, including the parent that deletion
+    # would otherwise have to detach from the unverified child.
+    blocked = {root_of[i - 1] for i in range(1, len(doc.boxes))
+               if i not in root_of and i - 1 in root_of}
+
+    targeted_roots: Optional[Set[int]] = None
+    if target_box_indices is not None:
+        targeted_roots = {
+            root_of[i]
+            for i in target_box_indices
+            if isinstance(i, int) and not isinstance(i, bool) and i in root_of
+        }
+
+    merged_count = 0
+    touched_parent_uids: Set[int] = set()
+    brk = doc.break_char or "\n"
+
+    for idx in range(len(doc.boxes) - 1, 0, -1):
+        if idx not in root_of or root_of[idx] in blocked or not is_artificial_box(doc, idx):
+            continue
+        if targeted_roots is not None and root_of.get(idx) not in targeted_roots:
+            continue
+        if idx in locked or (idx - 1) in locked:
+            continue
+
+        cur = doc.boxes[idx]
+        parent = doc.boxes[idx - 1]
+        if len(cur.segs) != 1 or len(parent.segs) != 1:
+            continue
+        if parent.kind != cur.kind or parent.speaker != cur.speaker:
+            continue
+
+        parent_rec = parent.segs[0].record
+        cur_rec = cur.segs[0].record
+        if parent_rec.cmd_name == "print" and len(parent_rec.args) >= 2:
+            parent_arg_idx = 1
+        elif parent_rec.cmd_name == "tag" and len(parent_rec.args) >= 1:
+            parent_arg_idx = 0
+        else:
+            continue
+
+        if cur_rec.cmd_name == "print" and len(cur_rec.args) >= 2:
+            cur_arg_idx = 1
+        elif cur_rec.cmd_name == "tag" and len(cur_rec.args) >= 1:
+            cur_arg_idx = 0
+        else:
+            continue
+
+        parent_norm = _normalize_merge_breaks(parent_rec.args[parent_arg_idx], brk)
+        cont_norm = _normalize_merge_breaks(cur_rec.args[cur_arg_idx], brk)
+        left, right = strip_carryover_tag_seam(parent_norm, cont_norm)
+        if not right.strip():
+            merged_norm = left
+        else:
+            merged_norm = _join_unwrap_lines([left, right])
+        merged_text = merged_norm.replace("\n", brk) if brk != "\n" else merged_norm
+        parent_rec.args[parent_arg_idx] = merged_text
+        delete_artificial_box(doc, idx)
+        touched_parent_uids.discard(cur_rec.uid)
+        touched_parent_uids.add(parent_rec.uid)
+        merged_count += 1
+
+    return merged_count, touched_parent_uids
+
+
+__all__ = [
+    "CONTINUATION_HAZARD_CMDS",
+    "ARTIFICIAL_BOX_REGISTRY_SCHEMA",
+    "MAX_ARTIFICIAL_BOX_REGISTRY_ENTRIES",
+    "is_continuation_record",
+    "is_artificial_box",
+    "scan_continuation_hazards",
+    "insert_continuation_box",
+    "delete_artificial_box",
+    "merge_artificial_continuation_boxes",
+    "build_artificial_box_descriptors",
+    "save_artificial_box_registry_entry",
+    "restore_artificial_box_tags",
+]

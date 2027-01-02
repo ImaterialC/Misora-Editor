@@ -1,0 +1,389 @@
+#!/usr/bin/env python3
+# -*- coding: utf-8 -*-
+"""Pure-headless contract suite #48 for Misora Editor v1.6.2.
+
+Covers:
+1. Canonical Kyouka auto-rename in core/story_family.py, build_inject_plan()
+   (post-rename collision guard + in_place unchanged), and installed discovery.
+2. Tool 1 (core/bundle_integrity.py): OK, MISNAMED, REPAIRABLE, CORRUPT,
+   DUPLICATE_CONFLICT, PA-04 continuation recognition, CDN TruthVersion drift
+   blocking unsafe repair, verified backup restore, quarantine + receipt
+   ownership guard, and Kyouka missing-CDN sync mock.
+3. Tool 2 (core/translation_inspector.py): UNTRANSLATED_JP, conservative JP
+   punctuation/kaomoji non-false-positive, MISSING_EMPTY vs LEGIT_JP_EMPTY,
+   UNVERIFIED_EMPTY_NO_CDN advisory-only guard, persistent
+   translation_inspection_ledger.json (pristine_empty_slots & verified_bundles,
+   invalidation on file/CDN/registry change, --deep override), and XUAT
+   autofill revalidation.
+4. Host kernel & CLI contracts (bundle_tools_kernel open-doc dirty refusal /
+   clean close+reopen / cache invalidation, story.bat CLI argument routing,
+   ChromeMixin 16/16 AST lock, Rule 22 zero runtime `import misora`).
+
+Cross-platform: uses tempfile.TemporaryDirectory() / Path only (no drive literals).
+Pure stdlib: mocks UnityPy bundle I/O so ubuntu-latest CI passes without UnityPy.
+"""
+from __future__ import annotations
+
+import ast
+import copy
+import hashlib
+import json
+import sys
+import tempfile
+import unittest
+from pathlib import Path
+from types import SimpleNamespace
+from unittest import mock
+
+REPO_ROOT = Path(__file__).resolve().parent.parent
+if str(REPO_ROOT) not in sys.path:
+    sys.path.insert(0, str(REPO_ROOT))
+
+from core import bundle_integrity as integrity
+from core import inject_workflow, needs_inter_segment_space, unwrap_text
+from core import installed_bundles as installed
+from core import story_config as config
+from core import story_worker as worker
+from core import story_workflow
+from core import translation_inspector as inspector
+from core.story_ast import Record, StoryDocument, game_to_xuat
+from core.undo_journal import BoxEditDelta
+from core.story_family import ADV, LIPSYNC, MOVIE, canonical_install_filename, installed_identity
+from ui.kernels import bundle_tools_kernel, word_wrap_kernel
+
+
+def _sha(data: bytes) -> str:
+    return hashlib.sha256(data).hexdigest()
+
+
+def _write_bytes(path: Path, data: bytes) -> tuple[Path, str]:
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_bytes(data)
+    return path, _sha(data)
+
+
+def _make_fake_bundle_bytes(tag: str) -> bytes:
+    return b"UnityFS\x00" + tag.encode("utf-8")
+
+
+def _make_view(
+    sha: str,
+    slots: tuple[installed.Slot, ...],
+    *,
+    asset: str = "storydata_0000021",
+    path_id: int = 1,
+    layout: str = "L0",
+    others: str = "O0",
+    hazards: tuple[str, ...] = (),
+) -> installed.View:
+    return installed.View(sha=sha, asset=asset, path_id=path_id, layout=layout,
+                          others=others, slots=slots, hazards=hazards)
+
+
+def _make_audit_layout(root: Path):
+    tl_root = root / "tl"
+    resources = tl_root / config._RESOURCES
+    cdn_root = root / "cdn"
+    kyouka_root = root / "kyouka"
+    work_dir = root / "work"
+    backups = root / "backups"
+    cfg_path = root / "misora_config.json"
+    for d in (resources, cdn_root, kyouka_root, work_dir, backups):
+        d.mkdir(parents=True, exist_ok=True)
+    cfg_path.write_text("{}", encoding="utf-8")
+    paths = config.WorkflowPaths(
+        work_dir=work_dir,
+        translation_root=tl_root,
+        cdn_root=cdn_root,
+        kyouka_root=kyouka_root,
+        kyouka_python=sys.executable,
+    )
+    audit = installed.Audit(paths, config_path=cfg_path, backup_dir=backups,
+                            progress=lambda _msg: None)
+    return SimpleNamespace(
+        tl_root=tl_root, resources=resources, cdn_root=cdn_root,
+        kyouka_root=kyouka_root, work_dir=work_dir, backups=backups,
+        cfg_path=cfg_path, paths=paths, audit=audit,
+    )
+
+
+class TestKyoukaAutoRenameAndInjectPlan(unittest.TestCase):
+    def test_canonical_install_filename_adv_movie_lipsync(self) -> None:
+        self.assertEqual(
+            canonical_install_filename("0000021.unity3d"),
+            ("storydata_0000021.unity3d", "Auto-renamed for game: 0000021.unity3d → storydata_0000021.unity3d"),
+        )
+        self.assertEqual(
+            canonical_install_filename("storydata_0000021.unity3d"),
+            ("storydata_0000021.unity3d", None),
+        )
+        self.assertEqual(
+            canonical_install_filename("movie_900672401.unity3d"),
+            ("storydata_movie_900672401.unity3d",
+             "Auto-renamed for game: movie_900672401.unity3d → storydata_movie_900672401.unity3d"),
+        )
+        self.assertEqual(
+            canonical_install_filename("lipsync_love_12345.unity3d"),
+            ("lipsyncothers_lipsync_love_12345.unity3d",
+             "Auto-renamed for game: lipsync_love_12345.unity3d → lipsyncothers_lipsync_love_12345.unity3d"),
+        )
+        # Bare lipsync ID without doc_kind/asset_name is refused for safety
+        self.assertEqual(canonical_install_filename("love_12345.unity3d"), ("love_12345.unity3d", None))
+        # Confirmed by doc_kind or asset_name it renames
+        renamed, msg = canonical_install_filename("love_12345.unity3d", doc_kind="lipsync_others")
+        self.assertEqual(renamed, "lipsyncothers_lipsync_love_12345.unity3d")
+        self.assertIsNotNone(msg)
+        # Mismatched doc_kind refuses rename
+        self.assertEqual(canonical_install_filename("0000021.unity3d", doc_kind="movie_subtitle"), ("0000021.unity3d", None))
+        # Mismatched asset_name refuses rename
+        self.assertEqual(canonical_install_filename("0000021.unity3d", asset_name="storydata_9999999"), ("0000021.unity3d", None))
+        # Non-story bundle unchanged
+        self.assertEqual(canonical_install_filename("random_file.unity3d"), ("random_file.unity3d", None))
+
+    def test_installed_identity_discovery(self) -> None:
+        self.assertEqual(installed_identity("0000021.unity3d"), (ADV, "0000021"))
+        self.assertEqual(installed_identity("storydata_0000021.unity3d"), (ADV, "0000021"))
+        self.assertEqual(installed_identity("movie_900672401.unity3d"), (MOVIE, "movie_900672401"))
+        self.assertEqual(installed_identity("storydata_movie_900672401.unity3d"), (MOVIE, "movie_900672401"))
+        self.assertEqual(installed_identity("lipsync_love_12345.unity3d"), (LIPSYNC, "love_12345"))
+        self.assertEqual(installed_identity("lipsyncothers_lipsync_love_12345.unity3d"), (LIPSYNC, "love_12345"))
+        self.assertIsNone(installed_identity("notes.txt"))
+
+    def test_build_inject_plan_auto_renames_detects_collision_and_preserves_in_place(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            src_dir = root / "staging"
+            dest_dir = root / "Game" / "BepInEx" / "Translation" / "en" / "RedirectedResources"
+            src_dir.mkdir(parents=True)
+            dest_dir.mkdir(parents=True)
+
+            bare = src_dir / "0000021.unity3d"
+            canon = src_dir / "storydata_0000021.unity3d"
+            bare.write_bytes(_make_fake_bundle_bytes("bare"))
+            canon.write_bytes(_make_fake_bundle_bytes("canon"))
+
+            d_bare = inject_workflow.OpenDocDescriptor(
+                path=bare, doc_kind="story", is_bundle=True, is_dirty=True, is_active=True,
+                asset_name="storydata_0000021",
+            )
+            d_canon = inject_workflow.OpenDocDescriptor(
+                path=canon, doc_kind="story", is_bundle=True, is_dirty=True, is_active=False,
+                asset_name="storydata_0000021",
+            )
+
+            # Single bare file into RedirectedResources auto-renames
+            plan_single = inject_workflow.build_inject_plan(
+                [d_bare], scope="current", dest_dir=dest_dir, mode="destination",
+            )
+            self.assertEqual(plan_single.targets[0].dest_path, dest_dir / "storydata_0000021.unity3d")
+            self.assertFalse(plan_single.targets[0].collision)
+
+            # Both bare and canonical targeting RedirectedResources collide after rename
+            plan_collide = inject_workflow.build_inject_plan(
+                [d_bare, d_canon], scope="all_dirty", dest_dir=dest_dir, mode="destination",
+            )
+            self.assertEqual(len(plan_collide.collisions), 1)
+            self.assertTrue(all(t.collision for t in plan_collide.targets))
+            self.assertTrue(all("COLLISION" in t.status_label for t in plan_collide.targets))
+
+            # in_place mode leaves bare filename untouched
+            plan_inplace = inject_workflow.build_inject_plan(
+                [d_bare], scope="current", dest_dir=dest_dir, mode="in_place",
+            )
+            self.assertEqual(plan_inplace.targets[0].dest_path, bare)
+            self.assertTrue(plan_inplace.targets[0].same_as_source)
+
+
+class TestBundleIntegrityTool1(unittest.TestCase):
+    def test_adv_segment_edges(self):
+        for pair in (("you", "again"), ("[FF0000]you[-]", "[00FF00]again[-]"),
+                     ("Hello!", "Let's go!"), ("…", "Next")):
+            self.assertTrue(needs_inter_segment_space(*pair), pair)
+        for pair in (("", "again"), ("you [-]", "again"), ("you", "[FF0000] again"),
+                     ("Don", "'t"), ("Kishi", "-san"), ("Wait", "..."), ("今年", "も"),
+                     ("you\\n[-]", "again"), ("you", "♪"), ("you", "\u3000again")):
+            self.assertFalse(needs_inter_segment_space(*pair), pair)
+        for sep in (" ", "\n", "\\n", "\r", "\t", "<NL>"):
+            self.assertFalse(needs_inter_segment_space("you" + sep, "again", break_char="<NL>"))
+            self.assertFalse(needs_inter_segment_space("you", sep + "again", break_char="<NL>"))
+
+    def test_revert_visible_separator_normalization(self):
+        from core.word_wrap import repair_adv_separator
+
+        for pair, expected in (
+            (("you ", " again"), ("you ", "again")),
+            (("you", "   again"), ("you", " again")),
+            (("[FF0000]you  [-]", " again"), ("[FF0000]you [-]", "again")),
+            (("some", "thing"), ("some ", "thing")),
+            (("you  today", "{playername}"), ("you  today ", "{playername}")),
+        ):
+            self.assertEqual(repair_adv_separator(*pair), expected)
+            self.assertEqual(repair_adv_separator(*expected), expected)
+        for pair in (("you ", "again"), ("you", " again"), ("you\t", " again"),
+                     ("you\u00a0 ", " again"), ("今年  ", "も"), ("you\\n ", " again"),
+                     ("you<NL> ", " again"), ("Don", "'t")):
+            self.assertEqual(repair_adv_separator(*pair, break_char="<NL>"), pair)
+        split = ("some", "thing")
+        self.assertEqual(repair_adv_separator(*split, original=split), split)
+        doc = StoryDocument([Record(6, "print", ["A", t]) for t in ("you ", " again")])
+        view = _make_view("source", tuple(installed._adv(doc)[1]))
+        self.assertEqual(integrity._adv_health_metrics(view, None)[6], 1)
+        self.assertEqual(integrity._adv_health_metrics(view, _make_view("cdn", ()))[6], 0)
+        self.assertEqual([r.args[1] for r in doc.records], ["you ", " again"])
+
+    def test_revert_glued_only_counts_boxes_and_repairs_each_boundary(self):
+        doc = StoryDocument([Record(6, "print", ["A", t]) for t in ("you", "again", "today")] +
+                            [Record(10, "touch", []), Record(6, "print", ["A", "keep\nbreak"])])
+        self._check_installed_revert(doc, [["A", "you "], ["A", "again "], ["A", "today"]], 2)
+
+    def test_installed_revert_repairs_across_se_and_stops_at_touch(self):
+        doc = StoryDocument([Record(6, "print", ["All Three", "We're counting on you"]),
+                             Record(8, "se", ["se"]),
+                             Record(6, "print", ["All Three", "again this year too♪"]),
+                             Record(10, "touch", []), Record(6, "print", ["All Three", "Next"])])
+        self._check_installed_revert(doc, [["All Three", "We're counting on you "], ["se"],
+                                           ["All Three", "again this year too♪"]], 1)
+
+    def _check_installed_revert(self, doc, expected, count):
+        tail = [(r.uid, r.cmd_id, list(r.args)) for r in doc.records[3:]]
+        view = _make_view("source", tuple(installed._adv(doc)[1]))
+        metrics = integrity._adv_health_metrics(view, None)
+        self.assertEqual(metrics[6], 1)
+        self.assertEqual(integrity._adv_health_metrics(view, view)[6], 0)
+        with tempfile.TemporaryDirectory() as tmp:
+            env = _make_audit_layout(Path(tmp))
+            raw = _make_fake_bundle_bytes("glued")
+            path, sha = _write_bytes(env.resources / "storydata_0000021.unity3d", raw)
+            item = installed.Candidate(path, Path(path.name), ADV, "0000021", False, None)
+            health = integrity.Health(item, "HEALTH_ISSUE", sha, len(raw),
+                                      integrity._health_issue_reason(*metrics[:7]), None, "", glued_multiseg_boxes=1)
+            self.assertTrue(health.has_health_issues and health.can_revert_wrap)
+            self.assertEqual(health.reason, "Glued multi-seg (1)")
+            staged = _make_fake_bundle_bytes("fixed")
+            with (mock.patch.object(env.audit, "candidates", return_value=[item]),
+                  mock.patch.object(integrity, "opened") as opened,
+                  mock.patch.object(integrity.bundle_io, "save_bundle_story") as save,
+                  mock.patch.object(integrity, "inspect_file", return_value=_make_view(_sha(staged), ()))):
+                opened.return_value.__enter__.return_value = SimpleNamespace(
+                    fingerprint=SimpleNamespace(sha256=sha), doc=doc, env=None, text_asset_obj=None)
+                save.side_effect = lambda env, obj, doc, dest, **kw: dest.write_bytes(staged)
+                backup, result = integrity.revert_autowrap(env.audit, health, merge_continuations=False)
+            self.assertEqual(result["fixed_glued_boundaries"], count)
+            self.assertEqual(result["fixed_glued_boxes"], 1)
+            self.assertEqual([r.args for r in doc.records[:3]], expected)
+            self.assertEqual([(r.uid, r.cmd_id, r.args) for r in doc.records[3:]], tail)
+            with (mock.patch.object(env.audit, "candidates", return_value=[item]),
+                  mock.patch.object(integrity, "opened") as reopened,
+                  mock.patch.object(integrity.bundle_io, "save_bundle_story") as second_save,
+                  mock.patch.object(integrity, "_backup") as second_backup):
+                health = integrity.Health(item, "OK", _sha(staged), len(staged), "", None, "")
+                reopened.return_value.__enter__.return_value = SimpleNamespace(
+                    fingerprint=SimpleNamespace(sha256=health.sha), doc=doc)
+                with self.assertRaisesRegex(ValueError, "Nothing written"):
+                    integrity.revert_autowrap(env.audit, health, merge_continuations=False)
+                second_save.assert_not_called()
+                second_backup.assert_not_called()
+            self.assertEqual(backup.read_bytes(), raw)
+            self.assertEqual(path.read_bytes(), staged)
+
+    def test_live_adv_revert_preserves_commands_and_undo(self):
+        from contextlib import nullcontext
+        from ui.kernels import undo_kernel
+
+        for left, right in (("We're counting on you", "again this year too♪"),
+                            ("We're counting on you ", " again this year too♪")):
+            doc = StoryDocument([Record(6, "print", ["All Three", left]), Record(8, "se", ["se"]),
+                                 Record(6, "print", ["All Three", right]), Record(10, "touch", []),
+                                 Record(6, "print", ["All Three", "Next"])])
+            original = doc.to_binary()
+            uids = [r.uid for r in doc.records]
+            app = mock.MagicMock(current_doc=doc, current_box_idx=0, current_file_path="test",
+                                 _modified_boxes=set(), _modified_box_uids=set(), _selected_boxes=set(),
+                                 _original_jp_by_uid={}, _locked_box_uids=set(), is_box0_active=False)
+            app.is_box_locked.return_value = False
+            host = SimpleNamespace(copy=copy, _get_box_uid=lambda box: box.segs[0].record.uid,
+                                   unwrap_text=unwrap_text, game_to_xuat=game_to_xuat, BoxEditDelta=BoxEditDelta,
+                                   Path=Path, _document_edit_checkpoint=lambda app: nullcontext())
+            with mock.patch.object(word_wrap_kernel, "host", host), mock.patch.object(undo_kernel, "host", host):
+                for expected in (1, 0):
+                    stats = word_wrap_kernel.revert_auto_word_wrap(app, merge_continuations=False)
+                    self.assertEqual(stats["fixed_glued_boundaries"], expected)
+                app.undo_journal.record.assert_called_once()
+                delta = app.undo_journal.record.call_args.args[0]
+                repaired = doc.to_binary()
+                self.assertEqual([r.uid for r in doc.records], uids)
+                self.assertEqual([r.args for r in StoryDocument.from_binary(repaired).records], [
+                    ["All Three", "We're counting on you "], ["se"], ["All Three", "again this year too♪"],
+                    [], ["All Three", "Next"]])
+                for reverse, wire in ((True, original), (False, repaired)):
+                    self.assertTrue(undo_kernel._apply_box_edit_delta(app, delta, reverse, False))
+                    self.assertEqual(doc.to_binary(), wire)
+
+    def test_revert_ui_records_one_segment_aware_delta(self):
+        doc = StoryDocument([Record(6, "print", ["A", t]) for t in ("you\n", "again")])
+        app = mock.MagicMock(current_doc=doc, current_box_idx=0, current_file_path="test",
+                             _modified_boxes=set(), _modified_box_uids=set(), _selected_boxes=set(),
+                             _original_jp_by_uid={}, _locked_box_uids=set(), is_box0_active=False)
+        app.is_box_locked.return_value = False
+        host = SimpleNamespace(copy=copy, _get_box_uid=lambda box: box.segs[0].record.uid,
+                               unwrap_text=unwrap_text, game_to_xuat=game_to_xuat, BoxEditDelta=BoxEditDelta)
+        with mock.patch.object(word_wrap_kernel, "host", host):
+            stats = word_wrap_kernel.revert_auto_word_wrap(
+                app, merge_continuations=False, preserve_blank_paragraphs=False)
+        self.assertEqual(stats["unwrapped"], 1)
+        app.undo_journal.record.assert_called_once()
+        delta = app.undo_journal.record.call_args.args[0]
+        self.assertEqual(delta.old_seg_texts, ["you\n", "again"])
+        self.assertEqual(delta.new_seg_texts, ["you ", "again"])
+
+
+    def test_statuses_ok_misnamed_repairable_corrupt_duplicate_conflict(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            env = _make_audit_layout(Path(tmp))
+            ok_path, ok_sha = _write_bytes(
+                env.resources / "storydata_0000001.unity3d", _make_fake_bundle_bytes("ok"))
+            mis_path, mis_sha = _write_bytes(
+                env.resources / "0000002.unity3d", _make_fake_bundle_bytes("mis"))
+            rep_path, rep_sha = _write_bytes(
+                env.resources / "storydata_0000003.unity3d", _make_fake_bundle_bytes("rep"))
+            cor_path, cor_sha = _write_bytes(
+                env.resources / "storydata_0000004.unity3d", _make_fake_bundle_bytes("cor"))
+            dup_a, dup_a_sha = _write_bytes(
+                env.resources / "0000005.unity3d", _make_fake_bundle_bytes("dup_a"))
+            dup_b, dup_b_sha = _write_bytes(
+                env.resources / "storydata_0000005.unity3d", _make_fake_bundle_bytes("dup_b"))
+
+            cdn_views = {}
+            inst_views = {}
+            for sid, sha, p, layout, others, hazards in (
+                ("0000001", ok_sha, ok_path, "L1", "O1", ()),
+                ("0000002", mis_sha, mis_path, "L2", "O2", ()),
+                ("0000003", rep_sha, rep_path, "L3", "O3_BAD", ()),
+                ("0000004", cor_sha, cor_path, "L4", "O4", ("XU003",)),
+                ("0000005", dup_a_sha, dup_a, "L5", "O5", ()),
+                ("0000005", dup_b_sha, dup_b, "L5", "O5", ()),
+            ):
+                slot = installed.Slot("0:1:dialogue", "dialogue", "Hello", 0, 1, 1)
+                inst_views[p] = _make_view(sha, (slot,), asset=f"storydata_{sid}",
+                                           layout=layout, others=others, hazards=hazards)
+                cdn_views[sid] = _make_view(f"cdn_{sid}".ljust(64, "0")[:64], (slot,),
+                                            asset=f"storydata_{sid}", layout=layout, others=f"O{int(sid)}")
+
+            def fake_inspect(item, path, registry=None, *, source=None, expected=None):
+                return inst_views[path]
+
+            def fake_pristine(item):
+                return cdn_views[item.sid]
+
+            with mock.patch.object(integrity, "inspect_file", side_effect=fake_inspect), \
+                 mock.patch.object(env.audit, "pristine", side_effect=fake_pristine):
+                results = integrity.check_integrity(env.audit)
+
+            by_name = {r.item.path.name: r.status for r in results}
+            self.assertEqual(by_name["storydata_0000001.unity3d"], "OK")
+            self.assertEqual(by_name["0000002.unity3d"], "MISNAMED")
+            self.assertEqual(by_name["storydata_0000003.unity3d"], "REPAIRABLE")
+            self.assertEqual(by_name["storydata_0000004.unity3d"], "CORRUPT")
+            self.assertEqual(by_name["0000005.unity3d"], "DUPLICATE_CONFLICT")
+            self.assertEqual(by_name["storydata_0000005.unity3d"], "DUPLICATE_CONFLICT")
+

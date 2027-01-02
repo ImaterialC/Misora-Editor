@@ -1,0 +1,460 @@
+def _window(lines, pending):
+    # Smart tail-absorption: if the entire remaining episode fits within the relaxed tail cap,
+    # finish it in 1 turn instead of leaving a tiny stub turn.
+    if len(pending) <= _WINDOW_TAIL_MAX_LINES:
+        total_chars = sum(len(lines[k]["text"]) for k in pending)
+        if total_chars <= _WINDOW_TAIL_MAX_CHARS:
+            return list(pending)
+    keys, chars = [], 0
+    for idx, key in enumerate(pending):
+        size = len(lines[key]["text"])
+        if keys and (len(keys) >= _WINDOW_MAX_LINES or chars + size > _WINDOW_MAX_CHARS):
+            # Finish the active dialogue box so a box is never split across turns.
+            last_box = lines[keys[-1]].get("box")
+            if last_box is not None:
+                extra = 0
+                for tail_key in pending[idx:]:
+                    if lines[tail_key].get("box") != last_box:
+                        break
+                    if extra >= _WINDOW_BOX_OVERFLOW_MAX:
+                        # Defer the entire box or explicitly refuse an indivisible oversized box.
+                        while keys and lines[keys[-1]].get("box") == last_box:
+                            keys.pop()
+                        if not keys:
+                            raise ValueError(f"box {last_box} exceeds the atomic window")
+                        break
+                    keys.append(tail_key)
+                    extra += 1
+            break
+        keys.append(key)
+        chars += size
+    return keys
+
+
+_SOFT_FIRST_PERSON_RE = re.compile(r"\b(?:I'm|I've|I'll|I'd|myself|mine|my|me|I)(?![\w'\u2019-])")
+_JP_FIRST_PERSON_SRC = re.compile(r"私|わたし|あたし|アタシ|僕|ぼく|ボク|俺|おれ|オレ|うち|ウチ|自分|我")
+_PAREN_JP_RE = re.compile(r"[（(]([^()（）]+)[)）]")
+
+
+def _kana_fold(text):
+    return "".join(chr(ord(c) - 0x60) if "\u30a1" <= c <= "\u30f6" else c for c in text)
+
+
+def _third_person_profile(packet, line):
+    """Resolve a third-person speaker by ID, or by an unambiguous kana-folded `who` alias."""
+    speakers = packet.get("speakers", {})
+    if line.get("speaker") is not None:
+        prof = speakers.get(str(line["speaker"]))
+        return prof if isinstance(prof, dict) and prof.get("self_ref_style") == "third_person_name" else None
+    who = _kana_fold(str(line.get("who") or "").strip())
+    if not who:
+        return None
+    hits = [p for p in speakers.values()
+            if isinstance(p, dict) and p.get("self_ref_style") == "third_person_name"
+            and any(_kana_fold(j) == who for j in p.get("first_person_jp", ()))]
+    return hits[0] if len(hits) == 1 else None
+
+
+def _address_terms(packet):
+    """Term IDs whose JP surface is a speaker's form of address for Yuuki (calls_yuuki)."""
+    forms = set()
+    for prof in packet.get("speakers", {}).values():
+        if isinstance(prof, dict):
+            for inner in _PAREN_JP_RE.findall(str(prof.get("calls_yuuki") or "")):
+                forms.update(f.strip() for f in inner.split("/") if f.strip())
+    out = {}
+    for tid, pair in packet.get("terms", {}).items():
+        if isinstance(pair, list) and len(pair) == 2 and pair[0] in forms:
+            en = str(pair[1]).split(" / ")[0].strip()
+            if en and en.casefold() != "you":
+                out[tid] = (pair[0], en)
+    return out
+
+
+def _soft_checks(packet, valid, prior, retried):
+    """Advisory one-shot retry triggers. A slot already retried once is always accepted."""
+    lines = packet["lines"]
+    out = {}
+    for key, value in valid.items():
+        if key in retried:
+            continue
+        line = lines[key]
+        prof = _third_person_profile(packet, line)
+        if (prof and line.get("role", "dialogue") in SPOKEN
+                and not _JP_FIRST_PERSON_SRC.search(line["text"])
+                and _SOFT_FIRST_PERSON_RE.search(_QUOTED_SPAN_RE.sub("", MASK.sub("", value)))):
+            name = prof.get("en") or "the speaker"
+            out[key] = (f"persona: {name} speaks in third person; refer to self as {name}, not I/me/my "
+                        "(resend unchanged only if quoting someone else)")
+    address = _address_terms(packet)
+    if address:
+        merged = {**prior, **valid}
+        boxes = {}
+        for key, line in lines.items():
+            if line.get("box") is not None and line.get("role", "dialogue") in SPOKEN:
+                boxes.setdefault(line["box"], []).append(key)
+        for box_id, keys in boxes.items():
+            if not any(k in valid for k in keys) or not all(k in merged for k in keys):
+                continue
+            text = " ".join(merged[k] for k in keys).casefold()
+            for key in keys:
+                if key not in valid or key in retried or key in out:
+                    continue
+                for tid in lines[key].get("terms", ()):
+                    if tid in address and address[tid][1].casefold() not in text:
+                        jp, en = address[tid]
+                        out[key] = f"address: box #{box_id} drops {en!r} ({jp}); keep the speaker's form of address"
+                        break
+    return out
+
+
+def _translate(packet, keys, payload, prior, *, staged=None):
+    replies, holds = payload.get("t"), payload.get("hold", {})
+    if (set(payload) - {"batch", "t", "hold"} or not isinstance(replies, dict)
+            or not isinstance(holds, dict)):
+        raise ValueError("expected batch, t and optional hold objects")
+    if staged:
+        omitted = set(keys) - replies.keys() - holds.keys()
+        replies = {k: staged[k] for k in omitted if k in staged} | replies
+    overlap = replies.keys() & holds.keys()
+    mismatch = set(keys) ^ (replies.keys() | holds.keys())
+    if overlap or mismatch:
+        raise ValueError("missing, repeated or extra slots: " + ", ".join(sorted(overlap | mismatch)))
+    for key, reason in holds.items():
+        _check_hold(key, reason)
+    valid, isolated = {}, {}
+
+    def isolate(key, reason):
+        isolated[key] = {"reason": reason, "candidate": str(replies[key])[:500]}
+        print(f"#{key}: {reason}", file=sys.stderr)
+
+    for key in keys:
+        if key in holds:
+            continue
+        try:
+            valid[key] = _preview(packet, packet["lines"][key], replies[key])
+        except ValueError as exc:
+            isolate(key, str(exc))
+    for key in sorted(_collapse(packet["lines"], prior | valid) & valid.keys()):
+        del valid[key]
+        isolate(key, COLLAPSE_REASON)
+    return valid, holds, isolated
+
+
+def _resume_checkpoint(sid, path, state, packet):
+    lines = packet["lines"]
+    saved, held, isolated, done = _checkpoint_parts(state, lines, revalidate=True)
+    last = state.get("last")
+    if (done or "last" in state) and not isinstance(last, dict):
+        raise ValueError(f"{sid}: invalid checkpoint")
+    try:
+        for key, reason in held.items():
+            _check_hold(key, reason)
+    except ValueError as exc:
+        raise ValueError(f"{sid}: invalid checkpoint") from exc
+
+    # Moving a slot to isolation preserves the completed slot set.
+    before = len(saved)
+    for key, value in list(saved.items()):
+        try:
+            _preview(packet, lines[key], value)
+        except ValueError as exc:
+            isolated[key] = {"reason": f"invalid cached value: {exc}", "candidate": str(value)[:500]}
+            del saved[key]
+    for key in sorted(_collapse(lines, saved)):
+        isolated[key] = {"reason": COLLAPSE_REASON, "candidate": saved.pop(key)[:500]}
+    if len(saved) != before:
+        state["isolated"] = isolated
+        save(path, state)
+    return saved, held, isolated, done
+
+
+def _speaker_label(packet, line_obj):
+    spk_map = packet.get("speakers", {})
+    if "speaker" in line_obj:
+        prof = spk_map.get(str(line_obj["speaker"]))
+        if isinstance(prof, dict) and prof.get("en"):
+            return prof["en"]
+    return line_obj.get("who", "")
+
+
+def _build_retry_ctx(packet, state, slots, *, radius=2, max_items=24):
+    """Build compact read-only surrounding lines around each disjoint retry cluster."""
+    order = list(packet["lines"])
+    pos = {k: i for i, k in enumerate(order)}
+    slot_set = set(slots)
+    indices = sorted(pos[k] for k in slots if k in pos)
+    if not indices:
+        return []
+    clusters = []
+    for idx in indices:
+        if clusters and idx - clusters[-1][1] <= 3:
+            clusters[-1][1] = idx
+        else:
+            clusters.append([idx, idx])
+    tokens = packet.get("tokens", {})
+    saved = state.get("t", {})
+    seen_ctx = set()
+    ctx = []
+    for start, end in clusters:
+        lo = max(0, start - radius)
+        hi = min(len(order) - 1, end + radius)
+        for i in range(lo, hi + 1):
+            k = order[i]
+            if k in slot_set or k in seen_ctx:
+                continue
+            seen_ctx.add(k)
+            line_obj = packet["lines"][k]
+            if k in saved:
+                text = MASK.sub(lambda m: tokens.get(m[0], m[0]), saved[k])
+                kind = "saved"
+            else:
+                text = line_obj["text"]
+                kind = "src"
+            ctx.append([k, _speaker_label(packet, line_obj), text, kind])
+            if len(ctx) >= max_items:
+                return ctx
+    return ctx
+
+
+def _box_mask_drop_warnings(sid, packet, saved, *, limit=30):
+    """Detect dialogue/narration boxes where a non-self [[G_...]] mask disappeared completely."""
+    lines = packet["lines"]
+    by_box = {}
+    for k, line in lines.items():
+        if k not in saved:
+            continue
+        box_id = line.get("box")
+        if box_id is not None and line.get("role", "dialogue") in SPOKEN:
+            by_box.setdefault(box_id, []).append(k)
+    warnings = []
+    for box_id, box_keys in by_box.items():
+        non_self_src = set()
+        dst_masks = set()
+        for k in box_keys:
+            line = lines[k]
+            self_set = set(line.get("self", ()))
+            for tok in MASK.findall(line["text"]):
+                if tok not in self_set:
+                    non_self_src.add(tok)
+            dst_masks.update(MASK.findall(saved[k]))
+        dropped = sorted(non_self_src - dst_masks)
+        if dropped:
+            warnings.append(("qa", sid, {"box": box_id, "slots": box_keys, "dropped_masks": dropped}))
+            if len(warnings) >= limit:
+                break
+    return warnings
+
+
+def run_worker(root, payload=None, *, first=True, full_context=False, segment=None, _job=None):
+    job = _job if _job is not None else check_job_hygiene(root)
+    seg, active_ids = _resolve_segment_ids(job, segment)
+    collected_ids = read_collected_episode_ids(root, valid_ids=job["ids"])
+    key = digest(encode(job))
+    results = root / "results"
+    results.mkdir(exist_ok=True)
+    seen = _load_seen(results, key, reset=(first and payload is None) or full_context, segment=seg)
+    counts = {"saved": 0, "held": 0, "isolated": 0, "rem": 0}
+    collected_lines = 0
+    current = None
+    seen_receipts = set()
+    unresolved = []
+    qa_warnings = []
+    for sid in active_ids:
+        packet = read(root / "packets" / (sid + ".json"))
+        lines = packet["lines"]
+        if sid in collected_ids:
+            collected_lines += len(lines)
+            continue
+        path = results / f".ckpt_{sid}.json"
+        state = read(path) if path.exists() else {}
+        if state.get("job") != key:
+            state = {"job": key, "t": {}, "hold": {}}
+        saved, held, isolated, done = _resume_checkpoint(sid, path, state, packet)
+        last = state.get("last")
+        if isinstance(last, dict) and last.get("batch") != "seed":
+            if not isinstance(last.get("batch"), str) or not isinstance(last.get("sha"), str):
+                raise ValueError(f"{sid}: invalid checkpoint")
+            seen_receipts.add((last["batch"], last["sha"]))
+        counts["saved"] += len(saved)
+        counts["held"] += len(held)
+        counts["isolated"] += len(isolated)
+        if isolated:
+            unresolved.append(("isolated", sid, {k: v["reason"] for k, v in isolated.items()}))
+        if held:
+            unresolved.append(("held", sid, held))
+        counts["rem"] += len(lines) - len(done)
+        if len(saved) == len(lines):
+            # Recover a crash between the checkpoint and result writes.
+            result = results / (sid + ".json")
+            answer = {"version": 4, "lines": saved}
+            if result.exists():
+                if read(result) != answer:
+                    raise ValueError(f"{sid}: existing reply conflicts with checkpoint")
+            else:
+                save(result, answer)
+            if len(qa_warnings) < 30:
+                qa_warnings.extend(_box_mask_drop_warnings(sid, packet, saved, limit=30 - len(qa_warnings)))
+        elif len(done) < len(lines) and current is None:
+            pending = [k for k in lines if k not in done]
+            # Prioritize inline self-heal retry slots first while context is hot.
+            retry_hints = [k for k in pending if k in state.get("retried", [])]
+            is_retry = bool(retry_hints)
+            slots = retry_hints if is_retry else _window(lines, pending)
+            token = digest(encode([key, sid, slots]))[:8]
+            current = sid, packet, path, state, slots, token, is_retry
+
+    if collected_lines:
+        counts["collected"] = collected_lines
+
+    if payload is not None:
+        receipt = {"batch": payload.get("batch"), "sha": digest(encode(payload))}
+        if not isinstance(receipt["batch"], str):
+            raise ValueError("stale or conflicting batch")
+        if (receipt["batch"], receipt["sha"]) in seen_receipts:
+            _emit("ok", {"replay": True})
+        else:
+            if not current or receipt["batch"] != current[5]:
+                raise ValueError("stale or conflicting batch")
+            sid, packet, path, state, slots, token, _is_retry = current
+            valid, holds, isolated = _translate(packet, slots, payload, state["t"],
+                                                staged=state.get("box_staged") if _is_retry else None)
+            # 1-pass box-atomic inline self-heal: if 1.._MAX_INLINE_SELF_HEAL slots fail for the
+            # first time, hold sibling slots of any failed dialogue box back from state["t"] for
+            # one coherent whole-box retry before falling back to per-slot partial save + isolation.
+            prior_retried = set(state.get("retried", []))
+            # Advisory persona/address checks: one retry, never permanent isolation.
+            soft = {}
+            for k, reason in _soft_checks(packet, valid, state["t"], prior_retried).items():
+                soft[k] = {"reason": reason, "candidate": str(valid.pop(k))[:500]}
+                print(f"#{k}: {reason}", file=sys.stderr)
+            retryable = (
+                {k: v for k, v in isolated.items() if k not in prior_retried}
+                if 1 <= len(isolated) <= _MAX_INLINE_SELF_HEAL
+                else {}
+            )
+            permanent_isolated = {k: v for k, v in isolated.items() if k not in retryable}
+            retryable.update(soft)
+            box_staged = state.setdefault("box_staged", {})
+            for k in sorted(permanent_isolated.keys() & box_staged.keys() & prior_retried):
+                try:
+                    candidate = _preview(packet, packet["lines"][k], box_staged[k])
+                except ValueError:
+                    continue
+                if k not in _collapse(packet["lines"], state["t"] | valid | {k: candidate}):
+                    valid[k] = candidate
+                    del permanent_isolated[k]
+            box_siblings = {}
+            if retryable and not packet.get("repair_family"):
+                pkt_lines = packet["lines"]
+                failed_by_box = {}
+                for fk in retryable:
+                    b_id = pkt_lines[fk].get("box")
+                    if b_id is not None and pkt_lines[fk].get("role", "dialogue") in SPOKEN:
+                        failed_by_box.setdefault(b_id, []).append(fk)
+                if failed_by_box:
+                    for vk in list(valid.keys()):
+                        b_id = pkt_lines[vk].get("box")
+                        if b_id in failed_by_box and vk not in prior_retried:
+                            box_siblings[vk] = (b_id, valid.pop(vk), failed_by_box[b_id])
+            state["t"].update(valid)
+            state["hold"].update(holds)
+            state.setdefault("isolated", {}).update(permanent_isolated)
+            hints = state.setdefault("hints", {})
+            for k in valid.keys() | holds.keys() | permanent_isolated.keys():
+                hints.pop(k, None)
+                box_staged.pop(k, None)
+            if retryable or box_siblings:
+                for k, info in retryable.items():
+                    hints[k] = info["reason"][:240]
+                for k, (b_id, val, failed_list) in box_siblings.items():
+                    box_staged[k] = val
+                    fl = ", ".join(f"#{fk}" for fk in failed_list[:4])
+                    hints[k] = f"re-translate coherently as part of box #{b_id} with failed slot(s) {fl}"[:240]
+                state["retried"] = sorted(prior_retried | retryable.keys() | box_siblings.keys())
+            if not box_staged:
+                state.pop("box_staged", None)
+            state["last"] = receipt
+            save(path, state)
+            remaining_after = counts["rem"] - (len(valid) + len(holds) + len(permanent_isolated))
+            retry_total = len(retryable) + len(box_siblings)
+            _emit("ok", {
+                "confirmed": len(valid),
+                "held": len(holds),
+                "isolated": len(permanent_isolated),
+                **({"retry": retry_total} if retry_total else {}),
+                **({"box_retry_siblings": len(box_siblings)} if box_siblings else {}),
+                "next_printed": remaining_after > 0,
+            })
+            return run_worker(root, first=False, full_context=full_context, segment=seg, _job=job)
+    print(" ".join(f"{k}={v}" for k, v in counts.items()), file=sys.stderr)
+    if current:
+        sid, packet, path, state, slots, token, is_retry = current
+        order = list(packet["lines"])
+        retry_ctx = _build_retry_ctx(packet, state, slots) if is_retry and not packet.get("repair_family") else None
+        prior = [k for k in order[:order.index(slots[0])] if k in state["t"]][-3:] if not retry_ctx and not packet.get("repair_family") else []
+        previous = [[_speaker_label(packet, packet["lines"][k]),
+                     MASK.sub(lambda m: packet["tokens"][m[0]], state["t"][k])] for k in prior]
+        _print_window(sid, packet.get("repair_family", job["family"]), packet, slots, previous, token, counts,
+                      first and payload is None, state, seen=None if full_context else seen,
+                      retry_ctx=retry_ctx)
+        if not full_context:
+            _save_seen(results, seen, segment=seg)
+    else:
+        for row in unresolved:
+            _emit(*row)
+        for row in qa_warnings:
+            _emit(*row)
+        status = ("Needs clarification" if counts["held"] else
+                  "Completed with isolations" if counts["isolated"] else "Ready for collection")
+        _emit("status", status, counts)
+
+
+def main():
+    root = Path(__file__).absolute().parent
+    sys.stdout.reconfigure(encoding="utf-8")
+    sys.stderr.reconfigure(encoding="utf-8")
+    raw_args = list(sys.argv[1:])
+    full_context = False
+    segment = None
+    args = []
+    i = 0
+    while i < len(raw_args):
+        tok = raw_args[i]
+        if tok == "--full":
+            full_context = True
+            i += 1
+        elif tok == "--segment":
+            if i + 1 >= len(raw_args):
+                raise ValueError("--segment requires a segment/group ID (e.g. a01 or w01)")
+            segment = raw_args[i + 1]
+            i += 2
+        elif tok.startswith("--segment="):
+            segment = tok.split("=", 1)[1]
+            i += 1
+        else:
+            args.append(tok)
+            i += 1
+    if args == ["batch"]:
+        run_worker(root, full_context=full_context, segment=segment)
+    elif len(args) == 2 and args[0] == "step" and (
+        args[1] in ("_out.txt", "_out.json", "-") or _SEG_OUT_RE.fullmatch(args[1])
+    ):
+        path = root / args[1]
+        payload = read_reply(path) if args[1] != "-" else decode_reply(sys.stdin.buffer.read(LIMIT + 1))
+        run_worker(root, payload, full_context=full_context, segment=segment)
+        if args[1] != "-":
+            path.unlink(missing_ok=True)
+    else:
+        raise ValueError(
+            "use worker.py batch [--segment aXX|wXX] [--full] | "
+            "step <_out.txt|_out.json|_out_aXX.txt|_out_wXX.txt|-> [--segment aXX|wXX] [--full]"
+        )
+
+
+if __name__ == "__main__":
+    try:
+        main()
+    except (ValueError, OSError, KeyError, TypeError, AttributeError) as exc:
+        print(str(exc), file=sys.stderr)
+        sys.exit(5)

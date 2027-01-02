@@ -1,0 +1,428 @@
+def _collapse(lines, translations):
+    """Ignore nameplates, repetitions of one cue and short vocalizations."""
+    groups = {}
+    for key, value in translations.items():
+        line = lines[key]
+        source = TOKEN.sub("", line["text"]).strip()
+        if line.get("role") == "label" or not JP.search(source) or len(source) < 6:
+            continue
+        normalized = " ".join(value.casefold().split())
+        groups.setdefault(normalized, {})[key] = source
+    out = set()
+    for normalized, group in groups.items():
+        # Short everyday responses alone are insufficient evidence of collapse.
+        if len(normalized) >= 18 and len(set(group.values())) >= 3:
+            out.update(group)
+    return out
+
+
+def _audit_line_detailed(key, line, value, assignment, sources):
+    auto_fixes = []
+    pre = _prepare_value(line, value, fixes=auto_fixes)
+    source = protect_equals(sources[key]) if "role" in line else sources[key]
+    result = assignment.finish(key, source, protect_equals(pre))
+    if "hold" in result:
+        raise ValueError(result["hold"])
+    auto_fixes.extend(result.get("auto_fixes") or ())
+    text = expose_equals(result["value"])
+    if text != pre:
+        text = auto_fix(text, fixes=auto_fixes)
+    error = check_line(sources[key], text)
+    if error:
+        raise ValueError(error)
+    check_ruby(text)
+    return text, result["flags"], list(result.get("advisories") or ()), auto_fixes
+
+
+def _audit_line(key, line, value, assignment, sources):
+    text, flags, _advisories, _auto_fixes = _audit_line_detailed(key, line, value, assignment, sources)
+    return text, flags
+
+
+def audit_partial(packet, answer, assignment, sources, *, fallback=None):
+    """Keep only host-validated wire values. A partial reply is never installable."""
+    values = answer.get("lines")
+    if type(answer.get("version")) is not int or answer["version"] != 4 or not isinstance(values, dict):
+        values = None
+    valid, defects = {}, {}
+    for key, line in packet["lines"].items():
+        reason = "invalid v4 reply" if values is None else "missing translation"
+        for candidates in (values, fallback):
+            if candidates is None or key not in candidates:
+                continue
+            try:
+                _audit_line(key, line, candidates[key], assignment, sources)
+            except ValueError as exc:
+                reason = str(exc)
+                continue
+            valid[key] = candidates[key]
+            break
+        else:
+            defects[key] = reason
+    for key in _collapse(packet["lines"], valid):
+        del valid[key]
+        defects[key] = COLLAPSE_REASON
+    return valid, defects
+
+
+_QUOTED_SPAN_RE = re.compile(r'"[^"\n]*"|“[^”\n]*”|「[^」\n]*」')
+_FIRST_PERSON_RE = re.compile(r"\b(?:I|I'm|I've|I'll|I'd|my|mine|myself)\b")
+
+
+def _persona_drift_warnings(packet, line, text):
+    """Non-blocking mechanical persona check for review visibility."""
+    spk_id = line.get("speaker")
+    if spk_id is None:
+        return []
+    profile = packet.get("speakers", {}).get(str(spk_id))
+    if not isinstance(profile, dict):
+        return []
+    out = []
+    if profile.get("self_ref_style") == "third_person_name":
+        unquoted = _QUOTED_SPAN_RE.sub("", text)
+        if _FIRST_PERSON_RE.search(unquoted):
+            name = profile.get("en") or str(spk_id)
+            out.append(f"persona: {name} uses third_person_name self-reference (avoid first-person I/my)")
+    return out
+
+
+def audit_with_meta(packet, answer, assignment, sources):
+    if (set(answer) != {"version", "lines"} or type(answer["version"]) is not int
+            or answer["version"] != 4 or not isinstance(answer["lines"], dict)
+            or answer["lines"].keys() != packet["lines"].keys()):
+        raise ValueError("expected complete v4 reply with exact line IDs")
+    restored, flags, advisories, auto_fixes = {}, {}, {}, {}
+    for key, line in packet["lines"].items():
+        value = answer["lines"][key]
+        try:
+            text, warnings, line_adv, line_fixes = _audit_line_detailed(key, line, value, assignment, sources)
+        except ValueError as exc:
+            raise ValueError(f"{key}: {exc}") from exc
+        restored[key] = text
+        persona_warns = _persona_drift_warnings(packet, line, text)
+        merged = list(warnings or ()) + persona_warns
+        if merged:
+            flags[key] = merged
+        merged_adv = list(line_adv or ()) + persona_warns
+        if merged_adv:
+            advisories[key] = list(dict.fromkeys(merged_adv))
+        if line_fixes:
+            auto_fixes[key] = line_fixes
+    collapsed = _collapse(packet["lines"], answer["lines"])
+    if collapsed:
+        raise ValueError(COLLAPSE_REASON + ": " + ", ".join(sorted(collapsed)))
+    return restored, flags, advisories, auto_fixes
+
+
+def audit(packet, answer, assignment, sources):
+    restored, flags, _advisories, _auto_fixes = audit_with_meta(packet, answer, assignment, sources)
+    return restored, flags
+
+
+BATCH_RULE = (
+    'Write _out.txt: @batch <tok>, @ID + newline + 1 line (or @hold ID + newline + reason), @end '
+    '(escape leading @ as @@). Keep tags/vars/ruby/【...】 brackets & each [[G_...]] mask on its exact source line ID; '
+    'no <br>/breaks. '
+    'PERSONA: Match speakers (tone, calls_yuuki, self_ref_style: third_person_name never uses I/my, Avoid rules). '
+    'Run step _out.txt until rem=0.'
+)
+SAFE_NAME = re.compile(r"(?:[0-9]{7}|(?:love|shiori|gacha|movie)_[0-9]+|[0-9a-f]{24})")
+COLLECTED_EPISODES_FILE = ".collected_episodes.json"
+_SEGMENT_ID_RE = re.compile(r"^[aw][0-9]{2,}$")
+_SEG_OUT_RE = re.compile(r"^_out_[aw][0-9]{2,}\.(?:txt|json)$")
+_SEG_SEEN_RE = re.compile(r"^\.worker_seen_[aw][0-9]{2,}\.json$")
+_SEEN_CTX = ".worker_seen.json"
+_SPEAKER_STALE_STEPS = 12
+_MAX_INLINE_SELF_HEAL = 12
+_WINDOW_MAX_LINES = 350
+_WINDOW_MAX_CHARS = 14000
+_WINDOW_TAIL_MAX_LINES = 480
+_WINDOW_TAIL_MAX_CHARS = 20000
+_WINDOW_BOX_OVERFLOW_MAX = 15
+
+
+def _ordinary(path, directory=False):
+    info = path.lstat()
+    if (getattr(info, "st_file_attributes", 0) & stat.FILE_ATTRIBUTE_REPARSE_POINT
+            or not (stat.S_ISDIR if directory else stat.S_ISREG)(info.st_mode)):
+        raise ValueError(f"unsafe job entry: {path.name}")
+
+
+def read_collected_episode_ids(root, *, valid_ids=None):
+    """Read host-written .collected_episodes.json convergence ledger fail-closed."""
+    path = Path(root) / COLLECTED_EPISODES_FILE
+    if not path.exists():
+        return set()
+    _ordinary(path)
+    doc = read(path)
+    if (not isinstance(doc, dict) or not set(doc) <= {"version", "collected_ids"}
+            or "collected_ids" not in doc):
+        raise ValueError(f"invalid {COLLECTED_EPISODES_FILE}")
+    if "version" in doc and (type(doc["version"]) is not int or doc["version"] != 1):
+        raise ValueError(f"unsupported {COLLECTED_EPISODES_FILE} version")
+    raw = doc["collected_ids"]
+    if not isinstance(raw, list) or any(type(x) is not str or not x for x in raw):
+        raise ValueError(f"invalid {COLLECTED_EPISODES_FILE}: collected_ids must be strings")
+    ids = set(raw)
+    if len(ids) != len(raw):
+        raise ValueError(f"duplicate IDs in {COLLECTED_EPISODES_FILE}")
+    if valid_ids is not None:
+        unknown = sorted(ids - set(valid_ids))
+        if unknown:
+            raise ValueError(f"unknown IDs in {COLLECTED_EPISODES_FILE}: {', '.join(unknown[:5])}")
+    return ids
+
+
+def _resolve_segment_ids(job, segment):
+    if segment is None:
+        return None, list(job["ids"])
+    seg = str(segment).strip()
+    if not _SEGMENT_ID_RE.fullmatch(seg):
+        raise ValueError(f"invalid segment ID: {segment!r}")
+    mapping_key = "agent_groups" if seg.startswith("a") else "segments"
+    seg_map = job.get(mapping_key)
+    if not isinstance(seg_map, dict) or seg not in seg_map:
+        raise ValueError(f"unknown segment ID: {seg!r}")
+    return seg, list(seg_map[seg])
+
+
+def _validate_partition_map(job_ids, mapping, key_pattern, label):
+    if not isinstance(mapping, dict) or not mapping:
+        raise ValueError(f"invalid assignment {label}")
+    seen_ids = set()
+    id_set = set(job_ids)
+    for seg_key, seg_ids in mapping.items():
+        if (not isinstance(seg_key, str) or not key_pattern.fullmatch(seg_key)
+                or not isinstance(seg_ids, list) or not seg_ids
+                or any(not isinstance(sid, str) or sid not in id_set for sid in seg_ids)
+                or len(set(seg_ids)) != len(seg_ids)
+                or seen_ids & set(seg_ids)):
+            raise ValueError(f"invalid {label} mapping: {seg_key!r}")
+        seen_ids.update(seg_ids)
+
+
+def check_job_hygiene(root, *, allowed=None, expected=None):
+    """Allow only transport files. The host supplies its own binding and name set."""
+    _ordinary(root, True)
+    for item in root.iterdir():
+        if item.name in {"packets", "results"}:
+            _ordinary(item, True)
+        elif (item.name in {"PROMPT.txt", "AGENTS.md", "worker.py", "_out.txt", "_out.json",
+                            "ASSIGNMENT.json", COLLECTED_EPISODES_FILE}
+              or _SEG_OUT_RE.fullmatch(item.name)):
+            _ordinary(item)
+        else:
+            raise ValueError(f"unexpected job file: {item.name}")
+    assignment = root / "ASSIGNMENT.json"
+    job = None
+    if assignment.exists():
+        job = read(assignment)
+        if expected and digest(encode(job)) != expected:
+            raise ValueError("agent assignment changed")
+        ids = job["ids"]
+        if (job["version"] != 4 or not isinstance(ids, list) or not ids
+                or any(not isinstance(sid, str) or not SAFE_NAME.fullmatch(sid) for sid in ids)
+                or len(set(ids)) != len(ids)):
+            raise ValueError("invalid assignment IDs")
+        if "segments" in job:
+            _validate_partition_map(ids, job["segments"], re.compile(r"^w[0-9]{2,}$"), "segments")
+        if "agent_groups" in job:
+            _validate_partition_map(ids, job["agent_groups"], re.compile(r"^a[0-9]{2,}$"), "agent_groups")
+        names = {sid + ".json" for sid in ids}
+        if allowed is None:
+            retained = job.get("retained", [])
+            if not isinstance(retained, list) or any(
+                    not isinstance(sid, str) or not SAFE_NAME.fullmatch(sid) for sid in retained):
+                raise ValueError("invalid retained IDs")
+            allowed = names | {sid + ".json" for sid in retained}
+        if not names <= allowed:
+            raise ValueError("unbound assignment ID")
+        paths = {"worker.py", *("packets/" + name for name in names)}
+        if (root / "AGENTS.md").exists():
+            paths.add("AGENTS.md")
+        if not isinstance(job.get("hashes"), dict) or job["hashes"].keys() != paths:
+            raise ValueError("incomplete job hashes")
+        for name in paths:
+            path = root / name
+            _ordinary(path)
+            if path.stat().st_size > LIMIT or digest(path.read_bytes()) != job["hashes"][name]:
+                raise ValueError(f"changed job file: {name}")
+    elif expected or allowed is None or (root / "worker.py").exists() or (root / "AGENTS.md").exists():
+        raise ValueError("missing assignment")
+    for folder in ("packets", "results"):
+        directory = root / folder
+        if directory.exists():
+            for entry in directory.iterdir():
+                _ordinary(entry)
+                if folder == "results" and (entry.name == _SEEN_CTX or _SEG_SEEN_RE.fullmatch(entry.name)):
+                    continue
+                name = entry.name.removeprefix(".ckpt_") if folder == "results" else entry.name
+                if folder == "results" and name.endswith(".txt"):
+                    name = name[:-4] + ".json"
+                if name not in allowed:
+                    raise ValueError(f"unexpected {folder} entry: {entry.name}")
+    return job
+
+
+def _checkpoint_parts(state, lines, *, revalidate=False):
+    saved, held = state.get("t"), state.get("hold")
+    isolated, hints = state.get("isolated", {}), state.get("hints", {})
+    box_staged = state.get("box_staged", {})
+    if not all(isinstance(part, dict) for part in (saved, held, isolated, hints, box_staged)):
+        raise ValueError("invalid checkpoint")
+    done = saved.keys() | held.keys() | isolated.keys()
+    if (len(done) != len(saved) + len(held) + len(isolated)
+            or (lines is not None and not (done | hints.keys() | box_staged.keys()) <= lines.keys())
+            or (done & box_staged.keys())
+            or any(not isinstance(v, str) for v in hints.values())
+            or any(not isinstance(v, str) for v in box_staged.values())
+            or (not revalidate and any(not isinstance(v, str) for part in (saved, held) for v in part.values()))
+            or any(not isinstance(v, dict) or not isinstance(v.get("reason"), str)
+                   or not isinstance(v.get("candidate"), str) for v in isolated.values())):
+        raise ValueError("inconsistent checkpoint")
+    return saved, held, isolated, done
+
+
+def checkpoint_details(path, expected, total, *, lines=None):
+    if not expected or not path.exists():
+        return {}, {}, {}, False
+    progress = read(path)
+    if progress.get("job") != expected:
+        return {}, {}, {}, False
+    return checkpoint_progress(progress, total, lines=lines)
+
+
+def checkpoint_progress(progress, total, *, lines=None):
+    saved, holds, isolated, done = _checkpoint_parts(progress, lines)
+    if len(done) > total:
+        raise ValueError("oversized checkpoint")
+    return saved, holds, isolated, len(done) == total
+
+
+def checkpoint_status(path, expected, total):
+    _, holds, _, finished = checkpoint_details(path, expected, total)
+    return holds, finished
+
+
+def _emit(*row):
+    print(encode(row).decode())
+
+
+def _seen_file(results: Path, segment: str | None = None) -> Path:
+    return results / (f".worker_seen_{segment}.json" if segment else _SEEN_CTX)
+
+
+def _load_seen(results: Path, key: str, *, reset: bool = False, segment: str | None = None) -> dict:
+    path = _seen_file(results, segment)
+    empty = {"job": key, "speakers": [], "spk_step": {}, "tok": [], "terms": [], "episode": None, "step": 0}
+    if not path.exists():
+        return empty
+    data = read(path)
+    if data.get("job") != key:
+        return empty
+    for name in ("speakers", "tok", "terms"):
+        if not isinstance(data.get(name), list) or not all(isinstance(v, str) for v in data[name]):
+            raise ValueError(f"invalid seen {name}")
+    data.setdefault("episode", None)
+    data.setdefault("step", data.get("batch_count", 0))
+    steps = data.setdefault("spk_step", dict.fromkeys(data["speakers"], data["step"]))
+    if (not isinstance(steps, dict) or any(type(v) is not int or v < 0
+            for v in (data["step"], data.get("batch_count", 0), *steps.values()))):
+        raise ValueError("invalid seen step counters")
+    return empty if reset else data
+
+
+def _save_seen(results: Path, seen: dict, *, segment: str | None = None) -> None:
+    try:
+        save(_seen_file(results, segment), seen)
+    except (ValueError, OSError):
+        pass
+
+
+def _print_window(sid, family, packet, keys, previous, token, counts, first, state, *,
+                  seen=None, retry_ctx=None):
+    _emit("batch", token, sid, family, len(keys), counts)
+    if packet.get("repair_family") == "movie":
+        _emit("rule", "Concise subtitles. Preserve repetitions and vocalizations. Never infer speakers.")
+    if first:
+        _emit("rule", BATCH_RULE)
+    opening = not state.get("last") or state["last"].get("batch") == "seed"
+    if opening and packet.get("arc_overview") and packet["arc_overview"][0]["id"] == sid:
+        _emit("arc", packet["arc_overview"])
+    if opening and packet.get("meta"):
+        _emit("meta", packet["meta"])
+    lines = packet["lines"]
+    window = [lines[key] for key in keys]
+    win_speakers = sorted({str(line["speaker"]) for line in window if "speaker" in line})
+    all_spk_meta = packet.get("speakers", {})
+    if seen is not None:
+        ep_changed = seen.get("episode") not in (None, sid)
+        step = int(seen.get("step", 0)) + 1
+        spk_step = seen.setdefault("spk_step", {})
+        # Token-efficient per-speaker staleness refresh: emit full ~600B profile only on first
+        # appearance or when stale (>= _SPEAKER_STALE_STEPS), never wiping recently-seen cast.
+        speakers = [
+            k for k in win_speakers
+            if k not in spk_step or (step - int(spk_step[k])) >= _SPEAKER_STALE_STEPS
+        ]
+        # On episode boundary, emit a tiny ~15B pin reminder ONLY for recently-seen third_person_name speakers.
+        spk_pins = {}
+        if ep_changed:
+            for k in win_speakers:
+                if k not in speakers:
+                    prof = all_spk_meta.get(k)
+                    if isinstance(prof, dict) and prof.get("self_ref_style") == "third_person_name":
+                        spk_pins[k] = f"{prof.get('en', k)} (3rd-person, no I/my)"
+        seen["episode"] = sid
+        seen["step"] = step
+    else:
+        speakers = win_speakers
+        spk_pins = {}
+    seen_tok = set(seen["tok"]) if seen is not None else set()
+    seen_terms = set(seen["terms"]) if seen is not None else set()
+    tokens = sorted({tok for line in window for tok in MASK.findall(line["text"])} - seen_tok)
+    terms = sorted({tid for line in window for tid in line.get("terms", ())} - seen_terms)
+    if speakers:
+        emitted = {k: all_spk_meta[k] for k in speakers if k in all_spk_meta}
+        if emitted:
+            _emit("speakers", emitted)
+        if seen is not None:
+            for k in speakers:
+                seen["spk_step"][k] = seen["step"]
+            seen["speakers"] = sorted(set(seen["speakers"]) | set(speakers))
+    if spk_pins:
+        _emit("spk_pin", spk_pins)
+    if tokens:
+        _emit("tok", {k: packet["tokens"][k] for k in tokens if k in packet.get("tokens", {})})
+        if seen is not None:
+            seen["tok"] = sorted(seen_tok | set(tokens))
+    if terms:
+        _emit("terms", [[*packet["terms"][k], packet.get("term_rules", {}).get(k, {}).get("avoid", [])]
+                        for k in terms if k in packet.get("terms", {})])
+        if seen is not None:
+            seen["terms"] = sorted(seen_terms | set(terms))
+    if retry_ctx:
+        _emit("ctx", retry_ctx)
+    elif previous:
+        _emit("prev", previous)
+    for key in keys:
+        line = lines[key]
+        view = {}
+        role = line.get("role")
+        if role and role != "dialogue":
+            view["role"] = role
+        if "box" in line:
+            view["box"] = line["box"]
+        if "speaker" in line:
+            view["spk"] = line["speaker"]
+        elif "who" in line:
+            view["who"] = line["who"]
+        for opt in ("unconfirmed", "self"):
+            if opt in line:
+                view[opt] = line[opt]
+        view["text"] = line["text"]
+        if key in state.get("hints", {}):
+            view["hint"] = state["hints"][key]
+        _emit(key, view)
+
+

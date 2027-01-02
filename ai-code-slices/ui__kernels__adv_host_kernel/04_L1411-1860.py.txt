@@ -1,0 +1,450 @@
+def _raise_dialogue_tags(widget: host.tk.Text) -> None:
+    available = widget.tag_names()
+    for tag in ("line_overflow_vertical", "line_overflow_tier2", "line_overflow",
+                "ngui_tag", "search_hit", "sel"):
+        if tag in available:
+            widget.tag_raise(tag)
+    if getattr(widget, "_ngui_under_overflow", False) and {"ngui_tag", "line_overflow_tier2"} <= set(available):
+        widget.tag_lower("ngui_tag", "line_overflow_tier2")
+
+
+def _apply_overflow_highlights(self, widget: Optional[host.tk.Text]) -> None:
+    """Draw disjoint width bands and an independent logical-line underline."""
+    if not widget or not widget.winfo_exists():
+        return
+    if widget is not getattr(self, "txt_dialogue", None):
+        if widget is getattr(self, "txt_dialogue_preview", None):
+            for tag in ("line_overflow_vertical", "line_overflow_tier2", "line_overflow"):
+                widget.tag_remove(tag, "1.0", "end")
+        return
+    for tag in ("line_overflow_vertical", "line_overflow_tier2", "line_overflow"):
+        widget.tag_remove(tag, "1.0", "end")
+    state = self._current_adv_state()
+    if state is None:
+        return
+    text = widget.get("1.0", "end-1c")
+    metrics = self._measure_clean_dialogue(text, state)
+    if metrics["resize_result"].range_status == "unavailable":
+        return
+    for line in metrics["lines"]:
+        number = line["line_no"]
+        end = f"{number}.end"
+        amber = line["overflow_raw_start"]
+        red = line["tier2_overflow_raw_start"]
+        if number >= 4 and line["raw_len"]:
+            widget.tag_add("line_overflow_vertical", f"{number}.0", end)
+        # Tk's +Nc walks characters even when line.column counts UTF-16 units.
+        if amber is not None and (red is None or amber < red):
+            stop = end if red is None else f"{number}.0 + {red}c"
+            widget.tag_add("line_overflow_tier2", f"{number}.0 + {amber}c", stop)
+        if red is not None:
+            widget.tag_add("line_overflow", f"{number}.0 + {red}c", end)
+    self._raise_dialogue_tags(widget)
+
+
+def _apply_gutter_overflow_tag(self, gutter_widget: Optional[host.tk.Text]) -> None:
+    """Color vertical line-number gutter red from line 4+ (3 or more linebreaks)."""
+    if not gutter_widget or not gutter_widget.winfo_exists():
+        return
+    if getattr(self, "is_box0_active", False) and gutter_widget == getattr(self, "gutter_clean", None):
+        try:
+            gutter_widget.tag_remove("gutter_overflow", "1.0", host.tk.END)
+        except Exception:
+            pass
+        return
+    try:
+        ov_fg = "#ff5c7c" if not self._is_light_theme() else "#c9184a"
+        d_sz = self.dialogue_font_size
+        gutter_widget.tag_configure(
+            "gutter_overflow",
+            foreground=ov_fg,
+            font=self._get_dialogue_font_tuple(d_sz, "bold"),
+        )
+        gutter_widget.tag_remove("gutter_overflow", "1.0", host.tk.END)
+        total_lines = int(gutter_widget.index("end-1c").split(".")[0])
+        if total_lines >= 4:
+            gutter_widget.tag_add("gutter_overflow", "4.0", host.tk.END)
+    except Exception:
+        pass
+
+
+_RULER_MAX_RETRIES: int = 5
+_RULER_RETRY_DELAY_MS: int = 20
+
+
+def _cancel_ruler_retry(app) -> None:
+    prev = getattr(app, "_pixel_ruler_retry_job", None)
+    if prev is not None:
+        try:
+            app.after_cancel(prev)
+        except Exception:
+            pass
+        app._pixel_ruler_retry_job = None
+
+
+def _schedule_ruler_retry(app) -> None:
+    """Schedule a bounded delayed redraw when ruler_clean is momentarily unmapped/unsized."""
+    if getattr(app, "_is_closing", False) or getattr(app, "_destroyed", False):
+        return
+    try:
+        if not app.winfo_exists():
+            return
+    except Exception:
+        return
+    attempts = int(getattr(app, "_ruler_retry_count", 0) or 0)
+    if attempts >= _RULER_MAX_RETRIES:
+        return
+    _cancel_ruler_retry(app)
+    app._ruler_retry_count = attempts + 1
+
+    def _retry() -> None:
+        app._pixel_ruler_retry_job = None
+        if getattr(app, "_is_closing", False) or getattr(app, "_destroyed", False):
+            return
+        try:
+            if not app.winfo_exists():
+                return
+        except Exception:
+            return
+        if getattr(app, "_ruler_clean_needs_paint", False):
+            app._redraw_pixel_rulers()
+
+    try:
+        app._pixel_ruler_retry_job = app.after(_RULER_RETRY_DELAY_MS, _retry)
+    except Exception:
+        app._pixel_ruler_retry_job = None
+
+
+def _ensure_ruler_map_hook(app, ruler) -> None:
+    """Lazily attach a <Map> redraw hook on ruler_clean without touching ui/mixins/panels.py."""
+    if ruler is None or getattr(app, "_ruler_clean_map_bound", False):
+        return
+    try:
+        if not ruler.winfo_exists():
+            return
+
+        def _on_map(_event=None) -> None:
+            if getattr(app, "_ruler_clean_needs_paint", False):
+                app._schedule_pixel_ruler_redraw()
+
+        ruler.bind("<Map>", _on_map, add="+")
+        app._ruler_clean_map_bound = True
+    except Exception:
+        pass
+
+
+def ensure_clean_editor_and_ruler_packed(app) -> bool:
+    """Idempotently ensure clean_editor_row and ruler_clean are packed in exact top-to-bottom order.
+
+    Returns True when ruler_clean was newly packed or re-ordered.
+    """
+    if getattr(app, "is_box0_active", False):
+        return False
+    clean_row = getattr(app, "clean_editor_row", None)
+    if clean_row is None:
+        return False
+    try:
+        if not clean_row.winfo_exists():
+            return False
+    except Exception:
+        return False
+
+    try:
+        if not clean_row.winfo_manager():
+            clean_row.pack(fill="both", expand=True)
+    except Exception:
+        return False
+
+    ruler_changed = False
+    ruler = getattr(app, "ruler_clean", None)
+    want_ruler = bool(getattr(app, "show_column_ruler", True))
+    if ruler is not None:
+        try:
+            if ruler.winfo_exists():
+                _ensure_ruler_map_hook(app, ruler)
+                if want_ruler:
+                    parent = getattr(ruler, "master", None)
+                    live = parent is not None and parent.winfo_exists()
+                    shared = live and parent is clean_row.master
+                    slaves = list(parent.pack_slaves()) if shared else []
+                    before = shared and clean_row in slaves
+                    misplaced = before and (
+                        ruler not in slaves or slaves.index(ruler) > slaves.index(clean_row)
+                    )
+                    if live and (not ruler.winfo_manager() or misplaced):
+                        if ruler.winfo_manager():
+                            ruler.pack_forget()
+                        options = {"before": clean_row} if before else {}
+                        ruler.pack(side="top", fill="x", pady=(0, 2), **options)
+                        ruler_changed = True
+                elif ruler.winfo_manager():
+                    ruler.pack_forget()
+                    ruler_changed = True
+        except Exception:
+            pass
+
+    if ruler_changed and want_ruler:
+        app._ruler_clean_needs_paint = True
+        if callable(getattr(app, "_schedule_pixel_ruler_redraw", None)):
+            app._schedule_pixel_ruler_redraw()
+        try:
+            from ui.pa01_layout import sync_select_box_placement
+            sync_select_box_placement(app)
+        except Exception:
+            pass
+    return ruler_changed
+
+
+def _draw_single_pixel_ruler(
+    self,
+    canvas: host.tk.Canvas,
+    x0: int,
+    *,
+    active_tier: int = 1,
+    active_vert_tier: int = 1,
+) -> None:
+    """Render active-font multi-tier auto-resize ruler (54d / 59 / 66 / 74 / 75+) with dynamic 4L/5L highlight."""
+    if not canvas or not canvas.winfo_exists():
+        return
+    from ui.dialogue_ruler import bind_zone_help
+    bind_zone_help(canvas, x0, self._get_ruler_measure_font(), canvas is self.ruler_clean)
+    t = self.theme
+    light = self._is_light_theme()
+    palette = host.get_tier_palette(light)
+    gutter_bg = palette[1]["band"]
+    gutter_fg = palette[1]["tick"]
+    marker_fg = t["misora_pink"]
+
+    clean = canvas is getattr(self, "ruler_clean", None)
+    keep_item = getattr(self, "_pa01_select_box_canvas_item", None) if clean else None
+    state = self._current_adv_state() if clean else None
+
+    if state is not None:
+        # Check canvas mapping & geometry BEFORE wiping existing items so rapid box switches
+        # or repacks never leave ruler_clean stuck as a blank strip.
+        try:
+            c_mapped = bool(canvas.winfo_ismapped())
+            c_w = int(canvas.winfo_width() or 0)
+            c_h = int(canvas.winfo_height() or 0)
+        except Exception:
+            c_mapped, c_w, c_h = False, 0, 0
+        if not c_mapped or c_w <= x0 + 2 or c_h < 6:
+            self._ruler_clean_needs_paint = True
+            _schedule_ruler_retry(self)
+            return
+
+        self._in_ruler_draw = True
+        try:
+            metrics = self._measure_clean_dialogue(self.txt_dialogue.get("1.0", "end-1c"), state)
+        finally:
+            self._in_ruler_draw = False
+        for item_id in canvas.find_all():
+            if item_id != keep_item:
+                canvas.delete(item_id)
+        canvas.configure(bg=t["bg_panel"])
+        painted = host.draw_calibrated_ruler(
+            canvas,
+            x0,
+            metrics["tier_widths_px"],
+            metrics["resize_result"],
+            palette,
+            self._get_ruler_measure_font(),
+            keep_item,
+        )
+        if painted is False:
+            self._ruler_clean_needs_paint = True
+            _schedule_ruler_retry(self)
+        else:
+            self._ruler_clean_needs_paint = False
+            self._ruler_retry_count = 0
+            _cancel_ruler_retry(self)
+        return
+
+    canvas.configure(bg=gutter_bg)
+    for item_id in canvas.find_all():
+        if item_id != keep_item:
+            canvas.delete(item_id)
+
+    tier_widths = self._get_tier_reference_widths()
+    safe_w = tier_widths[host.DIALOGUE_MAX_DIGITS]
+    w59 = tier_widths[59]
+    w66 = tier_widths[66]
+    w74 = tier_widths[74]
+    digit_w = safe_w / float(host.DIALOGUE_MAX_DIGITS)
+    ch = max(20, int(canvas.winfo_height() or 20))
+    cw = max(int(canvas.winfo_width() or 0), int(x0 + w74 + 120))
+
+    x54 = x0 + safe_w
+    x59 = x0 + w59
+    x66 = x0 + w66
+    x74 = x0 + w74
+
+    # Subtle tier bands
+    canvas.create_rectangle(x54, 0, x59, ch, fill=palette[2]["band"], outline="")
+    canvas.create_rectangle(x59, 0, x66, ch, fill=palette[3]["band"], outline="")
+    canvas.create_rectangle(x66, 0, x74, ch, fill=palette[4]["band"], outline="")
+    canvas.create_rectangle(x74, 0, cw, ch, fill=palette[5]["band"], outline="")
+    canvas.create_line(x0, ch - 1, cw, ch - 1, fill=gutter_fg)
+
+    # Active coupled-tier capacity bar (highlights 66d on 4L, 75+d on 5L+, or active horiz tier)
+    eff_active = max(1, min(5, int(active_tier or 1)))
+    if eff_active >= 2 or int(active_vert_tier or 1) >= 3:
+        cap_x = {2: x59, 3: x66, 4: x74, 5: cw}.get(eff_active, x54)
+        canvas.create_rectangle(x0, ch - 3, cap_x, ch - 1, fill=palette[eff_active]["tick"], outline="")
+
+    occupied_spans: List[Tuple[int, int]] = []
+
+    def _try_label(x: float, text: str, anchor: str, fill: str, bold: bool = False) -> None:
+        item = canvas.create_text(
+            x,
+            2,
+            text=text,
+            anchor=anchor,
+            fill=fill,
+            font=("Segoe UI", 7, "bold" if bold else "normal"),
+        )
+        bb = canvas.bbox(item)
+        if bb is not None:
+            left, right = bb[0], bb[2]
+            if any(not (right + 2 <= s_left or left >= s_right + 2) for s_left, s_right in occupied_spans):
+                canvas.delete(item)
+            else:
+                occupied_spans.append((left, right))
+
+    # Tier boundary vertical lines & priority labels FIRST so decade ticks never suppress them.
+    tier_specs = (
+        (54, x54, f"{host.DIALOGUE_MAX_DIGITS}d", marker_fg, 1),
+        (59, x59, "59", palette[2]["tick"], 2),
+        (66, x66, "66", palette[3]["tick"], 3),
+        (74, x74, "74", palette[4]["tick"], 4),
+    )
+    for _digits, bx, b_label, b_color, t_num in tier_specs:
+        is_emphasized = (eff_active == t_num and eff_active >= 2) or (
+            t_num == 3 and int(active_vert_tier or 1) == 3
+        )
+        lw = 3 if is_emphasized else (2 if t_num == 1 else 1)
+        canvas.create_line(bx, 0, bx, ch, fill=b_color, width=lw)
+        _try_label(bx - 2, b_label, "ne", b_color, bold=True)
+
+    _try_label(x74 + 4, "75+", "nw", palette[5]["tick"], bold=True)
+
+    # Standard ticks (skip numeric labels near 50/60/70 or any span overlapping tier labels)
+    col = 0
+    while True:
+        tx = x0 + int(round(col * digit_w))
+        if tx > cw - 8:
+            break
+        if col not in (54, 59, 66, 74):
+            is_major = col % 10 == 0
+            tick_h = 8 if is_major else 4
+            if col < 54:
+                t_col = gutter_fg
+            elif col < 59:
+                t_col = palette[2]["tick"]
+            elif col < 66:
+                t_col = palette[3]["tick"]
+            elif col < 74:
+                t_col = palette[4]["tick"]
+            else:
+                t_col = palette[5]["tick"]
+            canvas.create_line(tx, ch - tick_h - 1, tx, ch - 1, fill=t_col, width=1)
+            if is_major and col not in (50, 60, 70):
+                _try_label(tx + 2, str(col), "nw", t_col, bold=False)
+        col += 5
+
+    if keep_item is not None and canvas is getattr(self, "ruler_clean", None):
+        try:
+            canvas.tag_raise(keep_item)
+        except Exception:
+            pass
+    if clean:
+        self._ruler_clean_needs_paint = False
+        self._ruler_retry_count = 0
+        _cancel_ruler_retry(self)
+
+
+def _schedule_pixel_ruler_redraw(self) -> None:
+    """Coalesce and defer pixel ruler redraw until after Tk geometry layout settles."""
+    if getattr(self, "_is_closing", False):
+        return
+    try:
+        if not self.winfo_exists():
+            return
+    except Exception:
+        return
+    _cancel_ruler_retry(self)
+    self._ruler_retry_count = 0
+    prev = getattr(self, "_pixel_ruler_redraw_job", None)
+    if prev is not None:
+        try:
+            self.after_cancel(prev)
+        except Exception:
+            pass
+        self._pixel_ruler_redraw_job = None
+
+    def _run() -> None:
+        self._pixel_ruler_redraw_job = None
+        if getattr(self, "_is_closing", False):
+            return
+        try:
+            if not self.winfo_exists():
+                return
+        except Exception:
+            return
+        self._redraw_pixel_rulers()
+
+    try:
+        self._pixel_ruler_redraw_job = self.after_idle(_run)
+    except Exception:
+        self._pixel_ruler_redraw_job = None
+
+
+def _redraw_pixel_rulers(self) -> None:
+    """Redraw both Clean and All Script Canvas rulers aligned to editor text origins."""
+    if hasattr(self, "ruler_clean") and self.ruler_clean.winfo_exists():
+        _ensure_ruler_map_hook(self, self.ruler_clean)
+        x0_clean = (self.gutter_clean.winfo_reqwidth() + 2 if getattr(self, "show_line_numbers", True) and hasattr(self, "gutter_clean") else 0) + 11
+        try:
+            if self.txt_dialogue.winfo_ismapped() and self.ruler_clean.winfo_ismapped():
+                x0_clean = (self.txt_dialogue.winfo_rootx() - self.ruler_clean.winfo_rootx()) + int(self.txt_dialogue.cget("bd") or 1) + int(self.txt_dialogue.cget("padx") or 10)
+        except Exception:
+            pass
+        active_tier, active_vert = (
+            (1, 1)
+            if getattr(self, "is_box0_active", False)
+            else getattr(self, "_last_ruler_tier_state", (1, 1))
+        )
+        self._draw_single_pixel_ruler(
+            self.ruler_clean,
+            max(0, x0_clean),
+            active_tier=active_tier,
+            active_vert_tier=active_vert,
+        )
+
+    if hasattr(self, "ruler_cont") and self.ruler_cont.winfo_exists():
+        x0_cont = 33
+        try:
+            vis_cards = getattr(self, "_as_visible_cards", {})
+            first_txt = next(
+                (c.txt_body for _, c in sorted(vis_cards.items()) if c and c.winfo_exists() and getattr(c, "bound_box_idx", None) is not None and c.txt_body.winfo_exists() and c.txt_body.winfo_width() > 1 and c.txt_body.winfo_ismapped() and c.txt_body.winfo_rootx() >= self.ruler_cont.winfo_rootx()),
+                None,
+            )
+            if first_txt is not None and self.ruler_cont.winfo_ismapped():
+                x0_cont = (
+                    (first_txt.winfo_rootx() - self.ruler_cont.winfo_rootx())
+                    + int(first_txt.cget("bd") or 0)
+                    + int(first_txt.cget("highlightthickness") or 0)
+                    + int(first_txt.cget("padx") or 8)
+                )
+        except Exception:
+            pass
+        self._draw_single_pixel_ruler(self.ruler_cont, max(0, x0_cont))
+
+
+def on_revert_box(self) -> None:
+    if self.current_file_path:
+        self.open_file(self.current_file_path, reload_from_disk=True)
+
+
+def on_insert_playername(self) -> None:
+    self.apply_ngui_wrapper("{playername}", "")

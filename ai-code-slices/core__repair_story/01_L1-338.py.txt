@@ -1,0 +1,338 @@
+"""One repair assignment per selection, with private occurrence bindings."""
+from collections import Counter, defaultdict
+from datetime import datetime
+import hashlib
+from pathlib import Path
+import re
+import secrets
+from dataclasses import replace
+
+from . import repair_state as state, story_config as config, story_dashboard as dashboard
+from . import story_dispatch as dispatch, story_packet, story_qc, story_web, story_worker as worker
+from .glossary_v4 import Assignment, load, units
+from .story_family import ADV, FAMILIES
+from .story_files import write_bytes_atomic
+from .story_workflow import Library
+from .translation_inspector import japanese
+
+MIXED = replace(ADV, name="mixed")
+
+
+class RepairLibrary(Library):
+    """Keep Web exchange metadata separate from full-episode run records."""
+    def __init__(self, audit, run):
+        if not dispatch.RUN.fullmatch(run):
+            raise ValueError("Invalid repair run")
+        super().__init__(audit.paths, False, MIXED)
+        self.private = config.checked(state.folder(audit.state, audit.resources) / "runs" / run)
+        self.exchange_dir = config.checked(self.root / "RepairJobs" / run)
+
+    def persist(self, record):
+        write_bytes_atomic(self.private / "web.json", worker.encode(record))
+
+    def current(self, run):
+        rec = worker.read(config.checked(self.private / "web.json"))
+        if rec["run"] != run:
+            raise ValueError("Unexpected Web run")
+        return rec
+
+
+def pending(r):
+    return {a: p for a, p in r["parts"].items() if a not in r["accepted"]}
+
+
+def _packet_fid(r) -> str:
+    """Human-readable, worker-safe packet basename (e.g. adv_1001001)."""
+    candidate = f"{r['family']}_{r['sid']}"
+    if worker.SAFE_NAME.fullmatch(candidate):
+        return candidate
+    return worker.digest(worker.encode([r["key"], r["binding"]]))[:24]
+
+
+def _packet(audit, r, glossary, resolution):
+    item, _ = state.verify(audit, r)
+    selection = pending(r)
+    addresses = {(p["record"], p["arg"], p["offset"]): a for a, p in selection.items()}
+    if not addresses or len(addresses) != len(selection):
+        raise ValueError("Empty or conflicting dispatch")
+    with story_packet.opened(item.source.path, item.family, item.sid) as loaded:
+        binding, fields, snapshot, packet = story_packet.build(
+            loaded, glossary, resolution, selected=addresses, copy_snapshot=False)
+    packet["repair_family"] = item.family.name
+    ids = {key: addresses[f["rows"][0], f["arg"] or 0, int(offset)]
+           for f in fields for offset, key in f["ids"].items()}
+    sources = story_packet.sources(fields)
+    if (binding["sha"] != r["J"] or packet["lines"].keys() != ids.keys()
+            or set(ids.values()) != selection.keys() or len(ids) != len(selection)
+            or any(sources[k] != selection[a]["text"] for k, a in ids.items())):
+        raise ValueError("Packet differs from approved JP addresses")
+    return packet, dict(ids=ids, fields=fields, snapshot=snapshot, digest=binding["state"],
+                        packet=packet, binding=r["binding"])
+
+
+def _repair_prompts(run, via, *, folder=None, zip_path=None, web_slug=None, web_prefix=None):
+    return dispatch._batch_prompts(
+        run,
+        MIXED,
+        folder=str(folder) if folder and via in {"agent", "hybrid"} else None,
+        zip_path=str(zip_path) if zip_path and via in {"zip", "hybrid"} else None,
+        web_slug=web_slug if via == "web" else None,
+        web_prefix=web_prefix if via == "web" else None,
+        web_branch=f"misora/{run}/b01" if via == "web" else None,
+        rules_path=f"{web_prefix}/WORKER_RULES.md" if via == "web" and web_prefix else None,
+    )
+
+
+def _partition_batches(prepared: list[tuple[dict, str, bytes, dict, int, int]], via: str, paths) -> list[list[tuple[dict, str, bytes, dict, int, int]]]:
+    """Partition prepared repair items into transport-safe batches (Option 1 parity)."""
+    if via == "agent" or not prepared:
+        return [prepared] if prepared else []
+    max_tokens = getattr(paths, via + "_batch_tokens")
+    max_slots = config.DEFAULT_WEB_MAX_SLOTS if via in {"web", "hybrid"} else None
+    max_eps = 500
+    batches: list[list[tuple[dict, str, bytes, dict, int, int]]] = []
+    cur: list[tuple[dict, str, bytes, dict, int, int]] = []
+    cur_tokens = config.BATCH_OVERHEAD_TOKENS
+    cur_slots = 0
+    for entry in prepared:
+        r, _fid, _pkt_bytes, _priv, ep_tok, ep_slots = entry
+        if (config.BATCH_OVERHEAD_TOKENS + ep_tok > max_tokens
+                or (max_slots is not None and ep_slots > max_slots)):
+            raise ValueError(
+                f"{r['key']} ({ep_tok} tokens / {ep_slots} slots) exceeds single-{via} batch limit. Choose Agent."
+            )
+        would_exceed = (
+            bool(cur)
+            and (
+                cur_tokens + ep_tok > max_tokens
+                or (max_slots is not None and cur_slots + ep_slots > max_slots)
+                or len(cur) >= max_eps
+            )
+        )
+        if would_exceed:
+            batches.append(cur)
+            cur = []
+            cur_tokens = config.BATCH_OVERHEAD_TOKENS
+            cur_slots = 0
+        cur.append(entry)
+        cur_tokens += ep_tok
+        cur_slots += ep_slots
+    if cur:
+        batches.append(cur)
+    return batches
+
+
+def send(audit, selected, via, *, publish=False):
+    if via not in {"agent", "zip", "hybrid", "web"} or publish != (via == "web"):
+        raise ValueError("Select agent, zip, hybrid, or web (Web requires explicit publish approval)")
+    run = datetime.now().strftime("%Y%m%d-") + secrets.token_hex(5)
+    lib = RepairLibrary(audit, run)
+    glossary = load(lib.glossary_path)
+    wf = config.load_misora_config(audit.config_path).get("story_workflow", {})
+    no_db = wf.get("no_db") is True
+    # LipSync and Movie never use the unit DB; for ADV, fall back cleanly to --no-db
+    # when master_db is unset and the default derived DB is absent (explicit broken paths still fail).
+    if all(r["family"] != "adv" for r in selected):
+        no_db = True
+    elif not no_db and lib.paths.master_db is None:
+        default_db = lib.paths.cdn_root / "master_cdb_derived.db"
+        if not config._regular_db(default_db):
+            no_db = True
+            print("Note: master DB not configured; dispatching repair in glossary-only (--no-db) mode.")
+    resolution = units.resolve(lib.dispatch_db(no_db), glossary, no_db=no_db)
+
+    prepared: list[tuple[dict, str, bytes, dict, int, int]] = []
+    seen_keys: set[str] = set()
+    seen_fids: set[str] = set()
+    for r in sorted(selected, key=lambda x: x["key"]):
+        if r["phase"] != "Pending" or r["key"] in seen_keys:
+            raise ValueError("Already dispatched or not approved")
+        seen_keys.add(r["key"])
+        if r["accepted"] and r.get("glossary") != glossary.digest:
+            raise ValueError("Glossary changed during repair")
+        state.stage(audit, r)
+        packet, private = _packet(audit, r, glossary, resolution)
+        fid = _packet_fid(r)
+        if fid in seen_fids:
+            fid = worker.digest(worker.encode([run, r["key"], private["ids"], r["binding"]]))[:24]
+        seen_fids.add(fid)
+        pkt_bytes = worker.encode(packet)
+        raw = worker.encode(private)
+        if max(len(raw), len(pkt_bytes)) > worker.LIMIT:
+            raise ValueError("Packet exceeds worker limit")
+        ep_tok = dispatch.estimate_episode_tokens(packet)
+        ep_slots = len(packet["lines"])
+        prepared.append((r, fid, pkt_bytes, private, ep_tok, ep_slots))
+    if not prepared or len(prepared) != len(selected):
+        raise ValueError("Empty or duplicate assignment")
+
+    chunks = _partition_batches(prepared, via, audit.paths)
+    # Multi-batch Web publish dispatches each chunk as its own clean Web run so _reconcile_web stays exact.
+    if publish and len(chunks) > 1:
+        hints = [send(audit, [e[0] for e in chunk], via, publish=True) for chunk in chunks]
+        return f"{len(chunks)} Web repair runs published | " + " ; ".join(hints[:3])
+
+    multi_batch = len(chunks) > 1
+    batch_summaries: list[str] = []
+    first_prompt = ""
+    for idx, chunk in enumerate(chunks, 1):
+        bid = f"b{idx:02d}" if multi_batch else None
+        packets = {}
+        attempts = {}
+        b_tokens = config.BATCH_OVERHEAD_TOKENS
+        b_slots = 0
+        for r, fid, pkt_bytes, private, ep_tok, ep_slots in chunk:
+            raw = worker.encode(private)
+            write_bytes_atomic(lib.private / (fid + ".json"), raw, overwrite=False)
+            packets[fid] = pkt_bytes
+            b_tokens += ep_tok
+            b_slots += ep_slots
+            att = dict(run=run, fid=fid, via=via, private=worker.digest(raw))
+            if bid:
+                att["batch"] = bid
+            attempts[r["key"]] = att
+
+        files, job = dispatch._job_files(run, MIXED, via, bid, packets, {}, [])
+        if {n: v for n, v in files.items() if n.startswith("packets/")} != {
+                f"packets/{k}.json": v for k, v in packets.items()}:
+            raise ValueError("Packet export mismatch")
+        for r, *_ in chunk:
+            state.verify(audit, r)
+
+        folder = config.checked(lib.exchange_dir / bid) if bid else lib.exchange_dir
+        zip_path = config.checked(lib.exchange_dir / f"{bid}.zip") if bid else lib.exchange_dir.with_suffix(".zip")
+        prompts = {}
+        if publish:
+            slug = story_web.repair_board(lib)
+            board_head, existing = story_web.repair_publication(lib, run, slug)
+            if existing is not None:
+                raise ValueError("Web run already exists")
+            exchange = f"{story_web._WEB_PREFIX}/{run}/{secrets.token_hex(5)}"
+            prompts = _repair_prompts(run, via, web_slug=slug, web_prefix=exchange)
+            record = dict(run=run, version=4, via=via, bindings={fid: {"file": fid} for fid in packets},
+                          exchange=exchange, web_slug=slug, web_publish_state="prepared", job=job,
+                          est_tokens=b_tokens, slots=b_slots)
+            lib.persist(record)
+            for attempt in attempts.values():
+                attempt.update(web_slug=slug, exchange=exchange, web_base_sha=board_head)
+        else:
+            prompts = _repair_prompts(run, via, folder=folder, zip_path=zip_path)
+            agent_prompt = prompts.get("agent") or files["AGENTS.md"].decode()
+            zip_prompt = prompts.get("zip") or (files["AGENTS.md"].decode() + "\n" + dispatch.DIRECT)
+            if via in {"zip", "hybrid"}:
+                dispatch._write_zip(zip_path, files, zip_prompt)
+            if via in {"agent", "hybrid"}:
+                dispatch._write_job(folder, files, agent_prompt)
+                worker.check_job_hygiene(folder, expected=job)
+
+        primary_prompt = prompts.get("web" if publish else ("zip" if via == "zip" else "agent"), "")
+        if not first_prompt:
+            first_prompt = primary_prompt
+        destination = f"https://github.com/{slug}/tree/main/{exchange}" if publish else str(
+            zip_path if via == "zip" else folder
+        )
+        for r, *_ in chunk:
+            r.update(phase="Running", glossary=glossary.digest,
+                     attempt=dict(attempts[r["key"]], job=job, names=list(packets),
+                                  destination=destination, est_tokens=b_tokens, slots=b_slots,
+                                  prompt=primary_prompt))
+            state.save(audit, r)
+        if publish:
+            record["web_publish_state"] = "publishing"
+            lib.persist(record)
+            published = lib._publish_packets(record, packets)
+            lib.persist(published)
+            destination = published["destination"]
+            for r, *_ in chunk:
+                r["attempt"]["destination"] = destination
+                state.save(audit, r)
+        batch_summaries.append(f"{bid}: {len(chunk)} ep ({b_tokens:,} tok / {b_slots} slots)" if bid else destination)
+
+    copied = dashboard.copy_to_clipboard(first_prompt) if first_prompt else False
+    if multi_batch:
+        hint = f"{lib.exchange_dir} ({len(chunks)} {via} batches: {', '.join(batch_summaries)})"
+        if via in {"zip", "hybrid"}:
+            hint += f" | Return ZIPs to: {lib.root / 'inbox'}"
+        if copied:
+            hint += " (b01 prompt copied to clipboard)"
+        return hint
+    folder = lib.exchange_dir
+    hint = batch_summaries[0]
+    if via in {"agent", "hybrid"}:
+        hint += f" | PROMPT.txt: {folder / 'PROMPT.txt'}"
+    if via in {"zip", "hybrid"}:
+        hint += f" | Return ZIP to: {folder.with_suffix('.results.zip')} or {lib.root / 'inbox'}"
+    if copied:
+        hint += " (prompt copied to clipboard)"
+    return hint
+
+
+def _web_inputs(lib, attempt):
+    """Recreate the single mixed assignment, including the pre-journal Web format."""
+    packets = {}
+    for fid in attempt["names"]:
+        if not worker.SAFE_NAME.fullmatch(fid) or fid in packets:
+            raise ValueError("Invalid Web packet identity")
+        private = worker.read(config.checked(lib.private / (fid + ".json")))
+        packets[fid] = worker.encode(private["packet"])
+    run = attempt["run"]
+    local, job = dispatch._job_files(run, MIXED, "web", None, packets, {}, [])
+    if job != attempt["job"]:
+        raise ValueError("Web assignment differs from the reserved job")
+    files, _ = dispatch._job_files(run, MIXED, "web", None, packets, {}, [], include_agents_md=False)
+    files["WORKER_RULES.md"] = local["AGENTS.md"]
+    return files
+
+
+def _git_blob_id(data):
+    return hashlib.sha1(f"blob {len(data)}\0".encode() + data, usedforsecurity=False).hexdigest()
+
+
+def _reconcile_web(lib, attempt):
+    """Recover only the reserved run. No publication occurs during collection."""
+    run = attempt["run"]
+    bindings = {fid: {"file": fid} for fid in attempt["names"]}
+    path = config.checked(lib.private / "web.json")
+    has_receipt = path.exists()
+    record = lib.current(run) if has_receipt else dict(run=run, version=4, via="web", bindings=bindings)
+    if (record["bindings"] != bindings or record["via"] != "web" or record["version"] != 4
+            or record.get("job", attempt["job"]) != attempt["job"]):
+        raise ValueError("Web receipt does not match this repair job")
+    if "exchange" in attempt and has_receipt and (
+            record.get("exchange") != attempt["exchange"]
+            or record.get("web_slug", "").casefold() != attempt["web_slug"].casefold()
+            or record.get("job") != attempt["job"]):
+        raise ValueError("Web publication identity changed")
+    status = record.get("web_publish_state")
+    if status == "published":
+        return True
+    if status == "prepared" and "exchange" in attempt:
+        return False
+    if has_receipt and status not in ("publishing", "partial"):
+        raise ValueError("Unknown Web publication state")
+
+    slug = attempt.get("web_slug") or record.get("web_slug") or story_web.repair_board(lib)
+    head, blobs = story_web.repair_publication(lib, run, slug)
+    if blobs is None:
+        if head != attempt.get("web_base_sha") or record.get("web_pub_sha") or record.get("web_shards"):
+            raise ValueError("Cannot confirm Web publication. Check the original board.")
+        return False
+    prefixes = {name.split("/", 1)[0] for name in blobs}
+    if len(prefixes) != 1:
+        raise ValueError("Missing or ambiguous Web assignment")
+    token = prefixes.pop()
+    base = f"{story_web._WEB_PREFIX}/{run}/{token}"
+    if (not re.fullmatch(r"[a-f0-9]{10}", token)
+            or base != attempt.get("exchange", record.get("exchange", base))):
+        raise ValueError("Unexpected Web assignment location")
+    expected = {f"{token}/{name}": _git_blob_id(data) for name, data in _web_inputs(lib, attempt).items()}
+    if {k: v for k, v in blobs.items() if not k.startswith(f"{token}/results/")} != expected:
+        raise ValueError("Incomplete or conflicting Web assignment")
+    url = f"https://github.com/{slug}/tree/main/{base}"
+    record.update(exchange=base, web_slug=slug, web_prefix=base, web_branch=f"misora/{run}/b01",
+                  web_url=url, destination=url, web_publish_state="published", web_verified_sha=head,
+                  job=attempt["job"])
+    lib.persist(record)
+    return True
+
+

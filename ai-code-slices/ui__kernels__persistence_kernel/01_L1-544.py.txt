@@ -1,0 +1,544 @@
+"""Document synchronization, saves, checkpoints and reloads."""
+
+from __future__ import annotations
+
+import re
+from typing import Any, Dict, List, Optional, Set, Tuple, Union
+
+from ui.legacy_seam import legacy_host as legacy
+
+
+def _saved_text(content, newline):
+    """Mirror encode_with_metadata's newline conversion for stale-disk checks."""
+    return re.sub(r"\r\n|\r|\n", newline, content) if newline else content
+
+
+def _invalidate_search_cache_path(self, path: Optional[Union[str, legacy.Path]]) -> None:
+    """Evict a modified file path from ProjectSearchEngine's session LRU cache if present."""
+    if not path:
+        return
+    engine = getattr(self, "search_engine", None)
+    inv = getattr(engine, "invalidate_path", None)
+    if callable(inv):
+        try:
+            inv(path)
+        except Exception:
+            pass
+
+
+def _get_backup_dir(self) -> legacy.Path:
+    """Return user-configured backup folder, defaulting to SCRIPT_DIR / 'backups'."""
+    if self.backup_folder:
+        p = legacy.Path(self.backup_folder)
+        p.mkdir(parents=True, exist_ok=True)
+        return p
+    default_bak = legacy.SCRIPT_DIR / "backups"
+    default_bak.mkdir(parents=True, exist_ok=True)
+    return default_bak
+
+
+def _clear_hidden_box0_widgets(self) -> None:
+    """Clear stale Box 0 widgets and move focus off them when Box 0 is hidden/inactive (T-15)."""
+    self._clear_widget_owners("box0")
+    if hasattr(self, "var_box0_title"):
+        try:
+            self.var_box0_title.set("")
+        except Exception:
+            pass
+    if hasattr(self, "var_box0_subtitle"):
+        try:
+            self.var_box0_subtitle.set("")
+        except Exception:
+            pass
+    txt_sum = getattr(self, "txt_box0_summary", None)
+    if txt_sum is not None:
+        try:
+            if txt_sum.winfo_exists():
+                txt_sum.delete("1.0", legacy.tk.END)
+        except Exception:
+            pass
+    try:
+        self._update_box0_char_counter()
+    except Exception:
+        pass
+    box0_widgets = tuple(
+        w for w in (
+            getattr(self, "entry_box0_title", None),
+            getattr(self, "entry_box0_subtitle", None),
+            txt_sum,
+        )
+        if w is not None
+    )
+    if box0_widgets:
+        try:
+            focused = self.focus_get()
+        except Exception:
+            focused = None
+        if focused in box0_widgets:
+            target_w = None
+            if not (getattr(self, "var_continuous_view", None) and self.var_continuous_view.get()):
+                dlg_w = getattr(self, "txt_dialogue", None)
+                try:
+                    if dlg_w is not None and dlg_w.winfo_exists() and str(dlg_w.cget("state")) != "disabled":
+                        target_w = dlg_w
+                except Exception:
+                    target_w = None
+            try:
+                if target_w is not None:
+                    target_w.focus_set()
+                else:
+                    self.focus_set()
+            except Exception:
+                pass
+
+
+def _expected_widget_owner(self, kind: str) -> Optional[Tuple[Any, Any, str]]:
+    """Return canonical (doc_id, box_uid_or_marker, file_path) for the active target of `kind`."""
+    fp_key = str(getattr(self, "current_file_path", None) or "")
+    session = vars(self).get("subtitle_session")
+    if session:
+        rows = getattr(getattr(session, "doc", None), "rows", None) or ()
+        idx = getattr(session, "index", -1)
+        if kind == "subtitle" and isinstance(idx, int) and 0 <= idx < len(rows):
+            return (id(session.doc), rows[idx].uid, fp_key)
+        return None
+    doc = getattr(self, "current_doc", None)
+    if kind == "box0":
+        if doc is not None and doc.has_metadata() and getattr(self, "is_box0_active", False):
+            return (id(doc), "BOX0", fp_key)
+        return None
+    if kind == "continuous":
+        if doc is None and fp_key:
+            return (None, "PLAIN_TEXT_CONTINUOUS", fp_key)
+        return None
+    if kind in ("dialogue", "quick_edit", "speaker"):
+        if getattr(self, "is_box0_active", False):
+            return None
+        if doc is not None:
+            boxes = getattr(doc, "boxes", None)
+            idx = getattr(self, "current_box_idx", -1)
+            if not boxes or not (0 <= idx < len(boxes)):
+                return None
+            return (id(doc), legacy._get_box_uid(boxes[idx]), fp_key)
+        if kind == "dialogue" and fp_key:
+            return (None, "PLAIN_TEXT", fp_key)
+        return None
+    return None
+
+
+def _stamp_widget_owner(self, kind: str, owner: Optional[Tuple[Any, Any, str]]) -> None:
+    """Record which document/box currently owns an editor widget's contents."""
+    owners = getattr(self, "_widget_owners", None)
+    if not isinstance(owners, dict):
+        owners = {"dialogue": None, "continuous": None, "box0": None, "quick_edit": None, "speaker": None, "subtitle": None}
+        self._widget_owners = owners
+    owners[kind] = owner
+    meta = getattr(self, "_widget_owner_meta", None)
+    if not isinstance(meta, dict):
+        meta = {}
+        self._widget_owner_meta = meta
+    meta[kind] = (str(getattr(self, "_active_doc_lifetime_id", "") or ""), kind) if owner is not None else None
+
+
+def _clear_widget_owners(self, *kinds: str) -> None:
+    """Invalidate ownership markers for the given widget kinds (or all if omitted)."""
+    owners = getattr(self, "_widget_owners", None)
+    if not isinstance(owners, dict):
+        owners = {"dialogue": None, "continuous": None, "box0": None, "quick_edit": None, "speaker": None, "subtitle": None}
+        self._widget_owners = owners
+    meta = getattr(self, "_widget_owner_meta", None)
+    if not isinstance(meta, dict):
+        meta = {}
+        self._widget_owner_meta = meta
+    for k in (kinds if kinds else ("dialogue", "continuous", "box0", "quick_edit", "speaker", "subtitle")):
+        owners[k] = None
+        meta[k] = None
+
+
+def _widget_owner_matches(self, kind: str) -> bool:
+    """Return True iff the widget's populated owner matches active doc lifetime, box UID, and field (S04-B10)."""
+    owners = getattr(self, "_widget_owners", None)
+    if not isinstance(owners, dict):
+        return False
+    expected = self._expected_widget_owner(kind)
+    actual = owners.get(kind)
+    if expected is None or actual is None:
+        return False
+    if actual != expected:
+        return False
+    meta = getattr(self, "_widget_owner_meta", None)
+    if isinstance(meta, dict) and kind in meta and meta[kind] is not None:
+        stamped_lifetime, stamped_kind = meta[kind]
+        cur_lifetime = str(getattr(self, "_active_doc_lifetime_id", "") or "")
+        if stamped_kind != kind or stamped_lifetime != cur_lifetime:
+            return False
+    return True
+
+
+def _flush_active_widget(self) -> bool:
+    """Explicitly resolve the active editor widget and commit any pending edits (S1/S3/S04-B09/B11).
+
+    Returns True if flushed cleanly or no active widget, False on commit failure.
+    """
+    if getattr(self, "current_file_path", None) is None:
+        return True
+
+    if vars(self).get("subtitle_session"):
+        workspace = vars(self).get("_subtitle_workspace")
+        return workspace is None or workspace.flush_pending_edits()
+
+    try:
+        if self._flush_quick_edit_session() is False:
+            return False
+    except Exception as e:
+        if getattr(self, "logger", None):
+            self.logger.exception("Failed to flush Quick Edit session:", e)
+        legacy.messagebox.showerror("Edit Commit Error", f"Could not preserve Quick Edit changes:\n{e}")
+        return False
+
+    widget = None
+    is_cont = bool(getattr(self, "var_continuous_view", None) and self.var_continuous_view.get())
+    compiled = bool(getattr(self, "var_preview_compiled", None) and self.var_preview_compiled.get())
+
+    if is_cont:
+        if getattr(self, "current_doc", None) is None and not compiled:
+            candidate = getattr(self, "txt_continuous", None)
+            if candidate is not None and candidate.winfo_exists():
+                is_disabled = False
+                if hasattr(candidate, "cget"):
+                    try:
+                        is_disabled = (str(candidate.cget("state")) == "disabled")
+                    except Exception:
+                        is_disabled = False
+                owners = getattr(self, "_widget_owners", None)
+                has_cont_slot = isinstance(owners, dict) and "continuous" in owners
+                owner_ok = (
+                    self._widget_owner_matches("continuous")
+                    if has_cont_slot
+                    else self._widget_owner_matches("dialogue")
+                )
+                if not is_disabled and owner_ok:
+                    widget = candidate
+        # Technique A txt_all_script is read-only; still flush entry_speaker below if focused
+    else:
+        if getattr(self, "is_box0_active", False):
+            candidate = getattr(self, "txt_box0_summary", None)
+            if candidate is not None and candidate.winfo_exists() and self._widget_owner_matches("box0"):
+                widget = candidate
+        else:
+            candidate = getattr(self, "txt_dialogue", None)
+            if candidate is not None and candidate.winfo_exists() and self._widget_owner_matches("dialogue"):
+                widget = candidate
+
+    if widget is not None:
+        try:
+            self._commit_widget_edit(widget)
+        except Exception as e:
+            if getattr(self, "logger", None):
+                self.logger.exception("Failed to flush pending edit:", e)
+            legacy.messagebox.showerror("Edit Commit Error", f"Could not preserve the current edit:\n{e}")
+            return False
+
+    try:
+        focused = self.focus_get() if hasattr(self, "focus_get") else None
+    except Exception:
+        focused = None
+    in_speaker = False
+    if focused is not None:
+        try:
+            in_speaker = (
+                focused == getattr(self, "entry_speaker", None)
+                or self._is_widget_in_speaker_popup(focused)
+            )
+        except Exception:
+            in_speaker = False
+    if in_speaker:
+        try:
+            self._close_speaker_autocomplete()
+        except Exception:
+            pass
+        if self._widget_owner_matches("speaker"):
+            try:
+                doc = getattr(self, "current_doc", None)
+                pending_sp_change = False
+                if (
+                    doc is not None
+                    and getattr(doc, "boxes", None)
+                    and bool(getattr(doc, "supports_speaker_edit", True))
+                    and not getattr(self, "is_box0_active", False)
+                    and 0 <= getattr(self, "current_box_idx", -1) < len(doc.boxes)
+                    and not self.is_box_locked(self.current_box_idx)
+                    and hasattr(self, "speaker_var")
+                ):
+                    norm_sp = legacy.PLAYER_PLACEHOLDER_RE.sub("{0}", self.speaker_var.get())
+                    pending_sp_change = (norm_sp != doc.boxes[self.current_box_idx].speaker)
+                committed = self._commit_speaker_edit(source="flush")
+                if pending_sp_change and committed is False:
+                    return False
+            except Exception as e:
+                if getattr(self, "logger", None):
+                    self.logger.exception("Failed to flush pending speaker edit:", e)
+                legacy.messagebox.showerror("Edit Commit Error", f"Could not preserve the current speaker edit:\n{e}")
+                return False
+    return True
+
+
+def _doc_checkpoint_content(doc: Any, plain_text: str = "") -> str:
+    """Return deterministic checkpoint content string for StoryDocument, LipSyncOthersDocument, or plain text."""
+    if doc is None:
+        return plain_text
+    if getattr(doc, "doc_kind", None) == "movie_subtitle":
+        return doc.canonical_checkpoint_digest()
+    if callable(getattr(doc, "to_checkpoint_text", None)):
+        return doc.to_checkpoint_text()
+    return doc.to_v2_text()
+
+
+def _save_bundle_for_doc(
+    self,
+    env: Any,
+    obj: Any,
+    doc: Any,
+    out_path: Union[str, legacy.Path],
+    *,
+    backup_dir: Optional[legacy.Path] = None,
+    expected_source_sha256: Optional[str] = None,
+) -> int:
+    """Dispatch verified atomic bundle save by document kind."""
+    if getattr(doc, "doc_kind", None) == "movie_subtitle":
+        return legacy.save_bundle_subtitle(env, obj, doc, out_path, backup_dir=backup_dir,
+                                    expected_source_sha256=expected_source_sha256)
+    if self._is_lipsync_doc(doc):
+        return legacy.save_bundle_lipsync(
+            env,
+            obj,
+            doc,
+            out_path,
+            backup_dir=backup_dir,
+            expected_source_sha256=expected_source_sha256,
+        )
+    return legacy.save_bundle_story(
+        env,
+        obj,
+        doc,
+        out_path,
+        backup_dir=backup_dir,
+        expected_source_sha256=expected_source_sha256,
+    )
+
+
+def _refresh_entry_source_fingerprint(
+    self, entry: Optional[Dict[str, Any]], file_path: legacy.Path
+) -> Optional[legacy.FileFingerprint]:
+    """Refresh entry['source_fingerprint'] after bundle write/reload without failing save."""
+    fp: Optional[legacy.FileFingerprint] = None
+    try:
+        p = legacy.Path(file_path)
+        if p.is_file():
+            fp = legacy.compute_file_fingerprint(p)
+    except Exception as exc:
+        if getattr(self, "logger", None):
+            self.logger.warning(
+                "File I/O",
+                f"Could not refresh bundle fingerprint for '{file_path}': {exc}",
+            )
+        fp = None
+    if isinstance(entry, dict):
+        entry["source_fingerprint"] = fp
+    return fp
+
+
+def _get_artificial_box_registry_path(self) -> legacy.Path:
+    """Return app-local SHA-256 artificial-box registry path alongside CONFIG_PATH."""
+    return legacy.Path(legacy.CONFIG_PATH).parent / "misora_artificial_boxes.json"
+
+
+def _get_file_sha256_safe(self, file_path: legacy.Path, entry: Optional[Dict[str, Any]] = None) -> str:
+    """Reuse entry source_fingerprint SHA-256 when present, else compute safely."""
+    if isinstance(entry, dict):
+        fp_obj = entry.get("source_fingerprint")
+        sha = getattr(fp_obj, "sha256", None)
+        if isinstance(sha, str) and sha:
+            return sha
+    try:
+        p = legacy.Path(file_path)
+        if p.is_file():
+            return legacy.compute_file_fingerprint(p).sha256
+    except Exception:
+        pass
+    return ""
+
+
+def _mark_document_dirty(self, file_path: Optional[Union[str, legacy.Path]]) -> None:
+    """Flag-only dirty marker — ZERO Tk calls, ZERO dock/title rebuilds (Rule 13 / S2).
+
+    Mutates only open_documents[path]["dirty"] and self.is_dirty.
+    Safe to call from worker threads (BatchTranslateDialog.worker) provided ZERO Tk ops follow.
+    """
+    if not file_path:
+        return
+    p = legacy.Path(file_path).resolve()
+    if p in self.open_documents:
+        self.open_documents[p]["dirty"] = True
+    if self.current_file_path and legacy.Path(self.current_file_path).resolve() == p:
+        self.is_dirty = True
+
+
+def _dirty_state_changed(self) -> None:
+    """Pure UI synchronization: title *, Opened Files dock, undo/redo menu states (S2).
+
+    Mirrors self.is_dirty from open_documents[path]["dirty"] when the active document is cached.
+    When the active path is NOT in open_documents (e.g., test_34 synthetic tmp path), PRESERVES
+    the current self.is_dirty value unchanged.
+    Calls _refresh_opened_files_list() exactly once.
+    NEVER derives dirty state from undo_journal.is_clean() — that was the cross-file clobber bug.
+    """
+    if self.current_file_path:
+        p = legacy.Path(self.current_file_path).resolve()
+        if p in self.open_documents:
+            # Mirror from authoritative per-document entry
+            self.is_dirty = bool(self.open_documents[p].get("dirty", False))
+        # If NOT in open_documents: preserve self.is_dirty unchanged (do not reset to False)
+
+    try:
+        self.title(self._build_window_title())
+    except Exception:
+        pass
+
+    self._refresh_opened_files_list()
+    self._sync_edit_menu_states()
+
+
+def _track_modified_box_uid(self, box_or_index: Any) -> None:
+    """Keep stable box UIDs aligned with modified indices before XUAT resync."""
+    box = box_or_index
+    if isinstance(box_or_index, int):
+        doc = getattr(self, "current_doc", None)
+        if doc is None or not (0 <= box_or_index < len(getattr(doc, "boxes", []) or [])):
+            return
+        box = doc.boxes[box_or_index]
+    b_uid = legacy._get_box_uid(box)
+    if b_uid is not None:
+        if not hasattr(self, "_modified_box_uids"):
+            self._modified_box_uids = set()
+        self._modified_box_uids.add(b_uid)
+
+
+def _sync_modified_uids_from_indices(self) -> None:
+    """Lift valid _modified_boxes indices into _modified_box_uids before structural AST mutations."""
+    if not hasattr(self, "_modified_box_uids"):
+        self._modified_box_uids = set()
+    if not self.current_doc or not getattr(self.current_doc, "boxes", None):
+        return
+    for idx in getattr(self, "_modified_boxes", set()):
+        if 0 <= idx < len(self.current_doc.boxes):
+            b_uid = legacy._get_box_uid(self.current_doc.boxes[idx])
+            if b_uid is not None:
+                self._modified_box_uids.add(b_uid)
+
+
+def _clearable_xuat_sets(result: legacy.BatchSyncResult, meta: Dict[str, Any], extra_uids: Optional[Set[int]] = None) -> Tuple[Set[int], Set[int], Set[str]]:
+    """Map BatchSyncResult token outcomes back to clearable UIDs, indices, and retained failed tokens."""
+    clearable_tokens = result.succeeded_tokens | result.unmatched_tokens
+    failed_tokens = (
+        result.conflict_skipped_tokens
+        | result.freshness_failed_tokens
+        | result.io_failed_tokens
+    )
+    clearable_uids: Set[int] = {
+        uid for tok, uid in meta["token_to_uid"].items()
+        if uid is not None and tok in clearable_tokens
+    } | set(meta["ineligible_uids"]) | (set(extra_uids) if extra_uids else set())
+
+    clearable_indices: Set[int] = set(meta["ineligible_indices"])
+    for tok in clearable_tokens:
+        clearable_indices.update(meta["token_to_indices"].get(tok, ()))
+    for uid, idxs in meta["uid_to_indices"].items():
+        if uid in clearable_uids:
+            clearable_indices.update(idxs)
+    return clearable_uids, clearable_indices, failed_tokens
+
+
+def _sync_active_doc_from_widgets(self) -> None:
+    """Commit active box0/speaker/dialogue widget edits into current_doc before save/inject."""
+    if not getattr(self, "current_doc", None):
+        return
+    if getattr(self, "is_box0_active", False):
+        self._on_box0_metadata_edited()
+        return
+    if not 0 <= self.current_box_idx < len(self.current_doc.boxes):
+        return
+    if self.var_continuous_view.get():
+        self._sync_continuous_box_from_widget()
+    elif (vars(self).get("_widget_owners") and self._widget_owner_matches("dialogue")
+          and self.txt_dialogue.get("1.0", "end-1c") != self.current_doc.boxes[self.current_box_idx].clean_text):
+        if not self._on_dialogue_edited():
+            raise ValueError("Could not commit the active dialogue before saving.")
+
+    # Use the speaker transaction so a merge retains its full records undo.
+    if (getattr(self.current_doc, "supports_speaker_edit", True)
+            and vars(self).get("_widget_owners") and self._widget_owner_matches("speaker")):
+        box = self.current_doc.boxes[self.current_box_idx]
+        if legacy.PLAYER_PLACEHOLDER_RE.sub("{0}", self.speaker_var.get()) != box.speaker:
+            if not self._commit_speaker_edit(source="flush"):
+                raise ValueError("Could not commit the active speaker before saving.")
+
+
+def _resolve_dirty_raw_mode_before_save(self, action_label: str = "Save") -> bool:
+    """Prompt Apply / Discard / Cancel when exiting dirty Raw Commands edit mode on Save (S04-B06)."""
+    if not vars(self).get("_raw_edit_mode"):
+        return True
+    doc = getattr(self, "current_doc", None)
+    txt_raw = getattr(self, "txt_raw", None)
+    raw_dirty = False
+    if doc is not None and txt_raw is not None:
+        try:
+            if not hasattr(txt_raw, "winfo_exists") or txt_raw.winfo_exists():
+                raw_dirty = (txt_raw.get("1.0", "end-1c") != doc.to_v2_text())
+        except Exception:
+            raw_dirty = True
+    if not raw_dirty:
+        self._exit_raw_edit_mode(refresh=False)
+        return True
+
+    ans = legacy.messagebox.askyesnocancel(
+        "Unapplied Raw Commands",
+        f"Raw Commands edit mode contains unapplied changes.\n\n"
+        f"Yes: Apply Raw Commands before {action_label}\n"
+        f"No: Discard Raw Commands draft and continue {action_label}\n"
+        f"Cancel: Keep Raw Commands draft and cancel {action_label}",
+        default=legacy.messagebox.CANCEL,
+        icon=legacy.messagebox.WARNING,
+        parent=self,
+    )
+    if ans is None:
+        return False
+    if ans is False:
+        self._exit_raw_edit_mode(refresh=True)
+        return True
+    apply_ok = self.on_apply_raw_commands(confirm=False, preserve_draft_on_error=True)
+    return bool(apply_ok)
+
+
+def on_save(self) -> bool:
+    """Repack and save the active file in-place, with optional XUAT dictionary sync.
+
+    Returns True on successful primary save, False on failure or no active file (S2).
+    Secondary XUAT failure logs a warning, retains _modified_boxes, and returns True.
+    """
+    if not self.current_file_path:
+        legacy.messagebox.showinfo("Nothing to Save", "No active file is open.")
+        return False
+
+    if vars(self).get("subtitle_session"):
+        return self._save_document_entry(self.current_file_path)
+    if not _resolve_dirty_raw_mode_before_save(self, action_label="Save"):
+        return False
+    self._flush_quick_edit_session()
+    cur_p = legacy.Path(self.current_file_path).resolve()
+    matched_k = self._find_open_doc_key(cur_p)
+    doc_key = matched_k if matched_k is not None else cur_p
+    active_entry = self.open_documents.get(doc_key)
+    return _persist_document_core(self, cur_p, doc_key, active_entry, active=True, from_widgets=True)
+
+

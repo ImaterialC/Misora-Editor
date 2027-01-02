@@ -1,0 +1,545 @@
+"""Saved checkpoints, undo and redo navigation, and delta replay."""
+
+from __future__ import annotations
+
+import inspect
+import os
+from typing import Any, Dict, List, Optional, Set, Tuple, Union
+
+from ui.kernels import adv_host_kernel
+from ui.legacy_seam import legacy_host as host
+
+
+class _IncompleteCompensationError(RuntimeError):
+    """Raised when rollback/compensation after a failed replay could not be fully verified."""
+
+    def __init__(self, message: str, affected_paths: Optional[List[Any]] = None) -> None:
+        super().__init__(message)
+        self.affected_paths: List[Any] = list(affected_paths or ())
+
+
+class _BulkReplayRolledBackError(RuntimeError):
+    """Raised when a BulkFileDelta failed partway but reverse compensation was fully verified."""
+
+
+def _canon_path_key(path: Any) -> str:
+    try:
+        resolved = str(host.Path(path).resolve())
+    except Exception:
+        resolved = str(path)
+    return os.path.normcase(os.path.normpath(resolved))
+
+
+def _record_saved_checkpoint(self, file_path: Optional[Union[str, host.Path]],
+                              doc: Optional[Any], plain_text: str = "") -> None:
+    """Record saved-state fingerprint for a document (S2 / Rule 13).
+
+    Story docs: SHA-256 of doc.to_v2_text(). Plain-text: SHA-256 of plain_text.
+    Called at: open_file() fresh load, open_file() reload_from_disk=True, on_save() primary success.
+    Never mutates dirty flags; purely stores a comparison baseline.
+    """
+    if not file_path:
+        return
+    key = str(host.Path(file_path).resolve())
+    try:
+        content = self._doc_checkpoint_content(doc, plain_text)
+        self._saved_state_checkpoints[key] = host.hashlib.sha256(
+            content.encode("utf-8", errors="replace")
+        ).hexdigest()
+    except Exception as exc:
+        self._saved_state_checkpoints.pop(key, None)
+        if getattr(self, "logger", None):
+            self.logger.warning("Checkpoint", f"Failed recording saved checkpoint for '{key}': {exc}")
+
+    try:
+        adv_host_kernel.record_saved_baseline(self, key, doc)
+    except Exception as exc:
+        if getattr(self, "logger", None):
+            self.logger.warning("ADV", f"Failed recording ADV saved baseline for '{key}': {exc}")
+
+
+def _evaluate_checkpoints_for_op(self, op: Any) -> None:
+    """After undo/redo delta loop: compare live fingerprints to saved checkpoints (S2).
+
+    For each path touched by the op:
+    - If a checkpoint exists and the live fingerprint matches → mark clean.
+    - If no checkpoint exists → leave dirty as set by _mark_document_dirty (never clear speculatively).
+    """
+    touched: set = set()
+    for delta in op.deltas:
+        fp = getattr(delta, "file_path", None)
+        if fp:
+            try:
+                touched.add(host.Path(fp).resolve())
+            except Exception:
+                pass
+        elif hasattr(delta, "per_file"):
+            for item in delta.per_file:
+                try:
+                    fpath_str = item[0]
+                    touched.add(host.Path(fpath_str).resolve())
+                except Exception:
+                    pass
+    if self.current_file_path:
+        try:
+            touched.add(host.Path(self.current_file_path).resolve())
+        except Exception:
+            pass
+
+    for p in touched:
+        key = str(p)
+        entry = self.open_documents.get(p)
+        if entry is None and hasattr(self, "_find_open_doc_key"):
+            open_k = self._find_open_doc_key(p)
+            if open_k is not None:
+                entry = self.open_documents.get(open_k)
+                key = str(open_k)
+        if entry is not None:
+            if entry.get("stale_disk_diverged", False):
+                entry["dirty"] = True
+                if self.current_file_path:
+                    try:
+                        if self._norm_meta_path_key(self.current_file_path) == self._norm_meta_path_key(p):
+                            self.is_dirty = True
+                    except Exception:
+                        pass
+                continue
+            saved_fp = self._saved_state_checkpoints.get(key)
+            if not isinstance(saved_fp, str) or not saved_fp:
+                # Baseline absent or invalidated (e.g. failed checkpoint snapshot):
+                # consult undo_journal revision when file has recorded journal history.
+                journal = getattr(self, "undo_journal", None)
+                if journal is not None and hasattr(journal, "_lock"):
+                    try:
+                        with journal._lock:
+                            j_state = journal._get_state(p)
+                            has_history = bool(
+                                j_state.undo_stack
+                                or j_state.redo_stack
+                                or j_state.saved_revision != 0
+                                or getattr(j_state, "quarantined_ops", None)
+                            )
+                            is_clean = (
+                                j_state.saved_revision is not None
+                                and j_state.revision == j_state.saved_revision
+                            )
+                        if has_history:
+                            entry["dirty"] = not is_clean
+                            if self.current_file_path:
+                                try:
+                                    if self._norm_meta_path_key(self.current_file_path) == self._norm_meta_path_key(p):
+                                        self.is_dirty = not is_clean
+                                except Exception:
+                                    pass
+                    except Exception as exc:
+                        if getattr(self, "logger", None):
+                            self.logger.warning("Checkpoint", f"Fallback dirty evaluation failed for '{key}': {exc}")
+                continue
+            try:
+                doc = entry["subtitle"].doc if entry.get("subtitle") else entry.get("doc")
+                live_content = self._doc_checkpoint_content(doc, entry.get("plain_text", ""))
+                live_fp = host.hashlib.sha256(live_content.encode("utf-8", errors="replace")).hexdigest()
+            except Exception as exc:
+                if getattr(self, "logger", None):
+                    self.logger.warning("Checkpoint", f"Failed computing live checkpoint for '{key}': {exc}")
+                if any(getattr(d, "native_adv_override", None) is not None for d in op.deltas):
+                    raise
+                continue
+
+            is_clean = (live_fp == saved_fp)
+            entry["dirty"] = not is_clean
+            if self.current_file_path:
+                try:
+                    if self._norm_meta_path_key(self.current_file_path) == self._norm_meta_path_key(p):
+                        self.is_dirty = not is_clean
+                except Exception:
+                    pass
+        elif self.current_file_path:
+            try:
+                if host.Path(self.current_file_path).resolve() == p and hasattr(self, "undo_journal"):
+                    is_clean = self.undo_journal.is_clean(p)
+                    self.is_dirty = not is_clean
+            except Exception:
+                pass
+
+
+def _confirm_closed_files_for_op(self, op: Any, is_undo: bool = True) -> bool:
+    """Prompt before modifying closed files on disk during Undo/Redo (BUG-24 / AGENTS.md §16)."""
+    if not op or not hasattr(op, "deltas"):
+        return True
+
+    closed_paths: List[host.Path] = []
+    all_paths: List[host.Path] = []
+    for delta in op.deltas:
+        if isinstance(delta, host.BulkFileDelta):
+            for item in delta.per_file:
+                fp = host.Path(item[0]).resolve()
+                all_paths.append(fp)
+                if self._find_open_doc_key(fp) is None:
+                    closed_paths.append(fp)
+
+    if not closed_paths:
+        return True
+
+    action = "Undo" if is_undo else "Redo"
+    file_lines = []
+    for p in all_paths:
+        status = " (closed - will touch disk)" if p in closed_paths else " (open tab)"
+        file_lines.append(f"  • {p.name}{status}")
+
+    msg = (
+        f"{action} across multiple files:\n\n"
+        f"Operation: {getattr(op, 'label', 'Bulk Operation')}\n\n"
+        f"The following {len(all_paths)} file(s) will be modified on disk,\n"
+        f"including {len(closed_paths)} file(s) not currently open:\n\n"
+        + "\n".join(file_lines)
+        + f"\n\nProceed with {action} across these files?"
+    )
+    ans = host.messagebox.askyesno(
+        f"Confirm Multi-File {action}",
+        msg,
+        default=host.messagebox.NO,
+        icon=host.messagebox.WARNING,
+    )
+    return bool(ans)
+
+
+def _restore_failed_undo_op(self, cur_fp: Optional[str], op: Any, was_undo: bool) -> None:
+    """Restore undo_journal stack & revision if applying an operation fails or aborts (MAP-013/032)."""
+    journal = getattr(self, "undo_journal", None)
+    if journal is None or not hasattr(journal, "_lock"):
+        return
+    with journal._lock:
+        state = journal._get_state(cur_fp)
+        if was_undo:
+            if state.redo_stack and state.redo_stack[-1] is op:
+                state.redo_stack.pop()
+                state.undo_stack.append(op)
+                state.revision += 1
+        else:
+            if state.undo_stack and state.undo_stack[-1] is op:
+                state.undo_stack.pop()
+                state.redo_stack.append(op)
+                state.revision -= 1
+
+
+def _should_sync_clean_view_after_history(self) -> bool:
+    """Page View remains editable alongside a story preview."""
+    if getattr(self, "is_box0_active", False):
+        return False
+    var_cont = getattr(self, "var_continuous_view", None)
+    if var_cont is not None and var_cont.get():
+        return False
+    var_prev = getattr(self, "var_preview_compiled", None)
+    if not self.current_doc and var_prev is not None and var_prev.get():
+        return False
+    return True
+
+
+def _after_undo_redo_jump(self, prev_target: int) -> str:
+    """Sync open-doc state, scroll/focus jumped editor, and return destination suffix when target changed."""
+    new_target = -1 if getattr(self, "is_box0_active", False) else int(getattr(self, "current_box_idx", 0))
+    cur_p = getattr(self, "current_file_path", None)
+    open_docs = getattr(self, "open_documents", None)
+    if cur_p and isinstance(open_docs, dict) and open_docs:
+        open_k = self._find_open_doc_key(cur_p) if hasattr(self, "_find_open_doc_key") else host.Path(cur_p).resolve()
+        if open_k and open_k in open_docs:
+            open_docs[open_k]["current_box_idx"] = max(0, int(getattr(self, "current_box_idx", 0)))
+            open_docs[open_k]["is_box0_active"] = bool(getattr(self, "is_box0_active", False))
+
+    if new_target != prev_target:
+        var_cont = getattr(self, "var_continuous_view", None)
+        var_prev = getattr(self, "var_preview_compiled", None)
+        if not (var_cont is not None and var_cont.get()):
+            grab_fn = getattr(self, "grab_current", None)
+            try:
+                cur_grab = grab_fn() if callable(grab_fn) else None
+            except Exception:
+                cur_grab = None
+            if cur_grab is None or cur_grab == self:
+                target_w = None
+                if getattr(self, "is_box0_active", False):
+                    target_w = getattr(self, "txt_box0_summary", None)
+                elif self.current_doc or not (var_prev is not None and var_prev.get()):
+                    target_w = getattr(self, "txt_dialogue", None)
+                if target_w is not None:
+                    try:
+                        if target_w.winfo_exists():
+                            target_w.see("1.0")
+                            if str(target_w.cget("state")) != "disabled":
+                                target_w.focus_set()
+                    except Exception:
+                        pass
+        return " (Meta)" if new_target < 0 else f" (Box #{new_target + 1})"
+    return ""
+
+
+def _flush_before_history_op(self) -> bool:
+    """Flush pending active edits cleanly before moving undo/redo stacks (S04-B22)."""
+    flush_fn = getattr(self, "_flush_active_widget", None)
+    if callable(flush_fn):
+        try:
+            res = flush_fn()
+        except Exception as exc:
+            if getattr(self, "logger", None):
+                self.logger.exception("Failed flushing edits before Undo/Redo:", exc)
+            if hasattr(self, "set_status"):
+                self.set_status(f"Undo/Redo blocked: could not commit pending edit ({exc}).", is_error=True)
+            return False
+        if res is False:
+            return False
+        return True
+    try:
+        if hasattr(self, "_flush_quick_edit_session"):
+            if self._flush_quick_edit_session() is False:
+                return False
+        if hasattr(self, "_commit_widget_edit"):
+            self._commit_widget_edit()
+    except Exception as exc:
+        if getattr(self, "logger", None):
+            self.logger.exception("Failed flushing edits before Undo/Redo:", exc)
+        if hasattr(self, "set_status"):
+            self.set_status(f"Undo/Redo blocked: could not commit pending edit ({exc}).", is_error=True)
+        return False
+    return True
+
+
+def _collect_op_paths(self, op: Any, cur_fp: Optional[str]) -> List[host.Path]:
+    paths: Dict[str, host.Path] = {}
+    for delta in getattr(op, "deltas", ()) or ():
+        fp = getattr(delta, "file_path", None)
+        if fp:
+            try:
+                p = host.Path(fp).resolve()
+                paths[_canon_path_key(p)] = p
+            except Exception:
+                pass
+        elif hasattr(delta, "per_file"):
+            for item in getattr(delta, "per_file", ()) or ():
+                if item:
+                    try:
+                        p = host.Path(item[0]).resolve()
+                        paths[_canon_path_key(p)] = p
+                    except Exception:
+                        pass
+    if cur_fp:
+        try:
+            p = host.Path(cur_fp).resolve()
+            paths.setdefault(_canon_path_key(p), p)
+        except Exception:
+            pass
+    return list(paths.values())
+
+
+def _quarantine_incomplete_op(
+    self,
+    cur_fp: Optional[str],
+    op: Any,
+    affected_paths: Optional[List[Any]] = None,
+) -> List[str]:
+    """Quarantine half-applied operation and invalidate checkpoints/saved revisions (S04-B02/B21)."""
+    journal = getattr(self, "undo_journal", None)
+    if journal is not None and hasattr(journal, "quarantine_op"):
+        journal.quarantine_op(cur_fp, op)
+
+    path_map: Dict[str, host.Path] = {}
+    for p in _collect_op_paths(self, op, cur_fp):
+        path_map[_canon_path_key(p)] = p
+    for raw_p in (affected_paths or ()):
+        if raw_p:
+            try:
+                p = host.Path(raw_p).resolve()
+                path_map[_canon_path_key(p)] = p
+            except Exception:
+                pass
+
+    affected_names: List[str] = []
+    cur_norm = (
+        self._norm_meta_path_key(self.current_file_path)
+        if getattr(self, "current_file_path", None) and hasattr(self, "_norm_meta_path_key")
+        else ""
+    )
+    for p in path_map.values():
+        affected_names.append(p.name)
+        key = str(p)
+        if journal is not None and hasattr(journal, "invalidate_saved_revision"):
+            journal.invalidate_saved_revision(p)
+        if hasattr(self, "_saved_state_checkpoints") and isinstance(self._saved_state_checkpoints, dict):
+            self._saved_state_checkpoints.pop(key, None)
+        for attr in ("_adv_baselines", "_adv_saved_sources", "_adv_saved_effective"):
+            mapping = vars(self).get(attr)
+            if isinstance(mapping, dict):
+                mapping.pop(key, None)
+        open_docs = getattr(self, "open_documents", None)
+        if isinstance(open_docs, dict):
+            open_k = self._find_open_doc_key(p) if hasattr(self, "_find_open_doc_key") else (p if p in open_docs else None)
+            if open_k is not None and open_k in open_docs and isinstance(open_docs[open_k], dict):
+                open_docs[open_k]["dirty"] = True
+                open_docs[open_k]["stale_disk_diverged"] = True
+        if cur_norm and hasattr(self, "_norm_meta_path_key") and self._norm_meta_path_key(p) == cur_norm:
+            self.is_dirty = True
+    return affected_names
+
+
+def _run_history_step(self, *, is_undo: bool) -> None:
+    """Execute one Undo or Redo operation with transactional rollback and quarantine semantics."""
+    action = "Undo" if is_undo else "Redo"
+    past_verb = "Undid" if is_undo else "Redid"
+
+    if vars(self).get("_raw_edit_mode"):
+        with self.undo_journal._lock:
+            st = self.undo_journal._get_state(self.current_file_path)
+            stack = st.undo_stack if is_undo else st.redo_stack
+            if stack and any(getattr(d, "is_native_adv", False) for d in stack[-1].deltas):
+                self.lbl_status.config(text="Finish Raw editing before replaying a native command.")
+                return
+
+    if not _flush_before_history_op(self):
+        return
+
+    cur_fp = str(self.current_file_path) if self.current_file_path else None
+    if hasattr(self.undo_journal, "has_quarantined_ops") and self.undo_journal.has_quarantined_ops(cur_fp):
+        msg = (
+            f"{action} blocked: a previous history operation had incomplete recovery. "
+            "Reload or reconcile the document before replaying history."
+        )
+        if hasattr(self, "set_status"):
+            self.set_status(msg, is_error=True)
+        elif getattr(self, "lbl_status", None) is not None:
+            self.lbl_status.config(text=msg)
+        if getattr(self, "logger", None):
+            self.logger.warning("Edit", msg)
+        return
+
+    prev_target = -1 if getattr(self, "is_box0_active", False) else int(getattr(self, "current_box_idx", 0))
+
+    with self.undo_journal._lock:
+        state = self.undo_journal._get_state(cur_fp)
+        stack = state.undo_stack if is_undo else state.redo_stack
+        next_op = stack[-1] if stack else None
+
+    if next_op and not self._confirm_closed_files_for_op(next_op, is_undo=is_undo):
+        self.lbl_status.config(text=f"{action} cancelled.")
+        return
+
+    op = self.undo_journal.pop_undo(cur_fp) if is_undo else self.undo_journal.pop_redo(cur_fp)
+    if not op:
+        self.lbl_status.config(text=f"Nothing to {action.lower()}.")
+        return
+
+    self._last_history_failure_reason = ""
+    self._last_history_refresh_warnings = []
+
+    applied_deltas: List[Any] = []
+    failure_reason: Optional[str] = None
+    failure_exc: Optional[Exception] = None
+    incomplete_comp: Optional[_IncompleteCompensationError] = None
+    delta_iter = reversed(op.deltas) if is_undo else iter(op.deltas)
+
+    for delta in delta_iter:
+        try:
+            if self._apply_delta(delta, reverse=is_undo, refresh_ui=False) is False:
+                failure_reason = self._last_history_failure_reason or "a delta could not be applied"
+                break
+        except _IncompleteCompensationError as exc:
+            failure_reason = "incomplete compensation"
+            failure_exc = exc
+            incomplete_comp = exc
+            break
+        except Exception as exc:
+            failure_reason = "a delta raised an exception"
+            failure_exc = exc
+            break
+        applied_deltas.append(delta)
+
+    if failure_reason is not None:
+        rollback_ok = (incomplete_comp is None)
+        rollback_error: Optional[Exception] = incomplete_comp
+        affected_paths: List[Any] = list(incomplete_comp.affected_paths) if incomplete_comp is not None else []
+
+        if rollback_ok and not applied_deltas:
+            self._restore_failed_undo_op(cur_fp, op, was_undo=is_undo)
+        elif applied_deltas:
+            for applied_delta in reversed(applied_deltas):
+                try:
+                    if self._apply_delta(applied_delta, reverse=not is_undo, refresh_ui=False) is False:
+                        rollback_ok = False
+                        break
+                except _IncompleteCompensationError as exc:
+                    rollback_ok = False
+                    rollback_error = exc
+                    affected_paths.extend(exc.affected_paths)
+                    break
+                except Exception as exc:
+                    rollback_ok = False
+                    rollback_error = exc
+                    break
+            if rollback_ok:
+                self._restore_failed_undo_op(cur_fp, op, was_undo=is_undo)
+
+        if not rollback_ok:
+            affected_names = _quarantine_incomplete_op(self, cur_fp, op, affected_paths=affected_paths)
+        else:
+            affected_names = []
+
+        self._update_views()
+        if self._should_sync_clean_view_after_history():
+            self._sync_clean_view_to_current_box()
+        self._dirty_state_changed()
+        self._sync_edit_menu_states()
+
+        if rollback_ok:
+            detail = f"{action} aborted; the batch was rolled back and restored: {failure_reason}."
+            if failure_exc is not None:
+                detail += f" {failure_exc}"
+        else:
+            affected_str = f" Affected: {', '.join(affected_names)}." if affected_names else ""
+            detail = (
+                f"{action} aborted; rollback failed. The operation was quarantined and not restored to the "
+                f"{action} stack; reload or verify the document before retrying history operations.{affected_str}"
+            )
+            if rollback_error is not None:
+                detail += f" {rollback_error}"
+        msg = f"{detail} ({op.label})"
+        if hasattr(self, "set_status"):
+            self.set_status(msg, is_error=True)
+        elif getattr(self, "lbl_status", None) is not None:
+            self.lbl_status.config(text=msg)
+        if getattr(self, "logger", None):
+            self.logger.warning("Edit", msg)
+        return
+
+    refresh_warnings = list(getattr(self, "_last_history_refresh_warnings", ()) or ())
+    if len(op.deltas) == 1 and getattr(op.deltas[0], "is_native_adv", False):
+        if op.deltas[0].native_adv_override is None:
+            self._evaluate_checkpoints_for_op(op)
+        self._refresh_native_adv()
+        dest_suffix = ""
+    else:
+        self._update_views()
+        if self._should_sync_clean_view_after_history():
+            self._sync_clean_view_to_current_box()
+        dest_suffix = self._after_undo_redo_jump(prev_target)
+        self._evaluate_checkpoints_for_op(op)
+        self._dirty_state_changed()
+        if vars(self).get("adv_inspector"):
+            self.adv_inspector.cancel_edit()
+            self._update_char_overflow_indicator()
+    self._sync_edit_menu_states()
+    if refresh_warnings:
+        warn_names = ", ".join(name for name, _ in refresh_warnings)
+        warn_msg = (
+            f"{past_verb} disk changes ({op.label}), but cache refresh failed for: {warn_names}. "
+            "Reload diverged tab(s) before saving."
+        )
+        if hasattr(self, "set_status"):
+            self.set_status(warn_msg, is_error=True)
+        elif getattr(self, "lbl_status", None) is not None:
+            self.lbl_status.config(text=warn_msg)
+        if getattr(self, "logger", None):
+            self.logger.warning("Edit", warn_msg)
+    else:
+        self.lbl_status.config(text=f"{past_verb}: {op.label}{dest_suffix}")
+        self.logger.info("Edit", f"{past_verb} operation: {op.label}{dest_suffix}")
+
+

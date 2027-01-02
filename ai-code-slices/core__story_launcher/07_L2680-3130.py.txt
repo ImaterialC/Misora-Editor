@@ -1,0 +1,451 @@
+def installed_tools(args, cfg, paths, wrap, no_db, action, *, launcher=False):
+    from .bundle_integrity import Audit, auto_rename, check_integrity, check_integrity_with_views
+    from . import repair_duplicates, repair_session as rs, repair_state
+    from .story_family import family_for
+    from .translation_inspector import inspect_translations
+
+    families = tuple(FAMILIES.values()) if args.type in (None, "all") else (FAMILIES[args.type],)
+    ids = None
+    if args.ids is not None:
+        ids = {sid.strip() for sid in args.ids.split(",")}
+        if any(family_for(sid) not in families for sid in ids):
+            raise ValueError("ID does not match --type")
+    backup_dir = load_misora_config(cfg).get("backup_folder")
+    sync = bool(getattr(args, "sync_cdn", False))
+    deep = bool(getattr(args, "deep", False))
+    clear = bool(getattr(args, "clear_cache", False))
+    fix = bool(getattr(args, "fix_names", False))
+    revert_wrap = bool(getattr(args, "revert_wrap", False))
+    keep_boxes = bool(getattr(args, "keep_boxes", False))
+    flatten_all = bool(getattr(args, "flatten_all", False))
+    repair_all = bool(getattr(args, "repair_all", False))
+    yes_flag = bool(getattr(args, "yes", False))
+    interactive = bool(launcher or getattr(args, "interactive", False))
+
+    if launcher and action == "check-integrity":
+        # Fast-Path (<50 ms): let user manage active repair jobs without scanning 3,000+ bundles.
+        fast_audit = Audit(paths, config_path=cfg.absolute(), backup_dir=backup_dir, progress=lambda _m: None)
+        job_summary = repair_state.summarize_jobs(fast_audit.state, fast_audit.resources)
+        dup_undo_n = sum(
+            1 for _p, d in repair_duplicates.list_duplicate_receipts(fast_audit.state, fast_audit.resources, strict=False)
+            if d.get("phase") == "Archived"
+        )
+        if job_summary.has_any or dup_undo_n:
+            status_text = job_summary.one_line() or f"{dup_undo_n} duplicate archive(s) undoable"
+            entry = choose("Check Installed Integrity", {
+                (f"Manage Active Repair Jobs ({status_text} — instant, no scan)",
+                 "Dispatch Pending, Collect & Apply, Recover, or Undo immediately."): "jobs",
+                ("Run Full Integrity Scan",
+                 "Scan installed bundles across All / ADV / LipSync / Movie."): "scan",
+            })
+            if not entry:
+                return 0
+            if entry == "jobs":
+                return rs.manage_active_jobs_cli(fast_audit, choose)
+
+    if launcher:
+        title = "Check Installed Integrity" if action == "check-integrity" else "Inspect Installed Translations"
+        families = _scope(title, "Scan installed files for")
+        if not families:
+            return 0
+        sync = input("Sync missing CDN originals via Kyouka [y/N] > ").strip().lower() == "y"
+        if action == "inspect-translations":
+            mode = choose("Inspection Mode", {
+                ("Incremental", "Reuse unchanged clean results and inspect the remaining files."): "incremental",
+                ("Deep", "Recheck every selected file without trusting cached results."): "deep",
+                ("Clear cache and rescan", "Reset the inspection ledger and rescan the selected files."): "clear",
+            })
+            if not mode:
+                return 0
+            deep, clear = mode == "deep", mode == "clear"
+
+    def _scan_integrity(*, do_sync=False):
+        rbar, rprog = _make_audit_progress("check-integrity")
+        raudit = Audit(paths, config_path=cfg.absolute(), backup_dir=backup_dir, progress=rprog)
+        try:
+            triples = check_integrity_with_views(raudit, families=families, ids=ids, sync_cdn=do_sync)
+            rows_out = [row for row, _lv, _jv in triples]
+            views_out = {str(row.item.path): (lv, jv) for row, lv, jv in triples}
+            return raudit, rows_out, views_out
+        finally:
+            rbar.close(clear=True)
+
+    if action == "check-integrity":
+        audit, rows, views = _scan_integrity(do_sync=sync)
+        selection = dict(families=families, ids=ids, sync_cdn=False)
+        if fix and not repair_all:
+            renamed_any = False
+            for row in rows:
+                if row.status == "MISNAMED" and not getattr(row, "protected", False):
+                    print("Renamed", auto_rename(audit, row))
+                    renamed_any = True
+            if renamed_any:
+                audit, rows, views = _scan_integrity(do_sync=False)
+
+        if repair_all:
+            misnamed = [r for r in rows if r.status == "MISNAMED" and not getattr(r, "protected", False)]
+            repairable = [r for r in rows if r.can_repair]
+            revertable = [r for r in rows if getattr(r, "can_revert_wrap", False)]
+            if not (misnamed or repairable or revertable):
+                print("Repair-All: no misnamed, repairable, or auto-wrapped bundles found.")
+            else:
+                mode_desc = "keep PA-04 boxes" if keep_boxes else "merge PA-04 boxes"
+                if flatten_all:
+                    mode_desc += ", flatten-all"
+                preview = [
+                    f"Phase 1 (Auto-Rename): {len(misnamed)} misnamed bundle(s)",
+                    f"Phase 2 (Repair vs CDN): {len(repairable)} repairable bundle(s)",
+                    f"Phase 3 (Revert Auto-Wrap, {mode_desc}): {len(revertable)} eligible ADV bundle(s) (+ any unlocked after rename/repair)",
+                ]
+                if _confirm_batch("Batch Repair-All Preview", preview, yes=yes_flag, interactive=interactive):
+                    if misnamed and _run_batch_rename(audit, misnamed):
+                        audit, rows, views = _scan_integrity(do_sync=False)
+                    repairable = [r for r in rows if r.can_repair]
+                    if repairable and _run_batch_repair(audit, repairable):
+                        audit, rows, views = _scan_integrity(do_sync=False)
+                    revertable = [r for r in rows if getattr(r, "can_revert_wrap", False)]
+                    if revertable and _run_batch_revert(
+                        audit, revertable, merge_continuations=not keep_boxes, flatten_all=flatten_all,
+                    ):
+                        audit, rows, views = _scan_integrity(do_sync=False)
+        elif revert_wrap:
+            revertable = [r for r in rows if getattr(r, "can_revert_wrap", False)]
+            if not revertable:
+                print("Revert Auto-Wrap: no eligible ADV bundles with wrap/PA-04 health issues found.")
+            else:
+                mode_desc = "keep PA-04 boxes" if keep_boxes else "merge PA-04 boxes"
+                if flatten_all:
+                    mode_desc += ", flatten-all"
+                preview = [
+                    f"Target bundles: {len(revertable)} ADV bundle(s) ({mode_desc})",
+                    f"Wrapped slots: {sum(r.wrapped_slots for r in revertable)} | "
+                    f"PA-04 splits: {sum(r.continuation_boxes for r in revertable)} | "
+                    f">3L boxes: {sum(r.overflow_boxes for r in revertable)} | "
+                    f"Illegal breaks: {sum(r.illegal_break_slots for r in revertable)} | "
+                    f"Glued multi-seg: {sum(r.glued_multiseg_boxes for r in revertable)}",
+                ]
+                if _confirm_batch("Batch Revert Auto-Wrap Preview", preview, yes=yes_flag, interactive=interactive):
+                    if _run_batch_revert(
+                        audit, revertable, merge_continuations=not keep_boxes, flatten_all=flatten_all,
+                    ):
+                        audit, rows, views = _scan_integrity(do_sync=False)
+
+        # Build single-pass triage session (auto=False so Chrome never steals terminal focus).
+        bar, prog_cb = _make_audit_progress("Building triage")
+        triage_audit = Audit(paths, config_path=cfg.absolute(), backup_dir=backup_dir, progress=prog_cb)
+        try:
+            session = rs.Session(triage_audit, rows, selection, auto=False, views=views)
+        finally:
+            bar.close(clear=True)
+        hub_audit = Audit(paths, config_path=cfg.absolute(), backup_dir=backup_dir, progress=lambda _m: None)
+
+        if not interactive:
+            print(session.summary)
+            print("Report:", session.report)
+            print("Log:   ", session.log)
+            return int(bool(session.actionable_count()) and not launcher)
+        return _integrity_hub_cli(
+            hub_audit, session, wrap, no_db, not args.no_open,
+            full_rescan_cb=lambda: _scan_integrity(do_sync=False),
+        )
+
+    # Option 8: Inspect Installed Translations
+    while True:
+        bar, prog_cb = _make_audit_progress(action)
+        audit = Audit(paths, config_path=cfg.absolute(), backup_dir=backup_dir, progress=prog_cb)
+        selection = dict(families=families, ids=ids, sync_cdn=sync)
+        try:
+            rows = inspect_translations(audit, deep=deep, clear_cache=clear, **selection)
+        finally:
+            bar.close(clear=True)
+        audit = Audit(paths, config_path=cfg.absolute(), backup_dir=backup_dir, progress=lambda _m: None)
+        affected = _report_installed(rows, summary=False)
+        sync = clear = False
+        if not interactive or not affected:
+            return int(bool(affected) and not launcher)
+        picked = choose("Inspect or recover one installed file", affected)
+        if not picked:
+            return 0
+        try:
+            next_action = _installed_action(audit, picked, wrap, no_db, not args.no_open)
+        except _ERRORS as exc:
+            print("Recovery stopped:", exc)
+            continue
+        if not next_action:
+            return 0
+        ids = {picked.item.sid}
+        sync = next_action == "sync"
+        if not sync:
+            action = next_action
+            if action == "check-integrity":
+                return installed_tools(args, cfg, paths, wrap, no_db, "check-integrity", launcher=False)
+        deep, clear = True, False
+
+
+def episodes(lib, run):
+    record = lib.current(run)
+    rows = []
+    safe_dir_files = getattr(_workflow_module(), "_safe_dir_files", None)
+    dir_cache: dict[Path, set[str] | None] = {}
+
+    def _dir_files(folder: Path) -> set[str] | None:
+        if safe_dir_files is None:
+            return None
+        if folder not in dir_cache:
+            dir_cache[folder] = safe_dir_files(folder)
+        return dir_cache[folder]
+
+    for sid, binding in record["bindings"].items():
+        item = binding or {}
+        reason = item.get("hold", "")
+        status = "Held" if reason else "Pending"
+        if sid in lib.installed or sid in lib.empty:
+            failure = record.get("errors", {}).get(sid)
+            if failure and failure.get("collision"):
+                status, reason = "Held", failure["reason"]
+            elif sid in lib.empty or lib.installed[sid].duplicates:
+                status, reason = "Held", "conflicting output files"
+            else:
+                status = "Installed"
+        elif "file" in item:
+            name = item["file"]
+            batch_id = item.get("batch")
+            res_dir = lib.root / "exchange" / run / (batch_id or "") / "results"
+            local_files = _dir_files(res_dir)
+            ret_files = None
+            if record.get("via") == "hybrid" and batch_id:
+                ah = _transport(record, item).get("agent_hash")
+                if ah and re.fullmatch("[0-9a-f]{64}", ah):
+                    ret_files = _dir_files(lib.jobs / run / "returns" / ah)
+            json_name, txt_name, ckpt_name = name + ".json", name + ".txt", f".ckpt_{name}.json"
+            maybe_reply = (
+                local_files is None
+                or json_name in local_files
+                or txt_name in local_files
+                or (record.get("via") == "hybrid" and batch_id and (ret_files is None or json_name in ret_files))
+            )
+            maybe_ckpt = local_files is None or ckpt_name in local_files
+            reply = None
+            reply_exists = False
+            try:
+                if maybe_reply:
+                    reply = lib._reply(run, sid)
+                    reply_exists = reply.exists()
+                if reply_exists and reply is not None:
+                    answer = worker.decode_episode_reply(reply.read_bytes())
+                    if answer.get("version") != 4 or not isinstance(answer.get("lines"), dict):
+                        raise ValueError("invalid reply")
+                    status = "Ready"
+                elif maybe_ckpt and _transport(record, item).get("agent_hash"):
+                    ckpt_base = lib.result(run, sid)
+                    checkpoint = checked(ckpt_base.with_name(".ckpt_" + ckpt_base.name))
+                    if checkpoint.exists():
+                        saved, held, isolated, finished = worker.checkpoint_details(
+                            checkpoint, _transport(record, item)["agent_hash"], item.get("lines"))
+                        if isolated and finished:
+                            status, reason = "Isolated", f"{len(isolated)} isolated, {len(held)} held"
+                        elif held:
+                            reason = ", ".join(f"{k}: {v}" for k, v in held.items())
+                            status = "Held" if finished else "Pending"
+                        elif saved and not finished:
+                            status = "Translating"
+                            reason = f"{len(saved)}/{item.get('lines', 0)} lines"
+            except (OSError, ValueError) as exc:
+                status, reason = "Held", str(exc)
+            failure = record.get("errors", {}).get(sid)
+            if (failure and not failure.get("collision")
+                    and (not reply_exists or (reply is not None and failure["mtime"] == reply.stat().st_mtime_ns))):
+                status = "Isolated" if failure.get("isolated") else "Held"
+                reason = failure["reason"]
+        rows.append({"id": sid, "batch": item.get("batch", ""), "segment": item.get("segment", ""),
+                     "title": item.get("title", ""), "lines": item.get("lines", 0),
+                     "voices": item.get("voices", 0), "status": status, "reason": reason,
+                     "flags": record.get("flags", {}).get(sid, 0)})
+    return rows
+
+
+def _build_dashboard_view(lib, run):
+    record = lib.current(run)
+    via = record.get("via", "agent")
+    prompt = record.get("prompt", "")
+    dest = record.get("destination", str(lib.exchange(run)))
+    rows = lib.episodes(run)
+    statuses = {row["id"]: row["status"] for row in rows}
+    batches = []
+    groups = record.get("batches", {})
+    segments_map = record.get("segments") or {}
+    pub_sha = record.get("web_pub_sha")
+    web_shards = record.get("web_shards") or {}
+    exchange_base = record.get("exchange")
+    rules_path = f"{exchange_base}/WORKER_RULES.md" if exchange_base else None
+
+    def _slug_from_url(raw_url: str | None) -> str | None:
+        if not raw_url:
+            return None
+        tail = raw_url.removeprefix("https://github.com/")
+        for marker in ("/tree/", "/blob/"):
+            if marker in tail:
+                return tail.split(marker, 1)[0]
+        return None
+
+    if not groups and via in ("zip", "web") and record.get("outstanding"):
+        # Display a single card without changing legacy transport paths or bindings.
+        outstanding = set(record["outstanding"])
+        ids = sorted(sid for sid, b in record["bindings"].items() if b.get("file") in outstanding)
+        if ids:
+            meta = dict(record, ids=ids)
+            if via == "zip":
+                meta["zip"] = dest
+            else:
+                meta.update(web_url=dest, web_prefix=record.get("exchange"))
+            groups = {"b01": meta}
+            for row in rows:
+                if record["bindings"][row["id"]].get("file") in outstanding:
+                    row["batch"] = "b01"
+    for bid, meta in groups.items():
+        ids = meta["ids"]
+        counts = Counter(statuses[sid] for sid in ids)
+        slug = record.get("web_slug") or _slug_from_url(meta.get("web_url"))
+        b_shard = meta.get("web_shard")
+        b_pub_sha = (web_shards.get(b_shard, {}).get("pub_sha") if b_shard and isinstance(web_shards.get(b_shard), dict) else None) or pub_sha
+        prompts = _batch_prompts(run, lib.family, folder=meta.get("folder"), zip_path=meta.get("zip"),
+                                 web_slug=slug, web_prefix=meta.get("web_prefix"),
+                                 web_branch=meta.get("web_branch", f"misora/{run}/{bid}"),
+                                 pub_sha=b_pub_sha, rules_path=rules_path)
+        seg_cards = []
+        for wid in meta.get("segments") or ():
+            smeta = segments_map.get(wid)
+            if not smeta:
+                continue
+            sids = smeta["ids"]
+            scounts = Counter(statuses[sid] for sid in sids)
+            sslug = slug or _slug_from_url(smeta.get("web_url"))
+            s_shard = smeta.get("web_shard")
+            s_pub_sha = (web_shards.get(s_shard, {}).get("pub_sha") if s_shard and isinstance(web_shards.get(s_shard), dict) else None) or pub_sha
+            sprompts = _batch_prompts(
+                run, lib.family,
+                folder=meta.get("folder"),
+                zip_path=smeta.get("zip"),
+                web_slug=sslug,
+                web_prefix=smeta.get("web_prefix"),
+                web_branch=smeta.get("web_branch", f"misora/{run}/{wid}"),
+                segment_id=wid,
+                pub_sha=s_pub_sha,
+                rules_path=rules_path,
+            )
+            seg_cards.append({
+                "id": wid,
+                "batch": bid,
+                "segment_index": smeta.get("segment_index", 1),
+                "segment_total": smeta.get("segment_total", len(meta.get("segments") or ())),
+                "count": len(sids),
+                "first_id": sids[0],
+                "last_id": sids[-1],
+                "est_tokens": smeta.get("est_tokens"),
+                "oversized": smeta.get("oversized", False),
+                "zip": smeta.get("zip"),
+                "web_url": smeta.get("web_url"),
+                "web_shard": s_shard,
+                **{f"{lane}_prompt": text for lane, text in sprompts.items()},
+                "counts": {s: scounts[s] for s in ("Installed", "Ready", "Translating", "Pending", "Isolated", "Held")},
+            })
+        ag_cards = []
+        for gid, gmeta in (meta.get("agent_groups") or {}).items():
+            gids = gmeta.get("ids") or ()
+            if not gids:
+                continue
+            gcounts = Counter(statuses[sid] for sid in gids)
+            gprompts = _batch_prompts(
+                run, lib.family,
+                folder=meta.get("folder"),
+                segment_id=gid,
+            )
+            ag_cards.append({
+                "id": gid,
+                "batch": bid,
+                "count": len(gids),
+                "slots": gmeta.get("slots", 0),
+                "first_id": gids[0],
+                "last_id": gids[-1],
+                "est_tokens": gmeta.get("est_tokens"),
+                "agent_prompt": gprompts.get("agent", ""),
+                "counts": {s: gcounts[s] for s in ("Installed", "Ready", "Translating", "Pending", "Isolated", "Held")},
+            })
+        card = {
+            "id": bid, "count": len(ids), "first_id": ids[0], "last_id": ids[-1],
+            "est_tokens": meta.get("est_tokens"), "slots": meta.get("slots", 0),
+            "oversized": meta.get("oversized", False),
+            "folder": meta.get("folder"), "zip": meta.get("zip"), "web_url": meta.get("web_url"),
+            **{f"{lane}_prompt": text for lane, text in prompts.items()},
+            "counts": {s: counts[s] for s in ("Installed", "Ready", "Translating", "Pending", "Isolated", "Held")},
+        }
+        if ag_cards:
+            card["agent_groups"] = ag_cards
+        if seg_cards:
+            card["segments"] = seg_cards
+        batches.append(card)
+    path = checked(lib.root / "dashboards" / "latest_dashboard.html")
+    web_configured = bool(lib.paths.web_repo or lib.paths.web_repo_dir or record.get("web_slug"))
+    view = {"run": run, "family": FAMILY_LABEL[lib.family.name], "mode": "ZIP" if via == "zip" else via.title(),
+            "db": record.get("mode", "queued"), "path": dest, "prompt": "" if batches else prompt, "episodes": rows,
+            "batches": batches, "open_isolations": len(lib.isolations), "complete": record["phase"] == "completed",
+            "web_configured": web_configured, "web_publish_state": record.get("web_publish_state", ""),
+            "dashboard_path": str(path)}
+    if lib.family is ADV:
+        view["wrap"] = "ADV Wrap ON" if lib.wrap else "ADV Wrap OFF"
+        view["auto_insert_box"] = (
+            "PA-04 Auto Insert Box ON"
+            if getattr(lib, "auto_insert_box", False)
+            else "PA-04 Auto Insert Box OFF"
+        )
+    return view
+
+
+def handoff(lib, run, *, present=True):
+    record = lib.current(run)
+    via = record.get("via", "agent")
+    prompt = record.get("prompt", "")
+    dest = record.get("destination", str(lib.exchange(run)))
+    view = _build_dashboard_view(lib, run)
+    rows = view["episodes"]
+    batches = view["batches"]
+    statuses = {row["id"]: row["status"] for row in rows}
+    # Preserve sibling active runs inside latest_dashboard.html instead of erasing them (BUG-09a).
+    all_views = [view]
+    seen_runs = {run}
+    for other_id, other_rec in sorted(lib.runs.items(), key=lambda kv: kv[1].get("created", 0), reverse=True):
+        if other_id in seen_runs or other_rec.get("version") != 4 or not other_rec.get("active"):
+            continue
+        try:
+            all_views.append(_build_dashboard_view(lib, other_id))
+            seen_runs.add(other_id)
+        except _ERRORS:
+            continue
+    path = checked(lib.root / "dashboards" / "latest_dashboard.html")
+    write_bytes_atomic(path, dashboard.render_unified(all_views, active_run=run).encode())
+    effective_present = present and not getattr(lib, "_suppress_handoff_present", False)
+    if effective_present:
+        if via in ("agent", "hybrid") and not is_path_within(lib.paths.work_dir, _REPO_ROOT):
+            print(
+                f"  [!] Note: Agent job folder ({lib.exchange(run)}) is outside Misora workspace ({_REPO_ROOT}) — "
+                "ensure your Agent has access or move Work folder inside the workspace."
+            )
+        if via == "agent" and prompt and any(r["status"] in ("Pending", "Translating") for r in rows):
+            if record.get("agent_hash"):
+                worker.check_job_hygiene(lib.exchange(run), expected=record["agent_hash"])
+            if lib.launch and dashboard.copy_to_clipboard(prompt):
+                print("Prompt copied. Press Ctrl+V in your Agent.")
+            else:
+                print("Agent prompt:", lib.exchange(run) / "PROMPT.txt")
+        server_url = getattr(lib, "_dashboard_server_url", None)
+        dashboard.open_dashboard(path, enabled=lib.launch, url=server_url, active_run=run)
+        print("Dashboard:", server_url or path)
+        if record.get("batches"):
+            seg_total = sum(len(b.get("segments") or ()) for b in batches)
+            seg_note = f" ({seg_total} nested segments)" if seg_total else ""
+            print(f"{len(batches)} batches{seg_note} | {len(rows)} episodes | {dict(Counter(statuses.values()))}")
+        else:
+            print({"agent": "Job directory:", "zip": "ZIP:", "web": "Web:"}[via], dest)
+        print("When ready, choose 2 in story.bat (or D for Dashboard / W to watch live) or run story.bat apply --run"
+              if via == "agent" else "Collect with Option 2 in story.bat for run", run)
+    return rows

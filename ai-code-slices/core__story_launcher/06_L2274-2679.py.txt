@@ -1,0 +1,406 @@
+def _search_browse_cli(audit, session, wrap, no_db, launch) -> None:
+    """Interactive search/browse across all scanned files (ID, path, Regional diff, Audio info)."""
+    query = input("Search by ID or path (blank = browse Regional/Audio, 0 = cancel) > ").strip()
+    if query == "0":
+        return
+    if not query:
+        pick = choose("Browse Scanned Files", {
+            (f"Regional differences ({sum(1 for e in session.entries if e.row.status == 'REGIONAL_DIFFERENCE'):,})",
+             "Verified official Global files with JP differences (healthy)."): "regional",
+            (f"Audio unverified ({session.audio_unverified_count:,})",
+             "Files without local voice banks (info only)."): "audio",
+            (f"All files ({len(session.entries):,})", "Browse all scanned files."): "all",
+        })
+        if not pick:
+            return
+        if pick == "regional":
+            matches = [e for e in session.entries if e.row.status == "REGIONAL_DIFFERENCE"]
+        elif pick == "audio":
+            matches = [e for e in session.entries if getattr(e.row, "audio_unverified", ())]
+        else:
+            matches = list(session.entries)
+    else:
+        q = query.casefold()
+        matches = [
+            e for e in session.entries
+            if q in e.key.casefold() or q in str(e.row.item.relative).casefold()
+        ]
+    if not matches:
+        print("No matching files.")
+        return
+    start = 0
+    while True:
+        page_items = matches[start:start + 25]
+        page = {
+            (f"{e.row.item.relative}  [{e.bucket}]", f"{e.row.status} · {e.provenance}"): e
+            for e in page_items
+        }
+        if start:
+            page[("Previous page", "")] = "prev"
+        if start + 25 < len(matches):
+            page[("Next page", "")] = "next"
+        sel = choose(f"Matches · {start + 1}–{min(start + 25, len(matches))} of {len(matches)}", page)
+        if not sel:
+            return
+        if sel in ("prev", "next"):
+            start += 25 if sel == "next" else -25
+            continue
+        row = sel.row
+        print(f"\n{row.item.relative}  [{sel.bucket} / {row.status} / {sel.provenance}]")
+        print(" ", sel.decision.reason or row.reason)
+        if row.audio_unverified:
+            print("  Audio info:", "; ".join(row.audio_unverified[:3]))
+        res = _installed_action(audit, row, wrap, no_db, launch)
+        if res is not None:
+            session.refresh_sids(audit, {(row.item.family.name, row.item.sid)})
+            return
+
+
+def _review_unresolved_cli(audit, session, wrap, no_db, launch) -> None:
+    """Grouped review hub with batch actions and zero no-op loops."""
+    from . import bundle_integrity as health, repair_session as rs
+
+    while session.review_groups:
+        groups_map = session.groups()
+        choices = {}
+        for cause, entries in sorted(session.review_groups.items()):
+            choices[(f"{cause} ({len(entries)})", "Batch action or inspect individual files.")] = ("cause", cause, entries)
+        if groups_map[rs.EXPORT]:
+            choices[(f"{rs.EXPORT} ({len(groups_map[rs.EXPORT])})", rs.IMPACT[rs.EXPORT])] = ("repair_action", rs.EXPORT, groups_map[rs.EXPORT])
+        if groups_map[rs.IMPORT]:
+            choices[(f"{rs.IMPORT} ({len(groups_map[rs.IMPORT])})", rs.IMPACT[rs.IMPORT])] = ("repair_action", rs.IMPORT, groups_map[rs.IMPORT])
+        if groups_map[rs.REBUILD]:
+            choices[(f"{rs.REBUILD} ({len(groups_map[rs.REBUILD])})", rs.IMPACT[rs.REBUILD])] = ("repair_action", rs.REBUILD, groups_map[rs.REBUILD])
+        if groups_map[rs.INDEPENDENT]:
+            choices[(f"{rs.INDEPENDENT} ({len(groups_map[rs.INDEPENDENT])})", rs.IMPACT[rs.INDEPENDENT])] = (
+                "repair_action", rs.INDEPENDENT, groups_map[rs.INDEPENDENT]
+            )
+        picked = choose("Review Remaining Issues", choices)
+        if not picked:
+            return
+        kind = picked[0]
+        if kind == "repair_action":
+            _, act, available = picked
+            keys = rs._pick_keys(act, available)
+            if not keys:
+                continue
+            print(session.describe(act, keys))
+            if input(f"Confirm {act} [y/N] > ").strip().lower() != "y":
+                continue
+            session.run(audit, act, keys)
+            print(session.message)
+            continue
+
+        _, cause, entries = picked
+        if cause == rs.REVIEW_MISSING_CDN:
+            sync_keys = [e.key for e in entries if e.row.cdn_missing]
+            if sync_keys and input(f"Sync missing CDN via Kyouka for {len(sync_keys)} file(s) [Y/n] > ").strip().lower() in ("", "y"):
+                sids = {e.row.item.sid for e in entries}
+                fams = tuple({e.row.item.family for e in entries})
+                audit.candidates(ids=sids, families=fams, sync_cdn=True)
+                session.refresh_sids(audit, {(e.row.item.family.name, e.row.item.sid) for e in entries})
+                continue
+
+        mode = choose(f"{cause} ({len(entries)} file(s))", {
+            (f"Backup & Remove ALL {len(entries)} file(s) to backups/ for clean re-translation",
+             f"Saves verified .bak copies in {audit.backups} and removes broken copies from RedirectedResources."): "batch_park",
+            ("Inspect 1-by-1", "View details and choose action per file."): "single",
+        })
+        if not mode:
+            continue
+        if mode == "batch_park":
+            if input(f"Back up {len(entries)} file(s) to {audit.backups} and remove from RedirectedResources [y/N] > ").strip().lower() != "y":
+                continue
+            from .translation_inspector import Ledger
+
+            ok = failed = 0
+            affected = set()
+            with lock(ensure_safe_directory(audit.state)):
+                ledger = Ledger(audit)
+                for e in entries:
+                    r = e.row
+                    try:
+                        if r.sha:
+                            data, _ = health.read(r.item.path, r.sha)
+                            target_row = r
+                        else:
+                            data, sha = health.read(r.item.path)
+                            target_row = health.replace(r, sha=sha) if hasattr(health, "replace") else r
+                            if not getattr(target_row, "sha", ""):
+                                from dataclasses import replace as _dc_replace
+                                target_row = _dc_replace(r, sha=sha)
+                        health._backup(audit, target_row, data)
+                        ledger.invalidate(r.item.relative)
+                        r.item.path.unlink()
+                        affected.add((r.item.family.name, r.item.sid))
+                        ok += 1
+                    except _ERRORS as exc:
+                        failed += 1
+                        print(f"Failed for {r.item.relative}: {exc}")
+            print(f"Batch backup & remove complete: moved={ok}/{len(entries)} failed={failed}")
+            if ok:
+                print(f"  Backups (.bak) saved in: {audit.backups}")
+                session.refresh_sids(audit, affected)
+            continue
+
+        start = 0
+        while True:
+            page_entries = entries[start:start + 25]
+            page = {(f"{e.row.item.relative}  [{e.row.status}]", (e.decision.reason or e.row.reason)[:90]): e for e in page_entries}
+            if start:
+                page[("Previous page", "")] = "prev"
+            if start + 25 < len(entries):
+                page[("Next page", "")] = "next"
+            sel = choose(f"{cause} · {start + 1}–{min(start + 25, len(entries))} of {len(entries)}", page)
+            if not sel:
+                break
+            if sel in ("prev", "next"):
+                start += 25 if sel == "next" else -25
+                continue
+            row = sel.row
+            print(f"\n{row.item.relative}  [{row.status}]")
+            print(" ", sel.decision.reason or row.reason)
+            try:
+                res = _installed_action(audit, row, wrap, no_db, launch)
+                if res is not None:
+                    session.refresh_sids(audit, {(row.item.family.name, row.item.sid)})
+                    break
+            except _ERRORS as exc:
+                print("Recovery stopped:", exc)
+
+
+def _integrity_hub_cli(audit, session, wrap, no_db, launch, *, full_rescan_cb) -> int:
+    """Single flat English CLI hub for Option 7 — zero nested two-layer menus or rescan loops."""
+    from . import repair_session as rs, repair_state
+
+    while True:
+        total_files = len(session.entries)
+        total_groups = len({(e.row.item.family.name, e.row.item.sid) for e in session.entries})
+        healthy_n = session.bucket_counts.get(rs.BUCKET_HEALTHY, 0)
+        official_ok = sum(
+            1 for e in session.entries
+            if e.bucket == rs.BUCKET_HEALTHY and e.provenance == "OFFICIAL_GLOBAL"
+        )
+        jp_ok = healthy_n - official_ok
+        dup_pairs = len(session.duplicate_groups)
+        review_n = session.bucket_counts.get(rs.BUCKET_NEEDS_REVIEW, 0)
+        wrap_entries = session.bucket_entries(rs.BUCKET_AUTO_WRAP)
+        misnamed_entries = session.bucket_entries(rs.BUCKET_MISNAMED)
+        container_entries = session.bucket_entries(rs.BUCKET_CONTAINER_REPAIR)
+        groups_map = session.groups()
+        job_summary = repair_state.summarize_jobs(audit.state, audit.resources)
+        dup_undo_n = sum(1 for _p, d in session.duplicate_receipts if d.get("phase") == "Archived")
+
+        truth_versions = sorted({
+            str(e.row.item.source.version)
+            for e in session.entries
+            if e.row.item.source and e.row.item.source.version
+        })
+        tv_label = ", ".join(truth_versions) if truth_versions else "offline"
+
+        print("\n" + "=" * 66)
+        print(f"  INSTALLATION INTEGRITY · TruthVersion {tv_label}")
+        print("=" * 66)
+        print(f"  Scanned:    {total_files:,} files ({total_groups:,} episodes)")
+        print(f"  Healthy:    {healthy_n:,} OK ({official_ok:,} official Global · {jp_ok:,} JP-layout)")
+        act_bits = []
+        if wrap_entries:
+            act_bits.append(f"{len(wrap_entries):,} Auto-Wrap")
+        if misnamed_entries:
+            act_bits.append(f"{len(misnamed_entries):,} Misnamed")
+        if container_entries:
+            act_bits.append(f"{len(container_entries):,} Container")
+        if groups_map[rs.EMPTY]:
+            act_bits.append(f"{len(groups_map[rs.EMPTY]):,} No-Text")
+        if groups_map[rs.REPLACE]:
+            act_bits.append(f"{len(groups_map[rs.REPLACE]):,} JP-Only Global")
+        if groups_map[rs.QUEUE]:
+            act_bits.append(f"{len(groups_map[rs.QUEUE]):,} Untranslated JP")
+        if groups_map[rs.REPAIR]:
+            act_bits.append(f"{len(groups_map[rs.REPAIR]):,} Global Auto-Repair")
+        if dup_pairs:
+            act_bits.append(f"{dup_pairs:,} Duplicate Pairs")
+        if review_n:
+            act_bits.append(f"{review_n:,} Review")
+        print(f"  Actionable: {' · '.join(act_bits) if act_bits else '0 — All installed bundles are healthy.'}")
+        if job_summary.has_any or dup_undo_n:
+            job_line = job_summary.one_line()
+            if dup_undo_n:
+                job_line = (job_line + " · " if job_line else "") + f"{dup_undo_n} Duplicate Undo"
+            print(f"  Jobs:       {job_line}")
+        if session.audio_unverified_count:
+            print(
+                f"  Info:       Audio banks absent locally for {session.audio_unverified_count:,} files "
+                "(voice check skipped; not an error)"
+            )
+        print(f"  Report:     {session.report}")
+        print("-" * 66)
+
+        options = {}
+        if wrap_entries:
+            options[(
+                f"Revert Auto-Wrap & Spacing ({len(wrap_entries):,} ADV bundles)",
+                "Unwrap soft breaks, merge PA-04 splits, and fix glued spaces (.bak per file).",
+            )] = ("batch_wrap", wrap_entries)
+        if misnamed_entries:
+            options[(
+                f"Auto-Rename Misnamed ({len(misnamed_entries):,})",
+                "Rename verified bare bundles to canonical filenames (.bak per file).",
+            )] = ("batch_rename", misnamed_entries)
+        if container_entries:
+            options[(
+                f"Container Repair vs CDN ({len(container_entries):,})",
+                "Rebuild aligned JP-layout containers from CDN (.bak per file).",
+            )] = ("batch_container", container_entries)
+        if groups_map[rs.EMPTY]:
+            options[(
+                f"Remove Verified No-Text ({len(groups_map[rs.EMPTY]):,})",
+                rs.IMPACT[rs.EMPTY],
+            )] = ("repair_action", rs.EMPTY, groups_map[rs.EMPTY])
+        if groups_map[rs.REPLACE]:
+            options[(
+                f"Replace JP-Only Global & Queue Auto Story ({len(groups_map[rs.REPLACE]):,})",
+                rs.IMPACT[rs.REPLACE],
+            )] = ("compound_replace", groups_map[rs.REPLACE])
+        if groups_map[rs.QUEUE]:
+            options[(
+                f"Queue Untranslated JP to Auto Story ({len(groups_map[rs.QUEUE]):,})",
+                rs.IMPACT[rs.QUEUE],
+            )] = ("compound_queue", groups_map[rs.QUEUE])
+        if groups_map[rs.REPAIR]:
+            options[(
+                f"Auto Repair Global ({len(groups_map[rs.REPAIR]):,})",
+                rs.IMPACT[rs.REPAIR],
+            )] = ("repair_action", rs.REPAIR, groups_map[rs.REPAIR])
+        if dup_pairs:
+            options[(
+                f"Resolve Duplicate Conflicts ({dup_pairs:,} pairs / {sum(len(g.rows) for g in session.duplicate_groups):,} files)",
+                "Grouped by episode pair (Byte-Identical, Auto/Misora vs Legacy_Global, Ambiguous).",
+            )] = ("duplicates", None)
+        if review_n or groups_map[rs.EXPORT] or groups_map[rs.IMPORT] or groups_map[rs.REBUILD]:
+            options[(
+                f"Review Unresolved Issues ({review_n:,} files in {len(session.review_groups)} group(s))",
+                "Grouped by defect type (Missing CDN, Corrupt, Hazard, Missing Text, Mapping Conflict).",
+            )] = ("review", None)
+        if job_summary.has_any or dup_undo_n:
+            options[(
+                f"Manage Repair Jobs ({job_summary.one_line() or f'{dup_undo_n} duplicate undo'})",
+                "Dispatch Pending, Collect & Apply, Re-queue QC Blocked, Recover, or Undo.",
+            )] = ("jobs", None)
+        options[("Search / Inspect Any File", "Find by ID or path, compare Regional diff, or check Audio info.")] = ("search", None)
+        options[("Open HTML Report", str(session.report))] = ("open_report", None)
+
+        picked = choose("Installation Integrity Hub", options)
+        if not picked:
+            return 0
+        kind = picked[0]
+        if kind == "open_report":
+            msg = session.open(session.report)
+            if msg:
+                print(msg)
+        elif kind == "search":
+            _search_browse_cli(audit, session, wrap, no_db, launch)
+        elif kind == "duplicates":
+            _resolve_duplicates_cli(audit, session)
+        elif kind == "review":
+            _review_unresolved_cli(audit, session, wrap, no_db, launch)
+        elif kind == "jobs":
+            mutated = rs.manage_active_jobs_cli(audit, choose, return_mutated=True, launch=launch)
+            if mutated:
+                session.refresh_sids(audit, mutated)
+            else:
+                session.refresh_metadata(audit)
+        elif kind == "batch_wrap":
+            entries = picked[1]
+            rows = [e.row for e in entries]
+            print(
+                f"\nRevert Auto-Wrap & Spacing: {len(rows):,} ADV bundle(s) | "
+                f"wrapped={sum(r.wrapped_slots for r in rows)} "
+                f"pa04={sum(r.continuation_boxes for r in rows)} "
+                f"glued={sum(r.glued_multiseg_boxes for r in rows)}"
+            )
+            if input("Proceed with batch Revert Auto-Wrap (.bak per file) [y/N] > ").strip().lower() == "y":
+                _run_batch_revert(audit, rows, merge_continuations=True, flatten_all=False)
+                session.refresh_sids(audit, {(r.item.family.name, r.item.sid) for r in rows})
+            else:
+                print("Cancelled.")
+        elif kind == "batch_rename":
+            rows = [e.row for e in picked[1]]
+            if input(f"Confirm Auto-Rename for {len(rows):,} misnamed bundle(s) [y/N] > ").strip().lower() == "y":
+                _run_batch_rename(audit, rows)
+                session.refresh_sids(audit, {(r.item.family.name, r.item.sid) for r in rows})
+            else:
+                print("Cancelled.")
+        elif kind == "batch_container":
+            rows = [e.row for e in picked[1]]
+            if input(f"Confirm Container Repair vs CDN for {len(rows):,} bundle(s) [y/N] > ").strip().lower() == "y":
+                _run_batch_repair(audit, rows)
+                session.refresh_sids(audit, {(r.item.family.name, r.item.sid) for r in rows})
+            else:
+                print("Cancelled.")
+        elif kind == "repair_action":
+            _, act, available = picked
+            keys = rs._pick_keys(act, available)
+            if not keys:
+                print("Cancelled.")
+                continue
+            print(session.describe(act, keys))
+            if input(f"Confirm {act} [y/N] > ").strip().lower() != "y":
+                print("Cancelled.")
+                continue
+            session.run(audit, act, keys)
+            print(session.message)
+        elif kind == "compound_replace":
+            from . import repair_story as _repair_story
+            available = picked[1]
+            keys = rs._pick_keys(rs.REPLACE, available)
+            if not keys:
+                print("Cancelled.")
+                continue
+            print(session.describe(rs.REPLACE, keys))
+            if input(f"Back up and detach {len(keys)} JP-only Global file(s) [y/N] > ").strip().lower() != "y":
+                print("Cancelled.")
+                continue
+            session.run(audit, rs.REPLACE, keys)
+            print(session.message)
+            queued_ready = [k for k in keys if k in session.groups()[rs.QUEUE]]
+            if queued_ready and input(f"Queue {len(queued_ready)} detached episode(s) to Auto Story now? [Y/n] > ").strip().lower() in ("", "y"):
+                session.run(audit, rs.QUEUE, queued_ready)
+                print(session.message)
+                sendable = [k for k in queued_ready if k in session.groups()[rs.SEND]]
+                if sendable and input(f"Dispatch {len(sendable)} queued episode(s) now? [y/N] > ").strip().lower() == "y":
+                    chosen = rs._prompt_transport(cfg_path=audit.config_path)
+                    if chosen is not None:
+                        via, publish = chosen
+                        session.run(audit, rs.SEND, sendable, via=via, publish=publish)
+                        print(session.message)
+                        if "0 failed" in session.message:
+                            _repair_story.open_repair_dashboard(audit.paths, enabled=launch)
+                    else:
+                        print("Cancelled.")
+        elif kind == "compound_queue":
+            from . import repair_story as _repair_story
+            available = picked[1]
+            keys = rs._pick_keys(rs.QUEUE, available)
+            if not keys:
+                print("Cancelled.")
+                continue
+            print(session.describe(rs.QUEUE, keys))
+            if input(f"Queue {len(keys)} episode(s) into one combined repair job [y/N] > ").strip().lower() != "y":
+                print("Cancelled.")
+                continue
+            session.run(audit, rs.QUEUE, keys)
+            print(session.message)
+            sendable = [k for k in keys if k in session.groups()[rs.SEND]]
+            if sendable and input(f"Dispatch {len(sendable)} queued episode(s) now? [y/N] > ").strip().lower() == "y":
+                chosen = rs._prompt_transport(cfg_path=audit.config_path)
+                if chosen is not None:
+                    via, publish = chosen
+                    session.run(audit, rs.SEND, sendable, via=via, publish=publish)
+                    print(session.message)
+                    if "0 failed" in session.message:
+                        _repair_story.open_repair_dashboard(audit.paths, enabled=launch)
+                else:
+                    print("Cancelled.")
+
+

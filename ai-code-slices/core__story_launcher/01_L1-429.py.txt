@@ -1,0 +1,429 @@
+"""Interactive Story CLI launcher, settings and dashboard presentation."""
+from __future__ import annotations
+
+import os
+import re
+import sqlite3
+import subprocess
+import sys
+import threading
+import time
+import zipfile
+import zlib
+from collections import Counter
+from concurrent.futures import ThreadPoolExecutor
+from datetime import datetime
+from pathlib import Path
+
+from . import story_kyouka, story_progress as _progress, story_reset, story_resilience as _resilience, story_web
+from . import story_dashboard as dashboard
+from . import story_worker as worker
+from .bundle_io import BundleIOError
+from .story_family import ADV, FAMILIES
+from .story_files import StoryError, ensure_safe_directory, write_bytes_atomic
+from .story_config import (
+    _REPO_ROOT, _RESOURCES, _TOKEN_BUDGET_KEYS, DEFAULT_OUTPUT_SUBDIR,
+    validate_agent_batch_tokens, validate_batch_tokens, normalize_workflow_config,
+    load_misora_config, save_workflow_config, _is_translation_root, _regular_db,
+    resolve_workflow_paths, select_targets, lock, checked, _workflow_module,
+    _read_kyouka_inventory, _scan_redirected_resources_all, is_path_within,
+)
+from . import story_dispatch as _dispatch
+from .story_dispatch import (
+    _batch_prompts, FAMILY_LABEL, _check_batch_size, _transport, _archive_return,
+    estimate_episode_tokens,
+)
+
+
+def _option(key, title, description):
+    print(f"  {key!s:>2}  {title}")
+    for line in description.splitlines():
+        print("      " + line)
+
+
+def choose(message, options):
+    print(f"\n{message}")
+    print(_RULE)
+    for i, entry in enumerate(options, 1):
+        _option(i, *entry)
+    _option(0, "Back", "Leave this selection without taking action.")
+    print(_RULE)
+    choice = input("Choice > ").strip()
+    if not choice or choice == "0":
+        return None
+    if not choice.isdigit() or not 1 <= int(choice) <= len(options):
+        raise ValueError("invalid selection")
+    return list(options.values())[int(choice) - 1]
+
+
+def _pick_path(title, *, file=False):
+    """Use a native picker only on demand. Cancel never saves a default path."""
+    print(title)
+    if os.name == "nt" and sys.stdin.isatty():
+        dialog = "OpenFileDialog" if file else "FolderBrowserDialog"
+        field = "FileName" if file else "SelectedPath"
+        caption = "Title" if file else "Description"
+        script = (
+            "$ErrorActionPreference='Stop'; Add-Type -AssemblyName System.Windows.Forms; "
+            "[Console]::OutputEncoding=[Text.Encoding]::UTF8; "
+            f"$d=New-Object System.Windows.Forms.{dialog}; $d.{caption}=$env:STORY_PICKER; "
+            f"if ($d.ShowDialog() -eq 'OK') {{ [Console]::Write($d.{field}) }}"
+        )
+        print("Opening native folder/file dialog (check taskbar if hidden)...")
+        try:
+            selected = subprocess.run(
+                ["powershell.exe", "-NoProfile", "-STA", "-Command", script],
+                env=dict(os.environ, STORY_PICKER=title), stdin=subprocess.DEVNULL,
+                capture_output=True, encoding="utf-8-sig", check=True,
+            ).stdout
+            return Path(selected).absolute() if selected else None
+        except KeyboardInterrupt:
+            print("Picker cancelled.")
+            return None
+        except (OSError, UnicodeError, subprocess.SubprocessError):
+            print("Native picker unavailable.")
+    selected = input("Path (blank to cancel) > ").strip().strip('"')
+    return Path(selected).absolute() if selected else None
+
+
+def _configure(cfg, key, family, sources):
+    if sources[key] in ("cli", "env"):
+        raise ValueError(f"Change the {sources[key]} override for {key} first.")
+    title = {"translation_root": "Translation project containing src/BepInEx",
+             "cdn_root": "Local CDN folder (may be empty for Kyouka sync)",
+             "kyouka_root": "Kyouka folder containing kyouka_asset_explorer.py",
+             "master_db": "Optional derived master database",
+             "work_dir": "Local Story working folder", "web_repo_dir": "Web exchange checkout"}[key]
+    path = _pick_path(title, file=key == "master_db")
+    if not path:
+        return False
+    if key == "master_db":
+        if not _regular_db(path):
+            raise ValueError("Invalid database file")
+        save_workflow_config(cfg, {key: str(path), "no_db": False})
+    else:
+        if (not checked(path).is_dir() or (key == "kyouka_root" and not story_kyouka.is_kyouka_root(path))
+                or (key == "translation_root" and not _is_translation_root(path))):
+            raise ValueError("Invalid " + key)
+        save_workflow_config(cfg, {key: str(path)})
+    return True
+
+
+def _settings(cfg, paths, sources, family, wrap, *, args=None, overrides=None):
+    """Loop cleanly inside Settings until 0 Back (UX-18), verifying web_repo connectivity on save."""
+    changed = False
+    while True:
+        if args is not None:
+            paths, sources, wrap, _no_db = _resolve(args, cfg, overrides or {}, family)
+        auto_box = bool(getattr(paths, "auto_insert_box", False))
+        print("\nCurrent Settings")
+        print(_RULE)
+        for key, source in sources.items():
+            if key == "word_wrap":
+                value = "ON" if wrap else "OFF"
+            elif key == "auto_insert_box":
+                value = "ON" if auto_box else "OFF"
+            else:
+                value = getattr(paths, key)
+            if key == "web_repo_dir" and not value:
+                continue
+            print(f"  {key:<22} [{source:<7}]  {value if value not in (None, '') else '-'}")
+        print(f"  ADV Auto Word Wrap: {'ON' if wrap else 'OFF'}  |  "
+              f"ADV Auto Insert Box (PA-04): {'ON' if auto_box else 'OFF'}")
+        choose_fn = _workflow_module().choose
+        action = choose_fn("Settings / Paths", {
+            ("CDN", "Local source folder for all three story types."): "cdn_root",
+            ("Translation project", "Locate installed files and docs/glossary."): "translation_root",
+            ("Master DB", "Optional derived database for additional story context."): "master_db",
+            ("Disable DB", "Prepare jobs without database context."): "off",
+            ("Auto-detect DB", "Clear saved override and search for a DB automatically."): "auto",
+            ("Work folder", "Where to store jobs, caches and receipts."): "work_dir",
+            ("GitHub board repo (owner/repo)", "Primary setting: auto Git push & collect (zero manual clone needed)."): "web_repo",
+            ("Local Web checkout (optional / advanced)", "Only if you prefer a manual local Git clone instead of auto cache."): "web_repo_dir",
+            ("Toggle ADV Auto Word Wrap (" + ("ON -> OFF" if wrap else "OFF -> ON") + ")",
+             "Automatic 54d line wrapping when installing ADV translations."): "wrap",
+            ("Toggle ADV Auto Insert Box (PA-04) (" + ("ON -> OFF" if auto_box else "OFF -> ON") + ")",
+             "Auto-split >3-line ADV dialogue into safe PA-04 continuation boxes."): "auto_insert_box",
+            ("Kyouka folder", "Locate Kyouka Asset Explorer for CDN downloads."): "kyouka_root",
+            ("Token budgets (Agent & Web/ZIP)", "Set Hybrid Agent batch (bXX) & Web/ZIP segment (wXX) token caps."): "tokens",
+            ("Parallel CPU workers", "Set multi-CPU worker count (0 = Auto, 1..64)."): "workers",
+        })
+        if not action:
+            return changed
+        try:
+            if action in ("off", "auto"):
+                if sources["master_db"] in ("cli", "env"):
+                    raise ValueError("Clear the master_db override first.")
+                save_workflow_config(cfg, {"master_db": None, "no_db": action == "off"})
+                changed = True
+            elif action == "web_repo":
+                if sources.get("web_repo") in ("cli", "env"):
+                    raise ValueError(f"Clear the {sources['web_repo']} override for web_repo first.")
+                cur = paths.web_repo or ""
+                val = input(f"GitHub board repo owner/repo [{cur or 'none'}] ('-' clears, blank keeps) > ").strip()
+                if val == "-":
+                    save_workflow_config(cfg, {"web_repo": None})
+                    print("Cleared GitHub board repo.")
+                    changed = True
+                elif val:
+                    save_workflow_config(cfg, {"web_repo": val})
+                    changed = True
+                    work_remote = story_web.detect_git_remote_slug(paths.work_dir)
+                    if work_remote and work_remote.casefold() == val.casefold():
+                        print(f"  [!] Note: {val} is also the Git remote of your work_dir ({paths.work_dir}). "
+                              "A dedicated board repo (e.g. owner/Misora-Board) is recommended.")
+                    if story_web.has_git_cli():
+                        ok, detail = story_web.preflight_git_board(val)
+                        print(f"  {'[OK]' if ok else '[!]'} GitHub board check: {detail}")
+                    else:
+                        try:
+                            story_web.GitHubBoard(val).verify_access()
+                            print(f"  [OK] GitHub board API check: connected to {val}")
+                        except ValueError as exc:
+                            print(f"  [!] GitHub board API check: {exc}")
+            elif action == "workers":
+                from . import story_parallel as _parallel
+                if sources.get("workers") == "cli":
+                    raise ValueError("Clear the CLI --workers override first.")
+                auto_n = _parallel.default_cpu_workers(0)
+                val = input(f"CPU workers [current {paths.workers}, 0=Auto ({auto_n}), 1..64, blank keeps] > ").strip()
+                if val:
+                    save_workflow_config(cfg, {"workers": _parallel.validate_workers(int(val))})
+                    changed = True
+            elif action == "tokens":
+                updates = {}
+                agent_val = input(
+                    f"HYBRID AGENT batch tokens (bXX) [{paths.hybrid_agent_tokens}] (25000..2000000, blank keeps) > "
+                ).strip()
+                if agent_val:
+                    try:
+                        if sources.get("hybrid_agent_tokens") == "cli":
+                            raise ValueError("Clear the CLI override for hybrid_agent_tokens first.")
+                        updates["hybrid_agent_tokens"] = validate_agent_batch_tokens(int(agent_val))
+                    except ValueError as exc:
+                        print(f"Invalid HYBRID AGENT: {exc}")
+                ag_seg_val = input(
+                    f"HYBRID AGENT sub-group tokens (aXX) [{paths.hybrid_agent_segment_tokens}] (4000..500000, blank keeps) > "
+                ).strip()
+                if ag_seg_val:
+                    try:
+                        if sources.get("hybrid_agent_segment_tokens") == "cli":
+                            raise ValueError("Clear the CLI override for hybrid_agent_segment_tokens first.")
+                        updates["hybrid_agent_segment_tokens"] = validate_batch_tokens(
+                            int(ag_seg_val), field="hybrid_agent_segment_tokens",
+                        )
+                    except ValueError as exc:
+                        print(f"Invalid HYBRID AGENT sub-group: {exc}")
+                for key in _TOKEN_BUDGET_KEYS:
+                    label = "HYBRID WEB/ZIP" if key == "hybrid_batch_tokens" else key.split("_")[0].upper()
+                    value = input(f"{label} segment tokens [{getattr(paths, key)}] (4000..500000, blank keeps current) > ").strip()
+                    if value:
+                        try:
+                            if sources[key] == "cli":
+                                raise ValueError(f"Clear the CLI override for {key} first.")
+                            updates[key] = validate_batch_tokens(int(value), field=key)
+                        except ValueError as exc:
+                            print(f"Invalid {label}: {exc}")
+                if updates:
+                    save_workflow_config(cfg, updates)
+                    changed = True
+            elif action == "wrap":
+                if sources.get("word_wrap") == "cli":
+                    print("CLI --word-wrap overrides saved settings for this session; "
+                          "restart without --word-wrap to use the saved value.")
+                else:
+                    save_workflow_config(cfg, {"word_wrap": not wrap})
+                    wrap = not wrap
+                    changed = True
+            elif action == "auto_insert_box":
+                if sources.get("auto_insert_box") == "cli":
+                    print("CLI --auto-insert-box / --no-auto-insert-box overrides saved settings for this session; "
+                          "restart without that flag to use the saved value.")
+                else:
+                    save_workflow_config(cfg, {"auto_insert_box": not auto_box})
+                    changed = True
+            elif action:
+                if _configure(cfg, action, family, sources):
+                    changed = True
+        except _ERRORS as exc:
+            print("Settings:", exc)
+        if args is None:
+            return changed
+
+
+def _collect_now(lib, run):
+    record = lib.current(run)
+    via = record.get("via", "agent")
+    if record.get("batches"):
+        return lib.collect(run)
+    if via == "agent":
+        return lib.apply(run)
+    if via == "web":
+        return lib.collect(run, None)
+    inbox = ensure_safe_directory(checked(lib.root / "inbox"))
+    candidates = sorted(p for p in inbox.glob("*.zip") if checked(p).is_file())
+    if len(candidates) == 1:
+        archive = candidates[0]
+    else:
+        options = {(p.name, f"Use this returned archive for {run}."): p for p in candidates}
+        archive = "browse"
+        if options:
+            options[("Browse...", "Pick another returned ZIP file.")] = "browse"
+            archive = _workflow_module().choose("Returned ZIP", options)
+        if archive == "browse":
+            archive = _pick_path("Select returned results ZIP", file=True)
+    if not archive:
+        return
+    if archive.suffix.lower() != ".zip" or not checked(archive).is_file():
+        raise ValueError("Invalid ZIP path")
+    if run not in archive.name and input(f"Collect {archive.name} for {run}? [y/N] ").strip().lower() not in ("y", "yes"):
+        return
+    code = lib.collect(run, archive)
+    if lib.accepted_archive and archive.parent == inbox:
+        _archive_return(inbox, run, archive)
+    return code
+
+
+def _choose_dispatch(lib, *, ask_github: bool = False):
+    choose_fn = _workflow_module().choose
+    via = choose_fn("Dispatch Mode", {
+        ("Agent", "One local queue per type for local coding agent. No ZIP or GitHub push."): "agent",
+        ("Hybrid", "Nested 2-Tier Hybrid: Agent batches (b01..bM) + whole-episode Web/ZIP segments (w01..wN)."): "hybrid",
+        ("ZIP", "Export whole-episode ZIP archives to share manually."): "zip",
+        ("Web", "Publish whole-episode segments to GitHub (auto Git push) without ZIP files."): "web",
+    })
+    if not via:
+        return None
+    if via == "web" and not (lib.paths.web_repo or lib.paths.web_repo_dir):
+        raise ValueError("Configure GitHub board repo (owner/repo) in 5. Settings first.")
+    options = {"via": via}
+    # UX-15: Obsolete interactive token-budget / #N episode split prompt removed completely;
+    # uses configured token budgets from 5. Settings / Desktop Options automatically.
+    if via == "hybrid" and (lib.paths.web_repo or lib.paths.web_repo_dir):
+        if ask_github:
+            target = lib.paths.web_repo or str(lib.paths.web_repo_dir)
+            transport = "local Git" if lib.paths.web_repo_dir else ("Git push" if story_web.has_git_cli() else "GitHub API")
+            answer = input(f"Publish nested segments to GitHub board '{target}' ({transport})? [Y/n] ").strip().lower()
+            if answer not in ("", "y", "yes", "n", "no"):
+                raise ValueError("Choose Y or N")
+            options["no_web_publish"] = answer in ("n", "no")
+        else:
+            # Default ON when web_repo is configured; toggleable via [G] on the Pre-Flight Card.
+            options["no_web_publish"] = False
+    elif via == "hybrid":
+        print("Note: GitHub board repo not configured — Hybrid stays local (Agent + ZIP). "
+              "Set GitHub board repo (owner/repo) in 5. Settings to enable GitHub push.")
+    return options
+
+
+_TYPES = {"adv": "ADV", "lipsync": "LipSync", "movie": "Movie"}
+_ALL_TYPES = "All types (ADV + LipSync + Movie)"
+_RULE = "-" * 66
+
+
+def _targets(lib):
+    """Use the same disjoint statuses as Library.eligible, without printing exclusions."""
+    groups = {"new": [], "changed": [], "backlog": []}
+    for sid in sorted(lib.manifest):
+        status = lib.status(sid)
+        if status in groups:
+            groups[status].append(sid)
+    return groups
+
+
+def _episodes(count):
+    return f"{count:,} episode" + ("" if count == 1 else "s")
+
+
+def _active(lib):
+    return [r for r in lib.runs.values() if r.get("version") == 4 and r["active"]]
+
+
+def _app_version() -> str:
+    try:
+        from pathlib import Path as _P
+        init = (_REPO_ROOT / "__init__.py").read_text(encoding="utf-8")
+        m = re.search(r'__version__\s*=\s*["\']([^"\']+)["\']', init)
+        if m:
+            return m.group(1)
+    except OSError:
+        pass
+    return ""
+
+
+def _inspect_glossary_health(translation_root: Path | None) -> _resilience.PathHealth:
+    if translation_root is None:
+        return _resilience.PathHealth("UNSET")
+    glossary_dir = translation_root / "docs" / "glossary"
+    base = _resilience.probe_path_health(glossary_dir, expect="dir")
+    if not base.ok:
+        return base
+    try:
+        from .glossary_v4 import load as load_glossary
+        snap = load_glossary(glossary_dir)
+        updated = snap.rules.get("meta", {}).get("updated_at", "")
+        entries = len(snap._index)
+        voices = sum(1 for row in snap.domain("characters") if "voice" in row)
+        parts = ["v4"]
+        if updated:
+            parts.append(str(updated))
+        parts.append(f"{entries:,} entries")
+        parts.append(f"{voices:,} voices")
+        return _resilience.PathHealth(
+            "OK", drive_type=base.drive_type,
+            extra={"badge_detail": " · ".join(parts), "digest": snap.digest, "updated_at": str(updated)},
+        )
+    except (OSError, ValueError, KeyError, TypeError) as exc:
+        return _resilience.PathHealth("CORRUPT", str(exc)[:80], drive_type=base.drive_type)
+
+
+def _probe_workspace(paths, no_db: bool, cfg: Path) -> dict[str, _resilience.PathHealth]:
+    """Parallel non-blocking preflight health check for every configured directory/DB/glossary."""
+    health: dict[str, _resilience.PathHealth] = {}
+    with _progress.Spinner("Checking workspace paths & drives (parallel)", auto_tick=True, cancel_hint=True) as sp:
+        tasks = {
+            "cdn_root": lambda: _resilience.probe_path_health(
+                paths.cdn_root, expect="dir", allow_missing=True,
+            ),
+            "translation_root": lambda: _resilience.probe_path_health(
+                paths.translation_root, expect="dir", validator=_is_translation_root,
+            ),
+            "work_dir": lambda: _resilience.probe_path_health(
+                paths.work_dir, expect="dir", allow_missing=True,
+            ),
+            "master_db": lambda: _resilience.inspect_master_db_health(
+                paths.master_db, disabled=no_db,
+            ),
+            "kyouka_root": lambda: _resilience.probe_path_health(
+                paths.kyouka_root, expect="dir", validator=story_kyouka.is_kyouka_root,
+            ),
+            "web_repo_dir": lambda: _resilience.probe_path_health(
+                paths.web_repo_dir, expect="dir",
+            ),
+            "config": lambda: _resilience.probe_path_health(
+                cfg, expect="file", allow_missing=True,
+            ),
+        }
+        with ThreadPoolExecutor(max_workers=len(tasks), thread_name_prefix="misora-probe") as pool:
+            futs = {key: pool.submit(fn) for key, fn in tasks.items()}
+            for key, fut in futs.items():
+                health[key] = fut.result()
+                sp.tick(key)
+        sp.tick("Glossary v4")
+        health["glossary"] = _inspect_glossary_health(
+            paths.translation_root if health["translation_root"].ok else None
+        )
+        ok_web, web_detail = story_web.probe_github_auth(paths.web_repo)
+        health["web_repo"] = _resilience.PathHealth(
+            "OK" if ok_web else ("UNSET" if not paths.web_repo else "ERROR"),
+            detail="" if ok_web else web_detail,
+            extra={"badge_detail": web_detail} if ok_web else {},
+        )
+        work_remote = story_web.detect_git_remote_slug(paths.work_dir)
+        health["work_dir_remote"] = _resilience.PathHealth(
+            "OK" if work_remote else "UNSET",
+            extra={"slug": work_remote} if work_remote else {},
+        )
+    return health
+
+

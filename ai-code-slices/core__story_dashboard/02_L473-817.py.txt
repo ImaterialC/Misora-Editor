@@ -1,0 +1,345 @@
+  for(const [label,text,cls] of avail)copyBtn(controls,label,text,cls||"primary");
+  for(const label of extraDisabled){const b=add(controls,"button",label,"github-btn");b.disabled=true;}
+  for(const [label,text] of paths)copyBtn(secondary,label,text,"");
+  if(avail.length){
+    const det=add(parent,"details");
+    add(det,"summary","View prompts ("+avail.length+")");
+    for(const [label,text] of avail){add(det,"h4",label.replace("Copy ",""));add(det,"pre",text);}
+  }
+}
+
+function renderActiveRun(){
+  const runs=state.runs||[];
+  const banner=byId("staleBanner");
+  if(banner){banner.hidden=!staleNotice;banner.textContent=staleNotice;}
+  const tabs=byId("tabs");
+  tabs.replaceChildren();
+  if(!runs.length){
+    byId("name").textContent="No Active Story Runs";
+    byId("badges").replaceChildren();
+    byId("metrics").replaceChildren();
+    byId("progress").max=1;byId("progress").value=0;
+    byId("count").textContent="Start a run via story.bat Option 1.";
+    byId("retry").hidden=true;byId("handoff").hidden=true;byId("dispatch").hidden=true;
+    byId("columns").replaceChildren();byId("rows").replaceChildren();byId("filters").replaceChildren();
+    byId("matches").textContent="0 episodes";byId("epPager").replaceChildren();
+    byId("hint").textContent="Use Option 1 in story.bat to queue episodes.";
+    return;
+  }
+  if(!runs.some(r=>r.run===selectedRun))selectedRun=runs[0].run;
+  if(runs.length>1){
+    for(const r of runs){
+      const eps=r.episodes||[];
+      const inst=eps.filter(e=>e.status==="Installed").length;
+      const t=add(tabs,"button",r.family+" · "+r.run+" ("+inst+"/"+eps.length+")","tab");
+      t.setAttribute("role","tab");
+      t.setAttribute("aria-pressed",String(r.run===selectedRun));
+      t.onclick=()=>{selectedRun=r.run;renderActiveRun();};
+    }
+  }
+  const data=runs.find(r=>r.run===selectedRun)||runs[0];
+  const episodes=data.episodes||[], batches=data.batches||[];
+  const sentStore=getSentSet(data.run);
+
+  const counts=Object.fromEntries(statuses.map(s=>[s,0])), perBatch=new Map();
+  let flags=0;
+  for(const e of episodes){
+    if(statuses.includes(e.status)){
+      counts[e.status]++;
+      if(!perBatch.has(e.batch))perBatch.set(e.batch,{});
+      const g=perBatch.get(e.batch);
+      g[e.status]=(g[e.status]||0)+1;
+    }
+    flags+=Number(e.flags)||0;
+  }
+  byId("name").textContent=data.family+" / "+data.run;
+  const badgesEl=byId("badges");badgesEl.replaceChildren();
+  const ghBadge=data.web_publish_state==="published"?"GitHub Live"
+    :(data.web_publish_state==="partial"?"GitHub Partial"
+    :(data.mode==="Hybrid"?"Local Only":""));
+  for(const b of [data.mode,ghBadge,data.mode==="Web"?"GitHub MCP":"Built-in self-audit","Glossary v4",data.db,data.wrap,data.auto_insert_box]){
+    if(b)add(badgesEl,"span",b,"pill");
+  }
+  const metricsEl=byId("metrics");metricsEl.replaceChildren();
+  for(const [label,val] of Object.entries({Total:episodes.length,...counts,"Review Flags":flags})){
+    const m=add(metricsEl,"div",label);add(m,"strong",val);
+  }
+  byId("progress").max=episodes.length||1;byId("progress").value=counts.Installed;
+  byId("count").textContent=counts.Installed+" / "+episodes.length+" installed";
+  byId("retry").hidden=!(counts.Isolated||data.open_isolations>0);
+
+  const ui=getUiState(data.run,batches.length);
+  const batchesHost=byId("batches");batchesHost.replaceChildren();
+  const batchFilters=byId("batchFilters");batchFilters.replaceChildren();
+  const batchPager=byId("batchPager");batchPager.replaceChildren();
+  const toggleAllBtn=byId("btnToggleAll");
+
+  if(batches.length){
+    byId("dispatch").hidden=false;byId("handoff").hidden=true;
+    const totalSegs=batches.reduce((acc,b)=>acc+(Array.isArray(b.segments)?b.segments.length:0),0);
+    byId("batchCount").textContent=totalSegs
+      ?("Agent Batches ("+batches.length+") · Nested Web/ZIP Segments ("+totalSegs+")")
+      :("Batches ("+batches.length+")");
+
+    const BATCH_PAGE_SIZE=25;
+    byId("batchSearch").value=ui.batchSearch;
+    toggleAllBtn.classList.toggle("hidden",totalSegs===0);
+    toggleAllBtn.textContent=ui.allExpanded?"Collapse All Segments":"Expand All Segments";
+
+    const batchItems=batches.map(b=>{
+      const totals=(b.counts&&b.counts.Installed!=null)?b.counts:(perBatch.get(b.id)||{});
+      const done=Number(b.count)>0&&Number(totals.Installed)===Number(b.count);
+      const actionNeeded=Number(totals.Ready||0)>0||Number(totals.Isolated||0)>0||Number(totals.Held||0)>0;
+      const translating=Number(totals.Translating||0)>0;
+      const segText=Array.isArray(b.segments)?b.segments.map(s=>s.id+" "+(s.first_id||"")+" "+(s.last_id||"")).join(" "):"";
+      const searchText=(b.id+" "+(b.first_id||"")+" "+(b.last_id||"")+" "+segText).toLowerCase();
+      return {b,totals,done,actionNeeded,translating,searchText};
+    });
+
+    const unpubLabel=data.web_configured
+      ?"GitHub MCP (Not published yet — Option 9 -> Publish)"
+      :"GitHub MCP (Set web_repo in Settings)";
+
+    function drawBatches(){
+      const q=(ui.batchSearch||"").trim().toLowerCase();
+      const filtered=batchItems.filter(it=>{
+        if(ui.batchFilter==="Remaining"&&it.done)return false;
+        if(ui.batchFilter==="Translating"&&!it.translating)return false;
+        if(ui.batchFilter==="Action Needed"&&!it.actionNeeded)return false;
+        if(ui.batchFilter==="Done"&&!it.done)return false;
+        return !q||it.searchText.includes(q);
+      });
+      const totalPages=Math.max(1,Math.ceil(filtered.length/BATCH_PAGE_SIZE));
+      if(ui.batchPage>=totalPages)ui.batchPage=totalPages-1;
+      const slice=filtered.slice(ui.batchPage*BATCH_PAGE_SIZE,(ui.batchPage+1)*BATCH_PAGE_SIZE);
+      batchesHost.replaceChildren();
+      const segDetailsNodes=[];
+      for(const {b,totals,done} of slice){
+        const card=add(batchesHost,"article");
+        const head=add(card,"div","","heading");
+        const segs=Array.isArray(b.segments)?b.segments:[];
+        const title=segs.length
+          ?(b.id+" (Agent Batch · "+b.count+" ep · "+segs.length+" nested segment"+(segs.length===1?"":"s")+")")
+          :(b.id+" · "+b.count+(b.count===1?" episode":" episodes"));
+        add(head,"h3",title);
+        const mark=dispatchToggle(head,sentStore,b.id);
+        if(b.first_id)add(card,"div",b.first_id+(b.last_id&&b.last_id!==b.first_id?" – "+b.last_id:""),"meta");
+        const pills=add(card,"div");
+        if(segs.length)add(pills,"span","Agent Batch","badge tier");
+        if(b.est_tokens)add(pills,"span","~"+Math.ceil(b.est_tokens/1000)+"k tok","badge Pending");
+        if(b.oversized)add(pills,"span","Oversized","badge Held");
+        for(const s of statuses)if(totals[s])add(pills,"span",s+" "+totals[s],"badge "+s);
+
+        if(segs.length){
+          if(!done){
+            addActionBar(card,
+              [["Copy Full Batch Agent Prompt ("+b.id+")",b.agent_prompt||b.prompt,"primary"]],
+              [["Copy Batch Folder",b.folder]],mark);
+            if(b.folder)add(card,"div",'codex --cd "'+b.folder+'"',"meta");
+          }
+          const ags=Array.isArray(b.agent_groups)?b.agent_groups:[];
+          if(ags.length&&!done){
+            const agDet=add(card,"details");
+            agDet.open=true;
+            add(agDet,"summary","Agent Parallel Groups ("+ags.length+" · recommended for local subagents)");
+            const agGrid=add(agDet,"div","","seg-grid");
+            for(const grp of ags){
+              const gc=add(agGrid,"div","","seg-card");
+              const gh=add(gc,"div","","heading");
+              const slotTxt=grp.slots?(" · "+grp.slots+" slots"):"";
+              add(gh,"h4",grp.id+" ("+grp.count+" ep"+slotTxt+")");
+              const gMark=dispatchToggle(gh,sentStore,b.id+"_"+grp.id);
+              if(grp.first_id)add(gc,"div",grp.first_id+(grp.last_id&&grp.last_id!==grp.first_id?" – "+grp.last_id:""),"meta");
+              const gp=add(gc,"div");
+              if(grp.est_tokens)add(gp,"span","~"+Math.ceil(grp.est_tokens/1000)+"k tok","badge Pending");
+              const gcounts=grp.counts||{};
+              for(const s of statuses)if(gcounts[s])add(gp,"span",s+" "+gcounts[s],"badge "+s);
+              addActionBar(gc,[["Copy Agent Group Prompt ("+grp.id+")",grp.agent_prompt,"primary"]],[],gMark);
+            }
+          }
+          const det=add(card,"details");
+          det.open=ui.expandedBatches.has(b.id)||(ui.allExpanded&&!done&&!ui.collapsedBatches.has(b.id));
+          let lastOpen=det.open;
+          det.ontoggle=()=>{
+            if(!det.isConnected||det.open===lastOpen)return;
+            lastOpen=det.open;
+            (det.open?ui.expandedBatches:ui.collapsedBatches).add(b.id);
+            (det.open?ui.collapsedBatches:ui.expandedBatches).delete(b.id);
+          };
+          segDetailsNodes.push({det,bid:b.id});
+          add(det,"summary","Nested Web AI / ZIP / GitHub MCP Segments ("+segs.length+")");
+          const sGrid=add(det,"div","","seg-grid");
+          for(const seg of segs){
+            const sc=add(sGrid,"div","","seg-card");
+            const sh=add(sc,"div","","heading");
+            add(sh,"h4",seg.id+" (Segment "+seg.segment_index+"/"+seg.segment_total+" · "+seg.count+" ep)");
+            const sMark=dispatchToggle(sh,sentStore,seg.id);
+            if(seg.first_id)add(sc,"div",seg.first_id+(seg.last_id&&seg.last_id!==seg.first_id?" – "+seg.last_id:""),"meta");
+            const sp=add(sc,"div");
+            if(seg.est_tokens)add(sp,"span","~"+Math.ceil(seg.est_tokens/1000)+"k tok","badge Pending");
+            if(seg.oversized)add(sp,"span","Oversized","badge Held");
+            if(seg.web_shard)add(sp,"span","GitHub "+seg.web_shard,"badge Ready");
+            const scounts=seg.counts||{};
+            for(const s of statuses)if(scounts[s])add(sp,"span",s+" "+scounts[s],"badge "+s);
+            const disabledWeb=seg.web_prompt?[]:[unpubLabel];
+            addActionBar(sc,[
+              ["Copy Local Agent Prompt ("+seg.id+")",seg.agent_prompt,"primary"],
+              ["Copy Web AI ZIP Prompt",seg.zip_prompt,""],
+              ["Copy Web AI GitHub MCP Prompt",seg.web_prompt,"github-btn"]
+            ],[["Copy ZIP Path",seg.zip],["Copy Web URL",seg.web_url]],sMark,disabledWeb);
+            if(seg.zip)add(sc,"div","ZIP: "+seg.zip,"meta");
+          }
+        }else{
+          const disabledWeb=(data.mode==="Hybrid"&&!b.web_prompt)?[unpubLabel]:[];
+          addActionBar(card,[
+            ["Copy Agent Prompt",b.agent_prompt||b.prompt,"primary"],
+            ["Copy ZIP Prompt",b.zip_prompt,""],
+            ["Copy Web Prompt",b.web_prompt,"github-btn"]
+          ],[["Copy Folder",b.folder],["Copy ZIP Path",b.zip],["Copy Web URL",b.web_url||b.web]],mark,disabledWeb);
+        }
+      }
+      toggleAllBtn.onclick=()=>{
+        ui.allExpanded=!ui.allExpanded;
+        ui.expandedBatches.clear();ui.collapsedBatches.clear();
+        for(const {det,bid} of segDetailsNodes){
+          det.open=ui.allExpanded;
+          if(ui.allExpanded)ui.expandedBatches.add(bid);
+        }
+        toggleAllBtn.textContent=ui.allExpanded?"Collapse All Segments":"Expand All Segments";
+      };
+      batchPager.replaceChildren();
+      if(totalPages>1){
+        const prev=add(batchPager,"button","Prev Batches");prev.disabled=ui.batchPage===0;
+        prev.onclick=()=>{ui.batchPage--;drawBatches();};
+        add(batchPager,"span","Page "+(ui.batchPage+1)+" / "+totalPages+" ("+filtered.length+" batches)","meta");
+        const next=add(batchPager,"button","Next Batches");next.disabled=ui.batchPage>=totalPages-1;
+        next.onclick=()=>{ui.batchPage++;drawBatches();};
+      }
+    }
+
+    for(const label of ["All","Remaining","Translating","Action Needed","Done"]){
+      const btn=add(batchFilters,"button",label);
+      btn.setAttribute("aria-pressed",String(label===ui.batchFilter));
+      btn.onclick=()=>{
+        ui.batchFilter=label;ui.batchPage=0;
+        for(const o of batchFilters.children)o.setAttribute("aria-pressed",String(o===btn));
+        drawBatches();
+      };
+    }
+    byId("batchSearch").oninput=e=>{ui.batchSearch=e.target.value||"";ui.batchPage=0;drawBatches();};
+    drawBatches();
+  }else{
+    byId("dispatch").hidden=true;byId("handoff").hidden=false;
+    const parent=byId("actions");parent.replaceChildren();
+    const zip=data.mode==="ZIP", web=data.mode==="Web";
+    const label=zip?"Copy ZIP Path":web?"Copy Web URL":"Copy Folder";
+    const prompt=zip?"Copy ZIP Prompt":web?"Copy GitHub MCP Prompt":"Copy Agent Prompt";
+    addActionBar(parent,[[prompt,data.prompt,web?"github-btn":"primary"]],[[label,data.path]],
+      data.prompt?dispatchToggle(parent,sentStore,"b01"):null);
+    if(data.path)add(parent,"code",data.path);
+  }
+
+  const showBatch=episodes.some(e=>e.batch);
+  const showSeg=episodes.some(e=>e.segment);
+  const cols=byId("columns");cols.replaceChildren();
+  for(const label of ["Episode",...(showBatch?["Batch"]:[]),...(showSeg?["Seg"]:[]),"Title","Lines","Voices","Status","Flags"])
+    add(cols,"th",label).scope="col";
+
+  const epItems=episodes.map(e=>({
+    e,status:e.status,
+    text:[e.id,e.title,e.batch,e.segment,e.status,e.reason].join(" ").toLowerCase()
+  }));
+  const EP_PAGE_SIZE=50;
+  byId("search").value=ui.epSearch;
+
+  function drawEpisodes(){
+    const q=(ui.epSearch||"").trim().toLowerCase();
+    const filtered=epItems.filter(it=>(ui.selectedStatus==="All"||it.status===ui.selectedStatus)&&(!q||it.text.includes(q)));
+    const totalPages=Math.max(1,Math.ceil(filtered.length/EP_PAGE_SIZE));
+    if(ui.epPage>=totalPages)ui.epPage=totalPages-1;
+    const slice=filtered.slice(ui.epPage*EP_PAGE_SIZE,(ui.epPage+1)*EP_PAGE_SIZE);
+    const tbody=byId("rows");tbody.replaceChildren();
+    for(const {e} of slice){
+      const tr=add(tbody,"tr");
+      for(const val of [e.id,...(showBatch?[e.batch||""]:[]),...(showSeg?[e.segment||""]:[]),e.title,e.lines,e.voices])
+        add(tr,"td",val);
+      const td=add(tr,"td");
+      add(td,"span",e.status,"badge "+e.status);
+      if(e.reason)add(td,"div",e.reason,"meta");
+      add(tr,"td",e.flags||0);
+    }
+    byId("matches").textContent=filtered.length+" of "+epItems.length+" episodes";
+    const pager=byId("epPager");pager.replaceChildren();
+    if(totalPages>1){
+      const prev=add(pager,"button","Prev 50");prev.disabled=ui.epPage===0;
+      prev.onclick=()=>{ui.epPage--;drawEpisodes();};
+      add(pager,"span","Page "+(ui.epPage+1)+" / "+totalPages,"meta");
+      const next=add(pager,"button","Next 50");next.disabled=ui.epPage>=totalPages-1;
+      next.onclick=()=>{ui.epPage++;drawEpisodes();};
+    }
+  }
+
+  const epFilters=byId("filters");epFilters.replaceChildren();
+  for(const s of ["All",...statuses]){
+    const btn=add(epFilters,"button",s+" ("+(s==="All"?episodes.length:counts[s])+")");
+    btn.setAttribute("aria-pressed",String(s===ui.selectedStatus));
+    btn.onclick=()=>{
+      ui.selectedStatus=s;ui.epPage=0;
+      for(const o of epFilters.children)o.setAttribute("aria-pressed",String(o===btn));
+      drawEpisodes();
+    };
+  }
+  byId("search").oninput=e=>{ui.epSearch=e.target.value||"";ui.epPage=0;drawEpisodes();};
+  drawEpisodes();
+  byId("hint").textContent=data.complete
+    ?"Complete. Option 3 in story.bat can undo this installation."
+    :"Choose Option 2 in story.bat to collect and apply ready episodes, or press D in Main Menu to reopen this dashboard.";
+}
+
+async function checkHealth(){
+  if(!liveCfg.live)return;
+  const btn=byId("btnCheck");btn.disabled=true;btn.textContent="Checking...";
+  try{
+    const res=await fetch(liveCfg.apiUrl,{
+      method:"GET",
+      headers:{"X-Misora-Token":liveCfg.token,"Accept":"application/json"},
+      credentials:"same-origin",redirect:"error",cache:"no-store"
+    });
+    if(!res.ok)throw new Error("HTTP "+res.status);
+    const fresh=await res.json();
+    const prevRun=selectedRun;
+    const nextRuns=fresh.runs||[];
+    if(prevRun && !nextRuns.some(r=>r.run===prevRun)){
+      staleNotice=nextRuns.length
+        ? "Run "+prevRun+" was reset or removed. Switched to active run "+nextRuns[0].run+"."
+        : "Run "+prevRun+" was reset or removed. No active runs remain — start a new run in story.bat.";
+    }else if(prevRun || staleNotice.startsWith("Live session ended")){
+      staleNotice="";
+    }
+    state.runs=nextRuns;state.checked_at=fresh.checked_at||"";
+    byId("liveStatus").textContent="Live · checked "+state.checked_at+(fresh.elapsed_ms!=null?" ("+fresh.elapsed_ms+"ms)":"");
+    renderActiveRun();
+  }catch(err){
+    staleNotice="Live session ended — prompts in this tab may belong to an old run. Press D in story.bat to open the latest dashboard.";
+    const banner=byId("staleBanner");
+    if(banner){banner.hidden=false;banner.textContent=staleNotice;}
+    byId("liveStatus").textContent="Live server disconnected ("+err.message+") — showing last snapshot";
+  }finally{
+    btn.disabled=false;btn.textContent="Check Batch Health";
+  }
+}
+
+if(liveCfg.live){
+  byId("liveStatus").textContent="Live · checked "+(state.checked_at||"now");
+  byId("btnCheck").classList.remove("hidden");
+  byId("autoWrap").classList.remove("hidden");
+  byId("btnCheck").onclick=checkHealth;
+  byId("chkAuto").onchange=e=>{
+    if(autoTimer){clearInterval(autoTimer);autoTimer=null;}
+    if(e.target.checked)autoTimer=setInterval(checkHealth,15000);
+  };
+}else{
+  byId("liveStatus").textContent="Offline snapshot · "+(state.checked_at||"")+" (press F5 or D in story.bat after Reset)";
+}
+renderActiveRun();
+</script></body></html>"""
