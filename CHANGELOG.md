@@ -7,6 +7,14 @@ Post-`v1.5.0`, code merges use compact three-part `+1` versions per `DEC-31`; do
 
 > **Release Authority (`DEC-30`, `DEC-31`):** Latest public release remains **`1.5.0`**; each code merge advances the internal version by one patch segment. Historical `1.4.15.1..1.4.15.38` entries below remain preserved as internal stabilization provenance (`DEC-16`).
 
+## [1.6.12] — 2027-01-02
+
+- **24-Core Multi-CPU Parallelism:** Raised `DEFAULT_CPU_CAP = 24` in `core/story_parallel.py` and wired picklable 24-process `ProcessPoolExecutor` workers into `story_workflow.prepare()` (`Validating job` with $O(N)$ `_arc_index`, reducing 6,664 live episodes from ~15:07 ETA to `14.09s`), `bundle_integrity.check_integrity_with_views()` (2,965 live bundles in `20.46s`), and `translation_inspector.inspect_translations()`. Removed `8`/`16` worker caps across `story_config.py`, `story_dispatch.py`, `search_engine.py`, and `xuat_index.py`.
+- **Static 1-Line CLI Bar & Warning Suppression:** Rewrote `core/story_progress.py` with Windows VT100 `\r\x1b[2K`, control-char stripping, `east_asian_width()` clamping to `cols - 2`, and legacy ConHost ASCII fallback. Unconditionally suppressed `UnityVersionFallbackWarning` in `core/bundle_io.py`.
+- **ADV Word-Wrap Revert & Zero Loop:** Added `_split_edge_breaks()` and shared `_plan_slot_unwrap()` in `core/bundle_integrity.py` preserving leading/trailing native `\n`, locking `Health.can_revert_wrap` to `revertable_wrap_slots` (`79/79` live revertable ADV files succeed on `%TEMP%` with `0` remaining revertable loops).
+- **44/44 LipSync Partial JP & Zero `MISORA_GLOBAL_*` Errors:** Added `_is_safe_lipsync_inplace()` and `_try_base_l_translate()` in `core/repair_plan.py` (plus `Healthy` fallback for fully English JP-layout `GLOBAL_DERIVATIVE`) and prevented `row.status == "REVIEW"` from overriding `Healthy` in `core/repair_session.py`. Live 222-bundle LipSync scan: `178 HEALTHY`, `44 UNTRANSLATED_JP`, `0 NEEDS_REVIEW`.
+- **Dispatch Visibility, Legacy Journals & Flat Hub UX:** Restored `W=Wrap | B=Auto Box` preflight in Option 9 Resend/Resume (`story_launcher.py`, fixing `cfg`/`sources` forwarding in `_resume`), showed current Wrap/PA-04 status on Repair Dispatch (`repair_session.py`), added `PA04_SPLIT_SKIPPED_*` warnings in `story_apply.py`, supported `global-repair-3.1` journals in `repair_state.py`, and added dynamic `PATTERN_FOLDER_PAIR` batch duplicate resolution (`repair_duplicates.py`, `bundle_audit_common.py`).
+
 ## [1.6.11] — 2027-01-02
 
 - Redesigned Installation Integrity & Global Repair (`story.bat` Option 7, Main Menu/Dashboard/Reset integration, Desktop `BundleIntegrityDialog`, Option 8 parity, and offline HTML reports) with a 100% English, single-pass, batch-first, zero-false-alarm architecture (`BUG-01..BUG-29`).

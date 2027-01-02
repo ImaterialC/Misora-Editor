@@ -1,14 +1,18 @@
-"""Pure-stdlib TTY-aware terminal progress bars, spinners and stage trackers."""
+"""Pure-stdlib TTY-aware static single-line terminal progress bars, spinners and stage trackers."""
 from __future__ import annotations
 
+import os
+import re
 import shutil
 import sys
 import threading
 import time
+import unicodedata
 from contextlib import contextmanager
 
 _SPIN_UNICODE = ("⠋", "⠙", "⠹", "⠸", "⠼", "⠴", "⠦", "⠧", "⠇", "⠏")
 _SPIN_ASCII = ("|", "/", "-", "\\")
+_CTRL_RE = re.compile(r"[\r\n\t\x00-\x1f\x7f]+")
 
 
 def _can_encode(stream, sample: str) -> bool:
@@ -27,6 +31,61 @@ def _is_tty(stream) -> bool:
         return False
 
 
+def _enable_vt_mode(stream) -> bool:
+    """Enable ANSI VT100 clear-line support on Windows console TTYs when available."""
+    if not _is_tty(stream):
+        return False
+    if os.name != "nt":
+        return True
+    try:
+        import ctypes
+        kernel32 = ctypes.windll.kernel32
+        std_err = -12
+        std_out = -11
+        handle_id = std_out if stream is sys.stdout else std_err
+        handle = kernel32.GetStdHandle(handle_id)
+        if not handle or handle == ctypes.c_void_p(-1).value:
+            return False
+        mode = ctypes.c_uint32()
+        if not kernel32.GetConsoleMode(handle, ctypes.byref(mode)):
+            return False
+        ENABLE_VIRTUAL_TERMINAL_PROCESSING = 0x0004
+        if mode.value & ENABLE_VIRTUAL_TERMINAL_PROCESSING:
+            return True
+        return bool(kernel32.SetConsoleMode(handle, mode.value | ENABLE_VIRTUAL_TERMINAL_PROCESSING))
+    except Exception:
+        return False
+
+
+def _use_safe_unicode(stream, vt_enabled: bool, sample: str) -> bool:
+    """Use Unicode glyphs only when encoding supports them AND terminal will not double-width wrap."""
+    if not _can_encode(stream, sample):
+        return False
+    if os.name == "nt" and not vt_enabled and not os.environ.get("WT_SESSION"):
+        # Legacy Windows ConHost with CJK codepages renders █/░/⠋/· as 2-col wide, causing line wrap.
+        return False
+    return True
+
+
+def _sanitize_inline(text: str) -> str:
+    return _CTRL_RE.sub(" ", str(text)).strip()
+
+
+def _char_width(ch: str, *, ambiguous_wide: bool = False) -> int:
+    if unicodedata.combining(ch):
+        return 0
+    ea = unicodedata.east_asian_width(ch)
+    if ea in ("W", "F"):
+        return 2
+    if ambiguous_wide and ea == "A":
+        return 2
+    return 1
+
+
+def _display_width(text: str, *, ambiguous_wide: bool = False) -> int:
+    return sum(_char_width(ch, ambiguous_wide=ambiguous_wide) for ch in text)
+
+
 def format_duration(seconds: float) -> str:
     total = max(0, int(seconds))
     mins, secs = divmod(total, 60)
@@ -43,15 +102,27 @@ def _terminal_width() -> int:
         return 80
 
 
-def _clamp_line(text: str, width: int) -> str:
-    limit = max(20, width - 1)
-    if len(text) <= limit:
-        return text
-    return text[: max(1, limit - 1)] + "…" if limit > 3 else text[:limit]
+def _clamp_line(text: str, width: int, *, ambiguous_wide: bool = False, ellipsis: str = "…") -> str:
+    """Clamp text strictly to <= width - 2 terminal columns so a redraw NEVER wraps onto a new line."""
+    clean = _sanitize_inline(text)
+    limit = max(20, int(width) - 2)
+    if _display_width(clean, ambiguous_wide=ambiguous_wide) <= limit:
+        return clean
+    ell_w = _display_width(ellipsis, ambiguous_wide=ambiguous_wide)
+    budget = max(1, limit - ell_w) if limit > ell_w + 1 else limit
+    out: list[str] = []
+    used = 0
+    for ch in clean:
+        w = _char_width(ch, ambiguous_wide=ambiguous_wide)
+        if used + w > budget:
+            break
+        out.append(ch)
+        used += w
+    return "".join(out) + (ellipsis if limit > ell_w + 1 else "")
 
 
 class ProgressBar:
-    """Single-line TTY progress bar on stderr with zero stdout pollution."""
+    """Static single-line TTY progress bar on stderr with zero wrapping and zero stdout pollution."""
 
     def __init__(
         self,
@@ -65,8 +136,8 @@ class ProgressBar:
         leave: bool = False,
     ) -> None:
         self.total = max(0, int(total))
-        self.label = str(label)
-        self.unit = str(unit)
+        self.label = _sanitize_inline(label)
+        self.unit = _sanitize_inline(unit)
         self.stream = sys.stderr if stream is None else stream
         self.min_interval = max(0.01, float(min_interval))
         self.bar_width = max(8, int(bar_width))
@@ -74,10 +145,12 @@ class ProgressBar:
         self.current = 0
         self.detail = ""
         self._tty = _is_tty(self.stream)
-        self._unicode = _can_encode(self.stream, "█░·…")
+        self._vt = _enable_vt_mode(self.stream) if self._tty else False
+        self._unicode = _use_safe_unicode(self.stream, self._vt, "█░·…")
+        self._ambiguous_wide = bool(os.name == "nt" and not os.environ.get("WT_SESSION"))
         self._start = time.monotonic()
         self._last_draw = 0.0
-        self._last_len = 0
+        self._last_cols = 0
         self._closed = False
         self._lock = threading.Lock()
 
@@ -93,9 +166,9 @@ class ProgressBar:
         with self._lock:
             self.current += step
             if detail is not None:
-                self.detail = str(detail)
+                self.detail = _sanitize_inline(detail)
             if label is not None:
-                self.label = str(label)
+                self.label = _sanitize_inline(label)
             self._render(force=self.total > 0 and self.current >= self.total)
 
     def update(self, current: int, *, total: int | None = None, detail: str | None = None,
@@ -105,9 +178,9 @@ class ProgressBar:
             if total is not None:
                 self.total = max(0, int(total))
             if detail is not None:
-                self.detail = str(detail)
+                self.detail = _sanitize_inline(detail)
             if label is not None:
-                self.label = str(label)
+                self.label = _sanitize_inline(label)
             self._render(force=self.total > 0 and self.current >= self.total)
 
     def format_line(self, *, width: int | None = None) -> str:
@@ -115,6 +188,7 @@ class ProgressBar:
         sep = " · " if self._unicode else " | "
         fill = "█" if self._unicode else "#"
         empty = "░" if self._unicode else "-"
+        ell = "…" if self._unicode else "..."
         if self.total > 0:
             ratio = min(1.0, max(0.0, self.current / self.total))
             filled = int(round(ratio * self.bar_width))
@@ -138,7 +212,23 @@ class ProgressBar:
         if self.detail:
             parts.append(self.detail)
         line = sep.join(parts)
-        return _clamp_line(line, width or _terminal_width())
+        return _clamp_line(line, width or _terminal_width(), ambiguous_wide=self._ambiguous_wide, ellipsis=ell)
+
+    def _write_single_line(self, line: str, *, newline: bool = False) -> None:
+        term_w = _terminal_width()
+        cur_cols = _display_width(line, ambiguous_wide=self._ambiguous_wide)
+        if self._vt:
+            payload = "\r\x1b[2K" + line + ("\n" if newline else "")
+        else:
+            max_pad = max(0, (term_w - 2) - cur_cols)
+            pad = min(max_pad, max(0, self._last_cols - cur_cols))
+            payload = "\r" + line + (" " * pad) + ("\n" if newline else "")
+        self._last_cols = min(term_w - 2, cur_cols)
+        try:
+            self.stream.write(payload)
+            self.stream.flush()
+        except OSError:
+            pass
 
     def _render(self, *, force: bool = False) -> None:
         if self._closed or not self._tty:
@@ -147,14 +237,7 @@ class ProgressBar:
         if not force and (now - self._last_draw) < self.min_interval:
             return
         self._last_draw = now
-        line = self.format_line()
-        pad = max(0, self._last_len - len(line))
-        self._last_len = len(line)
-        try:
-            self.stream.write("\r" + line + (" " * pad))
-            self.stream.flush()
-        except OSError:
-            pass
+        self._write_single_line(self.format_line())
 
     def close(self, *, clear: bool = True) -> None:
         with self._lock:
@@ -165,18 +248,20 @@ class ProgressBar:
                 return
             try:
                 if clear:
-                    self.stream.write("\r" + (" " * self._last_len) + "\r")
+                    if self._vt:
+                        self.stream.write("\r\x1b[2K")
+                    else:
+                        clear_cols = min(_terminal_width() - 2, self._last_cols)
+                        self.stream.write("\r" + (" " * max(0, clear_cols)) + "\r")
+                    self.stream.flush()
                 else:
-                    line = self.format_line()
-                    pad = max(0, self._last_len - len(line))
-                    self.stream.write("\r" + line + (" " * pad) + "\n")
-                self.stream.flush()
+                    self._write_single_line(self.format_line(), newline=True)
             except OSError:
                 pass
 
 
 class Spinner:
-    """Animated elapsed/timeout spinner for indeterminate waits (Kyouka, Git, DB, disk probes)."""
+    """Static single-line animated elapsed/timeout spinner for indeterminate waits."""
 
     def __init__(
         self,
@@ -188,7 +273,7 @@ class Spinner:
         auto_tick: bool = False,
         cancel_hint: bool = False,
     ) -> None:
-        self.label = str(label)
+        self.label = _sanitize_inline(label)
         self.timeout = float(timeout) if timeout is not None else None
         self.stream = sys.stderr if stream is None else stream
         self.min_interval = max(0.05, float(min_interval))
@@ -196,10 +281,12 @@ class Spinner:
         self.cancel_hint = cancel_hint
         self.detail = ""
         self._tty = _is_tty(self.stream)
-        self._unicode = _can_encode(self.stream, "⠋·…")
+        self._vt = _enable_vt_mode(self.stream) if self._tty else False
+        self._unicode = _use_safe_unicode(self.stream, self._vt, "⠋·…")
+        self._ambiguous_wide = bool(os.name == "nt" and not os.environ.get("WT_SESSION"))
         self._start = time.monotonic()
         self._last_draw = 0.0
-        self._last_len = 0
+        self._last_cols = 0
         self._closed = False
         self._stop = threading.Event()
         self._thread: threading.Thread | None = None
@@ -225,6 +312,7 @@ class Spinner:
         frames = _SPIN_UNICODE if self._unicode else _SPIN_ASCII
         frame = frames[int(elapsed * 10) % len(frames)]
         sep = " · " if self._unicode else " | "
+        ell = "…" if self._unicode else "..."
         clock = format_duration(elapsed)
         if self.timeout is not None and self.timeout > 0:
             clock = f"{clock} / {format_duration(self.timeout)}"
@@ -235,14 +323,14 @@ class Spinner:
             parts.append(self.detail)
         if self.cancel_hint:
             parts.append("Ctrl+C to cancel")
-        return _clamp_line(sep.join(parts), width or _terminal_width())
+        return _clamp_line(sep.join(parts), width or _terminal_width(), ambiguous_wide=self._ambiguous_wide, ellipsis=ell)
 
     def tick(self, detail: str | None = None, *, label: str | None = None, force: bool = False) -> None:
         with self._lock:
             if detail is not None:
-                self.detail = str(detail)
+                self.detail = _sanitize_inline(detail)
             if label is not None:
-                self.label = str(label)
+                self.label = _sanitize_inline(label)
             if self._closed or not self._tty:
                 return
             now = time.monotonic()
@@ -250,10 +338,17 @@ class Spinner:
                 return
             self._last_draw = now
             line = self.format_line()
-            pad = max(0, self._last_len - len(line))
-            self._last_len = len(line)
+            term_w = _terminal_width()
+            cur_cols = _display_width(line, ambiguous_wide=self._ambiguous_wide)
+            if self._vt:
+                payload = "\r\x1b[2K" + line
+            else:
+                max_pad = max(0, (term_w - 2) - cur_cols)
+                pad = min(max_pad, max(0, self._last_cols - cur_cols))
+                payload = "\r" + line + (" " * pad)
+            self._last_cols = min(term_w - 2, cur_cols)
             try:
-                self.stream.write("\r" + line + (" " * pad))
+                self.stream.write(payload)
                 self.stream.flush()
             except OSError:
                 pass
@@ -270,7 +365,11 @@ class Spinner:
             if not self._tty:
                 return
             try:
-                self.stream.write("\r" + (" " * self._last_len) + "\r")
+                if self._vt:
+                    self.stream.write("\r\x1b[2K")
+                else:
+                    clear_cols = min(_terminal_width() - 2, self._last_cols)
+                    self.stream.write("\r" + (" " * max(0, clear_cols)) + "\r")
                 self.stream.flush()
             except OSError:
                 pass

@@ -39,11 +39,12 @@ def get_unitypy() -> Any:
                 try:
                     import UnityPy  # type: ignore
                     UnityPy.config.FALLBACK_UNITY_VERSION = DEFAULT_FALLBACK_UNITY_VERSION
-                    main = getattr(sys.modules.get("__main__"), "__spec__", None)
-                    if getattr(main, "name", None) == "core.story_workflow":
-                        category = getattr(UnityPy.config, "UnityVersionFallbackWarning", None)
-                        if category is not None:
-                            warnings.filterwarnings("ignore", category=category)
+                    warnings.filterwarnings("ignore", message=r".*No valid Unity version found.*")
+                    for mod_name in ("UnityPy.exceptions", "UnityPy.files.BundleFile", "UnityPy.files.SerializedFile", "UnityPy.config"):
+                        mod = sys.modules.get(mod_name)
+                        cat = getattr(mod, "UnityVersionFallbackWarning", None) if mod is not None else None
+                        if isinstance(cat, type) and issubclass(cat, Warning):
+                            warnings.filterwarnings("ignore", category=cat)
                     _unitypy = UnityPy
                 except ImportError as e:
                     raise BundleIOError(

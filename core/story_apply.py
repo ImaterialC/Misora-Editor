@@ -1,5 +1,6 @@
 """Local-only installation transactions. No code or paths from returned jobs."""
 import json
+import logging
 import os
 import time
 import re
@@ -97,12 +98,13 @@ def _normalize_box_lines(text: str, break_char: str) -> str:
     return text.replace("\\n", "\n")
 
 
-def apply_auto_insert_boxes(doc, modified_uids=None, *, max_lines: int = 3) -> int:
+def apply_auto_insert_boxes(doc, modified_uids=None, *, max_lines: int = 3, skipped_out: list | None = None) -> int:
     """Split >max_lines modified ADV dialogue/narration boxes into PA-04 continuation boxes.
 
     Processes candidate boxes in strict reverse ``box_idx`` order so earlier indices
     stay valid. Skips Box 0, multi-segment boxes, and boxes adjacent to PA-04 ADV
-    control-flow hazards without corrupting ``doc``.
+    control-flow hazards without corrupting ``doc``, optionally reporting skipped
+    overflow boxes via ``skipped_out`` so callers never silently hide unsplit boxes.
     """
     from .word_wrap import split_wrapped_lines_into_boxes
 
@@ -113,13 +115,21 @@ def apply_auto_insert_boxes(doc, modified_uids=None, *, max_lines: int = 3) -> i
     candidates: list[tuple[int, list[str]]] = []
     for box_idx, box in enumerate(doc.boxes):
         if len(box.segs) != 1:
+            if skipped_out is not None:
+                if modified_uids is None or any(seg.record.uid in modified_uids for seg in box.segs):
+                    combined = "".join(
+                        seg.record.args[1 if seg.record.cmd_name == "print" else 0]
+                        for seg in box.segs
+                        if (seg.record.cmd_name == "print" and len(seg.record.args) >= 2)
+                        or (seg.record.cmd_name == "tag" and len(seg.record.args) >= 1)
+                    )
+                    if len(split_wrapped_lines_into_boxes(_normalize_box_lines(combined, doc.break_char), max_lines=limit)) > 1:
+                        skipped_out.append((box_idx + 1, "PA04_SPLIT_SKIPPED_MULTISEG"))
             continue
         rec = box.segs[0].record
         if modified_uids is not None and rec.uid not in modified_uids:
             continue
         if continuation_box.is_continuation_record(rec):
-            continue
-        if continuation_box.scan_continuation_hazards(doc, box_idx):
             continue
         if rec.cmd_name == "print" and len(rec.args) >= 2:
             raw_text = rec.args[1]
@@ -129,8 +139,13 @@ def apply_auto_insert_boxes(doc, modified_uids=None, *, max_lines: int = 3) -> i
             continue
         norm_text = _normalize_box_lines(raw_text, doc.break_char)
         chunks = split_wrapped_lines_into_boxes(norm_text, max_lines=limit)
-        if len(chunks) > 1:
-            candidates.append((box_idx, chunks))
+        if len(chunks) <= 1:
+            continue
+        if continuation_box.scan_continuation_hazards(doc, box_idx):
+            if skipped_out is not None:
+                skipped_out.append((box_idx + 1, "PA04_SPLIT_SKIPPED_HAZARD"))
+            continue
+        candidates.append((box_idx, chunks))
 
     inserted_total = 0
     for box_idx, chunks in sorted(candidates, key=lambda pair: pair[0], reverse=True):
@@ -219,8 +234,18 @@ def rebuild(source, scratch, binding, addresses, restored, wrap, *, sid=None,
             modified_uids = inject(doc, addresses, restored, wrap)
             artificial_rec_indices = synth_breaker_indices = frozenset()
             inserted_boxes = 0
+            skipped_splits: list[tuple[int, str]] = []
             if auto_insert_box:
-                inserted_boxes = apply_auto_insert_boxes(doc, modified_uids, max_lines=3)
+                inserted_boxes = apply_auto_insert_boxes(
+                    doc, modified_uids, max_lines=3, skipped_out=skipped_splits
+                )
+                if skipped_splits:
+                    logging.getLogger("misora.story_apply").warning(
+                        "PA-04 auto_insert_box skipped %d overflow box(es) in %s: %s",
+                        len(skipped_splits),
+                        sid or binding.get("file", ""),
+                        ", ".join(f"box#{b}:{code}" for b, code in skipped_splits[:5]),
+                    )
             if inserted_boxes > 0:
                 art_descs, synth_brks = continuation_box.build_artificial_box_descriptors(doc, is_bundle=True)
                 artificial_rec_indices = frozenset(d["record_idx"] for d in art_descs)

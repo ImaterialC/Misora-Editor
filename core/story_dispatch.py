@@ -937,7 +937,7 @@ def send(lib, run, via, *, no_db=False, batch_size=None, batch_tokens=None,
         prepared = _parallel.parallel_map(
             pending_items,
             _prepare_one,
-            max_workers=min(8, cpu_workers),
+            max_workers=cpu_workers,
             on_progress=lambda _n, _t, pair: bar.advance(1, detail=pair[0]),
             thread_name_prefix="misora-send-prep",
         )
@@ -1085,7 +1085,7 @@ def send(lib, run, via, *, no_db=False, batch_size=None, batch_tokens=None,
 
             with _progress.ProgressBar(len(nested_hybrid), f"Writing Agent batches ({run})") as bar:
                 for bid, folder_str, job_hash in _parallel.parallel_map(
-                    nested_hybrid, _write_agent_batch, max_workers=min(8, cpu_workers),
+                    nested_hybrid, _write_agent_batch, max_workers=cpu_workers,
                     on_progress=lambda _n, _t, b: bar.advance(1, detail=b["batch_id"]),
                     thread_name_prefix="misora-agent-write",
                 ):
@@ -1094,7 +1094,7 @@ def send(lib, run, via, *, no_db=False, batch_size=None, batch_tokens=None,
 
             with _progress.ProgressBar(len(all_segments), f"Packing Web/ZIP segments ({run})") as bar:
                 for wid, zip_str, zip_hash in _parallel.parallel_map(
-                    all_segments, _write_segment_zip, max_workers=min(8, cpu_workers),
+                    all_segments, _write_segment_zip, max_workers=cpu_workers,
                     on_progress=lambda _n, _t, s: bar.advance(1, detail=s["segment_id"]),
                     thread_name_prefix="misora-zip-write",
                 ):

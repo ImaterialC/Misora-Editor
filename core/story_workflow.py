@@ -855,7 +855,7 @@ class Library:
                 finalized = _parallel.parallel_map(
                     ready_items,
                     _finalize_one,
-                    max_workers=min(8, cpu_workers),
+                    max_workers=cpu_workers,
                     on_progress=lambda _n, _t, pair: bar.advance(1, detail=pair[0]),
                     thread_name_prefix="misora-pkt-write",
                 )
@@ -868,35 +868,45 @@ class Library:
                                "glossary": glossary.digest,
                                "mode": "no-db" if no_db else "db", "bindings": bindings})
 
-    def replay(self, run, sid, glossary):
+    def _arc_index(self, run):
+        arcs: dict[str, list[dict[str, str]]] = {}
+        for k, b in self.runs[run]["bindings"].items():
+            if "hold" not in b:
+                arcs.setdefault(k[:4], []).append({"id": k, "title": b.get("title", "")})
+        return arcs
+
+    def replay(self, run, sid, glossary, *, arc_index=None):
         binding = self.runs[run]["bindings"][sid]
         job = self.jobs / run
         try:
             fields = worker.read(checked(job / f"{sid}.json"))["fields"]
-            packet = worker.read(checked(job / f"{sid}.packet"))
+            pkt_raw = checked(job / f"{sid}.packet").read_bytes()
+            packet = worker.decode(pkt_raw)
             path = checked(job / f"{sid}.state")
             if not path.is_file() or path.stat().st_size > MAX_STATE:
                 raise ValueError("invalid private state")
             state = path.read_bytes().decode()
             assignment = Assignment.from_state(glossary, state,
                                                expected_digest=binding["state"])
+            pkt_canon = worker.encode(packet)
             agent = checked(self.exchange(run, binding.get("batch")) / "packets" / self.result(run, sid).name)
-            if agent.exists() and worker.encode(worker.read(agent)) != worker.encode(packet):
-                raise ValueError("agent packet changed")
+            if agent.exists():
+                agent_raw = agent.read_bytes()
+                if agent_raw != pkt_raw and worker.encode(worker.decode(agent_raw)) != pkt_canon:
+                    raise ValueError("agent packet changed")
             if binding["file"] == sid:
                 has_box = any("box" in line for line in packet.get("lines", {}).values())
                 projection = narrative_packet(assignment, fields, state, include_box=has_box)
                 projection.update(episode=sid, run=run)
                 if "arc_overview" in packet:
-                    projection["arc_overview"] = [
-                        {"id": k, "title": b["title"]} for k, b in self.runs[run]["bindings"].items()
-                        if k[:4] == sid[:4] and "hold" not in b]
+                    arcs = arc_index if arc_index is not None else self._arc_index(run)
+                    projection["arc_overview"] = arcs.get(sid[:4], [])
                 expected = worker.encode(projection)
             else:
                 expected = assignment.payload().encode()  # Earlier opaque v4 packets.
             if (worker.digest(worker.encode(fields)) != binding["addresses"]
-                    or worker.digest(worker.encode(packet)) != binding["packet"]
-                    or expected != worker.encode(packet)
+                    or worker.digest(pkt_canon) != binding["packet"]
+                    or expected != pkt_canon
                     or packet["lines"].keys() != sources(fields).keys()):
                 raise ValueError("packet or addresses changed")
             return fields, packet, assignment
@@ -934,17 +944,48 @@ class Library:
                 names.add(name)
                 if not just_dispatched and sid not in self.installed:
                     to_replay.append(sid)
-        # Validate every private file before publishing or installing anything (parallelized, BUG-06).
+        # Validate every private file across real CPU cores (24-process ProcessPool + O(N) arc_index).
         if to_replay:
             cpu_workers = _parallel.default_cpu_workers(getattr(self.paths, "workers", 0))
+            arc_index = self._arc_index(run)
+            snap_dir = self.state / "glossary_snapshots" / record["glossary"]
+            gloss_dir = snap_dir if snap_dir.is_dir() else self.glossary_path
+            can_proc = (
+                cpu_workers > 1
+                and len(to_replay) >= _parallel.DEFAULT_PROCESS_THRESHOLD
+                and gloss_dir is not None
+                and Path(gloss_dir).is_dir()
+                and type(self).replay is Library.replay
+                and "replay" not in self.__dict__
+            )
             with _progress.ProgressBar(len(to_replay), f"Validating job ({run})") as bar:
-                _parallel.parallel_map(
-                    to_replay,
-                    lambda sid: self.replay(run, sid, glossary),
-                    max_workers=min(8, cpu_workers),
-                    on_progress=lambda _n, _t, sid: bar.advance(1, detail=sid),
-                    thread_name_prefix="misora-prepare",
-                )
+                if can_proc:
+                    tasks = [
+                        (
+                            sid,
+                            record["bindings"][sid],
+                            str(self.exchange(run, record["bindings"][sid].get("batch")) / "packets" / self.result(run, sid).name),
+                            arc_index.get(sid[:4], []),
+                        )
+                        for sid in to_replay
+                    ]
+                    _parallel.parallel_process_map(
+                        tasks,
+                        _parallel.validate_episode_worker,
+                        initializer=_parallel.init_validate_worker,
+                        initargs=(str(gloss_dir), run, str(self.jobs / run)),
+                        max_workers=cpu_workers,
+                        fallback_fn=lambda t: self.replay(run, t[0], glossary, arc_index=arc_index),
+                        on_progress=lambda _n, _t, t: bar.advance(1, detail=t[0]),
+                    )
+                else:
+                    _parallel.parallel_map(
+                        to_replay,
+                        lambda sid: self.replay(run, sid, glossary, arc_index=arc_index),
+                        max_workers=cpu_workers,
+                        on_progress=lambda _n, _t, sid: bar.advance(1, detail=sid),
+                        thread_name_prefix="misora-prepare",
+                    )
         if record.get("batches"):
             assigned = set()
             for bid, meta in record["batches"].items():

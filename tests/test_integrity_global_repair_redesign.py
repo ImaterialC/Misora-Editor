@@ -189,6 +189,39 @@ class TestIntegrityGlobalRepairRedesign(unittest.TestCase):
             self.assertIn("nonce-", html)
             self.assertEqual(html.count("<pre"), 0)
 
+    def test_v1612_edge_break_unwrap_and_legacy_journal(self) -> None:
+        from core import repair_duplicates, repair_state, story_parallel, story_progress
+        import io
+
+        # Leading/trailing native breaks are preserved while inner wrapped breaks are unwrapped.
+        orig = "\nこんにちは、世界！"
+        cur = "\nHello,\nworld!"
+        planned, did_unwrap, did_ill, skip = integrity._plan_slot_unwrap(
+            cur, orig, brk="\n", is_continuation=False, flatten_all=False, fix_illegal_breaks=True,
+        )
+        self.assertTrue(did_unwrap)
+        self.assertFalse(did_ill)
+        self.assertFalse(skip)
+        self.assertEqual(planned, "\nHello, world!")
+
+        # Default CPU cap supports up to 24 logical cores.
+        self.assertEqual(story_parallel.DEFAULT_CPU_CAP, 24)
+
+        # Dynamic folder-pair duplicate pattern is defined.
+        self.assertEqual(repair_duplicates.PATTERN_FOLDER_PAIR, "FOLDER_PAIR")
+
+        # Legacy global-repair-3.1 is accepted for backward compatibility.
+        self.assertIn("global-repair-3.1", repair_state._COMPAT_RULES)
+
+        # ProgressBar emits zero newlines during live single-line redraws.
+        buf = io.StringIO()
+        buf.isatty = lambda: True  # type: ignore[method-assign]
+        bar = story_progress.ProgressBar(10, "Job\nLine2", stream=buf, min_interval=0.0)
+        bar._vt = True
+        bar.advance(5, detail="test\r\nitem")
+        self.assertNotIn("\n", buf.getvalue())
+        bar.close()
+
 
 if __name__ == "__main__":
     unittest.main()

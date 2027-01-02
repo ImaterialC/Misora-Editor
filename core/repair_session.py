@@ -189,7 +189,7 @@ def classify_triage_entry(row, decision: Decision) -> TriageEntry:
         bucket = BUCKET_AUTO_WRAP
     elif decision.action in ("Translate", "Repair") and (decision.parts or decision.action == "Repair"):
         bucket = BUCKET_UNTRANSLATED_JP
-    elif decision.action in ("Review", "Independent") or row.status == "REVIEW":
+    elif decision.action in ("Review", "Independent") or (row.status == "REVIEW" and decision.action != "Healthy"):
         bucket, cause = BUCKET_NEEDS_REVIEW, REVIEW_MAPPING_CONFLICT
     else:
         bucket = BUCKET_HEALTHY
@@ -950,8 +950,16 @@ class Session:
             raise
 
 
-def _prompt_transport() -> tuple[str, bool] | None:
-    """Validate dispatch transport upfront before confirmation or locking."""
+def _prompt_transport(*, cfg_path: Path | None = None) -> tuple[str, bool] | None:
+    """Validate dispatch transport upfront and show current ADV Wrap/PA-04 status clearly."""
+    if cfg_path is not None:
+        try:
+            wf = story_config.load_misora_config(cfg_path).get("story_workflow", {})
+            w_st = "ON" if wf.get("word_wrap") else "OFF"
+            b_st = "ON" if wf.get("auto_insert_box") else "OFF"
+            print(f"  Current ADV settings: Auto Word Wrap={w_st} · PA-04 Auto Insert Box={b_st} (Repair preserves layout; change in Option 5)")
+        except Exception:
+            pass
     while True:
         raw = input("Dispatch mode [agent / zip / hybrid / web] (default: agent, 0 to cancel) > ").strip().lower()
         if raw == "0":
@@ -1086,7 +1094,7 @@ def manage_active_jobs_cli(audit, choose) -> int:
             continue
         via, publish = "agent", False
         if action == SEND:
-            chosen = _prompt_transport()
+            chosen = _prompt_transport(cfg_path=audit.config_path)
             if chosen is None:
                 continue
             via, publish = chosen

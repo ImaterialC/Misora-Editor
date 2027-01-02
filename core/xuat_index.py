@@ -656,7 +656,7 @@ def _format_decode_error(raw: bytes, exc: UnicodeDecodeError) -> str:
 
 
 PARALLEL_XUAT_THRESHOLD = 4
-MAX_XUAT_WORKERS = 8
+MAX_XUAT_WORKERS = 24
 
 
 def _xuat_worker_count(file_count: int) -> int:

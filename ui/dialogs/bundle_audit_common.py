@@ -717,14 +717,14 @@ class BundleAuditDialog:
             ) else ""
             listbox.insert("end", f"{grp.key}  [{grp.pattern}]{rec}  —  {paths_str}")
 
-        choice_var = tk.StringVar(master=dialog, value="auto")
+        choice_var = tk.StringVar(master=dialog, value="first")
         mode_frame = ttk.Frame(body)
         mode_frame.pack(fill="x", pady=8)
         ttk.Radiobutton(
-            mode_frame, text="Keep Auto/Misora (or canonical for Byte-Identical)", variable=choice_var, value="auto"
+            mode_frame, text="Keep First / Auto/Misora / Canonical copy", variable=choice_var, value="first"
         ).pack(side="left", padx=(0, 12))
         ttk.Radiobutton(
-            mode_frame, text="Keep Legacy_Global (for Auto/Misora vs Legacy_Global)", variable=choice_var, value="legacy"
+            mode_frame, text="Keep Second / Legacy_Global copy", variable=choice_var, value="second"
         ).pack(side="left")
 
         bottom = ttk.Frame(body)
@@ -745,8 +745,15 @@ class BundleAuditDialog:
                 if grp.pattern == dups.PATTERN_BYTE_IDENTICAL and grp.recommended_keep:
                     plan.append((grp, grp.recommended_keep))
                 elif grp.pattern == dups.PATTERN_AUTO_MISORA_VS_LEGACY_GLOBAL:
-                    keep = grp.auto_misora_row.item.path if mode == "auto" else grp.legacy_global_row.item.path
+                    keep = grp.auto_misora_row.item.path if mode == "first" else grp.legacy_global_row.item.path
                     plan.append((grp, keep))
+                elif grp.pattern == dups.PATTERN_FOLDER_PAIR and len(grp.folder_pair) == 2:
+                    folder = grp.folder_pair[0] if mode == "first" else grp.folder_pair[1]
+                    row_k = grp.row_in_folder(folder)
+                    if row_k is not None:
+                        plan.append((grp, row_k.item.path))
+                    else:
+                        skipped += 1
                 else:
                     skipped += 1
             if not plan:

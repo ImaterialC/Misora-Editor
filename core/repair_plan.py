@@ -6,7 +6,7 @@ import re
 from . import global_reference, regional_merge as merge, story_packet, story_worker as worker, voice_evidence
 from .installed_bundles import _adv, _MARKUP, inspect_file, opened, structural_warnings
 from .regional_integrity import units
-from .story_family import ADV
+from .story_family import ADV, LIPSYNC
 from .translation_inspector import japanese
 
 RULES = "global-repair-3.2"
@@ -162,6 +162,52 @@ def _select_parts(d, eligible=None):
                                     sha=worker.digest(text.encode()))
 
 
+def _is_safe_lipsync_inplace(item, local, jp) -> bool:
+    """True when LipSync local and JP share exact slot keys/count and all JP rows match CDN verbatim."""
+    if item.family is not LIPSYNC or local is None or jp is None:
+        return False
+    if len(local.slots) != len(jp.slots):
+        return False
+    jp_by_key = {s.key: s for s in jp.slots}
+    if len(jp_by_key) != len(local.slots):
+        return False
+    has_jp = False
+    for s in local.slots:
+        ref = jp_by_key.get(s.key)
+        if ref is None or s.placeholder != ref.placeholder:
+            return False
+        if s.placeholder is None and japanese(s.text):
+            if s.text != ref.text:
+                return False
+            has_jp = True
+    return has_jp
+
+
+def _try_base_l_translate(d, audit, row, item) -> bool:
+    """Extract untouched JP segments in-place on Base L without modifying existing EN translations."""
+    if (
+        d.jp is None
+        or not row.cdn_sha
+        or d.jp.sha != row.cdn_sha
+        or audit.read_only
+        or not item.source
+        or not item.source.md5
+        or not item.source.version
+        or any(s.continuation for s in d.local.slots)
+    ):
+        return False
+    layout_ok = d.local.layout == d.jp.layout or _is_safe_lipsync_inplace(item, d.local, d.jp)
+    if not layout_ok:
+        return False
+    d.base = "L"
+    d.expected = {s.key: merge._value(s) for s in d.local.slots}
+    d.provenance = {s.key: ["Installed", [("Installed", s.key)]] for s in d.local.slots}
+    _select_parts(d)
+    if not d.parts:
+        return False
+    d.action = "Translate"
+    d.reason = f"Base L · {len(d.parts)} untranslated JP segment(s)"
+    return True
 def _has_resolvable_review(preview) -> bool:
     if not preview.review:
         return False
@@ -237,7 +283,40 @@ def assess_from_views(audit, row, *, view=None, jp=None, base=None, review=None)
             return d
 
         # Global-origin paths (OFFICIAL_GLOBAL or GLOBAL_DERIVATIVE):
-        g = base if base is not None else global_reference.baseline(item, d.local, (), audit)
+        g = base
+        if g is None:
+            try:
+                g = global_reference.baseline(item, d.local, (), audit)
+            except Exception:
+                # If MISORA_GLOBAL_* is not configured for a GLOBAL_DERIVATIVE (e.g. Legacy_Global/lipsync_love_Partial),
+                # still allow safe Base L in-place JP translation whenever layout matches JP CDN or LipSync slots align.
+                if (
+                    provenance == global_reference.PROVENANCE_GLOBAL_DERIVATIVE
+                    and not item.duplicate
+                    and not item.misnamed
+                    and not d.local.hazards
+                    and not structural_warnings(d.local, d.jp)
+                ):
+                    if _try_base_l_translate(d, audit, row, item):
+                        return d
+                    has_untranslated_jp = any(
+                        s.role in ROLES and s.placeholder is None and japanese(s.text)
+                        for s in d.local.slots
+                    )
+                    has_missing_content = row.status == "MISSING_CONTENT" or any(
+                        getattr(f, "status", "") == "MISSING_EMPTY" for f in getattr(row, "findings", ())
+                    )
+                    if (
+                        d.jp is not None
+                        and d.local.layout == d.jp.layout
+                        and not has_untranslated_jp
+                        and not has_missing_content
+                        and "EN" in d.evidence["L"]["languages"]
+                    ):
+                        d.action = "Healthy"
+                        d.reason = "Verified JP-layout translation (Global-derived)"
+                        return d
+                raise
         d.evidence["G"] = stats(g)
         if not row.cdn_sha or d.jp is None:
             if (
@@ -311,6 +390,15 @@ def assess_from_views(audit, row, *, view=None, jp=None, base=None, review=None)
         d.provenance = {r["key"]: [r["chosen"], [(s["from"], s["key"]) for s in r["sources"]]]
                         for r in ledger["rows"]}
         if preview.blocked or preview.audio:
+            # For LipSync files where only timing/typed metadata differs on a row (e.g. love_1033),
+            # safe Base L in-place JP-row translation preserves 100% of installed timings and EN text.
+            if (
+                review is None
+                and not preview.audio
+                and not d.local.hazards
+                and _try_base_l_translate(d, audit, row, item)
+            ):
+                return d
             d.evidence["comparison"] = dict(ledger["sequences"], JP=ledger["rows"])
             reason = " · ".join((*preview.blocked, *preview.audio))
             # A text conflict elsewhere cannot move an address in identical ADV layouts.

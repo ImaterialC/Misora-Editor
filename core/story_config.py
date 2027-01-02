@@ -1028,7 +1028,7 @@ def sync_cdn(lib, *, families=None, ids=None, version=None, check_only=False, up
                 checked_rows = _parallel.parallel_map(
                     check_rows,
                     _check_one,
-                    max_workers=min(8, cpu_workers),
+                    max_workers=cpu_workers,
                     on_progress=lambda _n, _t, pair: bar.advance(1, detail=pair[0]),
                     cancel_event=cancel_event,
                     thread_name_prefix="misora-cdn-check",

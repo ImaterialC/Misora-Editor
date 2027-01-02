@@ -1,6 +1,7 @@
 """Installed bundle diagnostics and explicitly requested, evidence-bound recovery."""
 from __future__ import annotations
 
+import re
 import secrets
 import tempfile
 from collections import defaultdict
@@ -11,7 +12,7 @@ from pathlib import Path
 from types import SimpleNamespace
 from typing import Any
 
-from . import global_reference, regional_integrity
+from . import global_reference, regional_integrity, story_parallel as _parallel
 from . import bundle_io, continuation_box, lipsync_others, story_config as config
 from . import story_packet, story_qc, story_worker as worker, subtitle_io, word_wrap
 from .installed_bundles import (
@@ -25,6 +26,9 @@ from .installed_bundles import (
     read,
     structural_warnings,
 )
+_ORIG_INSPECT_FILE = inspect_file
+_LEAD_BRK_RE = re.compile(r"^(?:\r?\n|\\n)+")
+_TRAIL_BRK_RE = re.compile(r"(?:\r?\n|\\n)+$")
 from .story_ast import game_to_xuat, xuat_to_game
 from .story_family import ADV, MOVIE, installed_identity
 from .story_files import ensure_safe_directory, publish_file_atomic, write_bytes_atomic
@@ -65,6 +69,7 @@ class Health:
     comparison: regional_integrity.Comparison | None = None
     findings: tuple = ()
     provenance: str = ""
+    revertable_wrap_slots: int | None = None
 
     @property
     def audio_unverified(self):
@@ -93,19 +98,27 @@ class Health:
 
     @property
     def can_revert_wrap(self) -> bool:
-        return (
+        if not (
             self.item.family is ADV
             and not self.protected
             and not self.item.duplicate
             and not self.item.misnamed
             and self.status not in ("CORRUPT", "REPAIRABLE", "DUPLICATE_CONFLICT", "MISNAMED")
-            and (
-                self.wrapped_slots > 0
+        ):
+            return False
+        if self.revertable_wrap_slots is not None:
+            return (
+                self.revertable_wrap_slots > 0
                 or self.continuation_boxes > 0
-                or self.overflow_boxes > 0
                 or self.illegal_break_slots > 0
                 or self.glued_multiseg_boxes > 0
             )
+        return (
+            self.wrapped_slots > 0
+            or self.continuation_boxes > 0
+            or self.overflow_boxes > 0
+            or self.illegal_break_slots > 0
+            or self.glued_multiseg_boxes > 0
         )
 
 
@@ -113,6 +126,112 @@ def _norm_break_count(text: str) -> int:
     if not text:
         return 0
     return len(story_packet.BREAK.findall(text))
+
+
+def _split_edge_breaks(text: str) -> tuple[str, str, str]:
+    """Split leading and trailing native breaks so body unwrapping never strips segment-edge \\n."""
+    if not text:
+        return "", "", ""
+    lead_m = _LEAD_BRK_RE.match(text)
+    lead = lead_m.group(0) if lead_m else ""
+    rest = text[len(lead):]
+    trail_m = _TRAIL_BRK_RE.search(rest)
+    trail = trail_m.group(0) if trail_m else ""
+    body = rest[:len(rest) - len(trail)] if trail else rest
+    return lead, body, trail
+
+
+def _plan_slot_unwrap(
+    cur_text: str,
+    orig_text: str | None,
+    *,
+    brk: str = "\n",
+    is_continuation: bool = False,
+    flatten_all: bool = False,
+    fix_illegal_breaks: bool = True,
+) -> tuple[str | None, bool, bool, bool]:
+    """Shared deterministic unwrap planner for BOTH health detection and revert_autowrap().
+
+    Returns (replacement_text_or_None, did_unwrap, did_fix_illegal, skipped_multibreak).
+    Preserves leading/trailing native breaks (e.g. multi-segment ADV slots starting with '\\n')
+    when the inner original body has 0 internal breaks.
+    """
+    has_illegal = bool(story_qc._ILLEGAL_BREAK_HACK_RE.search(cur_text)) and (
+        orig_text is None or not story_qc._ILLEGAL_BREAK_HACK_RE.search(orig_text)
+    )
+    cur_breaks = _norm_break_count(cur_text)
+
+    if is_continuation:
+        if cur_breaks > 0 or (has_illegal and fix_illegal_breaks):
+            res = word_wrap.unwrap_text(
+                cur_text,
+                break_char=brk,
+                preserve_blank_paragraphs=not flatten_all,
+                clean_illegal_breaks=bool(has_illegal and fix_illegal_breaks),
+            )
+            if res.changed:
+                return res.unwrapped_text, cur_breaks > 0, bool(has_illegal and fix_illegal_breaks), False
+        return None, False, False, False
+
+    if orig_text is not None:
+        _orig_lead, orig_body, _orig_trail = _split_edge_breaks(orig_text)
+        cur_lead, cur_body, cur_trail = _split_edge_breaks(cur_text)
+        orig_body_breaks = _norm_break_count(orig_body)
+        cur_body_breaks = _norm_break_count(cur_body)
+
+        if orig_body_breaks == 0 and (cur_body_breaks > 0 or (has_illegal and fix_illegal_breaks)):
+            res = word_wrap.unwrap_text(
+                cur_body,
+                break_char=brk,
+                preserve_blank_paragraphs=False,
+                clean_illegal_breaks=bool(has_illegal and fix_illegal_breaks),
+            )
+            candidate = cur_lead + res.unwrapped_text + cur_trail
+            if candidate != cur_text:
+                return candidate, cur_body_breaks > 0, bool(has_illegal and fix_illegal_breaks), False
+            return None, False, False, False
+
+        if orig_body_breaks > 0 and cur_body_breaks > orig_body_breaks:
+            if flatten_all:
+                res = word_wrap.unwrap_text(
+                    cur_body,
+                    break_char=brk,
+                    preserve_blank_paragraphs=False,
+                    clean_illegal_breaks=bool(has_illegal and fix_illegal_breaks),
+                )
+                candidate = cur_lead + res.unwrapped_text + cur_trail
+                if candidate != cur_text:
+                    return candidate, True, bool(has_illegal and fix_illegal_breaks), False
+                return None, False, False, False
+            if has_illegal and fix_illegal_breaks:
+                cleaned = _clean_illegal_breaks_only(cur_text)
+                if cleaned != cur_text:
+                    return cleaned, False, True, True
+            return None, False, False, True
+
+        if has_illegal and fix_illegal_breaks:
+            cleaned = _clean_illegal_breaks_only(cur_text)
+            if cleaned != cur_text:
+                return cleaned, False, True, False
+        return None, False, False, False
+
+    if not flatten_all:
+        if has_illegal and fix_illegal_breaks:
+            cleaned = _clean_illegal_breaks_only(cur_text)
+            if cleaned != cur_text:
+                return cleaned, False, True, bool(cur_breaks)
+        return None, False, False, bool(cur_breaks)
+
+    if cur_breaks > 0 or (has_illegal and fix_illegal_breaks):
+        res = word_wrap.unwrap_text(
+            cur_text,
+            break_char=brk,
+            preserve_blank_paragraphs=False,
+            clean_illegal_breaks=bool(has_illegal and fix_illegal_breaks),
+        )
+        if res.changed:
+            return res.unwrapped_text, cur_breaks > 0, bool(has_illegal and fix_illegal_breaks), False
+    return None, False, False, False
 
 
 def _clean_illegal_breaks_only(text: str) -> str:
@@ -154,7 +273,7 @@ def _glued_pairs(segs, originals, text, brk="\n"):
             yield left, right, fixed
 
 
-def _adv_health_metrics(view, original) -> tuple[int, int, int, int, int, int, int]:
+def _adv_health_metrics(view, original) -> tuple[int, int, int, int, int, int, int, int]:
     orig_by_key = {s.key: s for s in original.slots} if original is not None else {}
     dialogue_slots = [s for s in view.slots if s.role in ("dialogue", "narration")]
 
@@ -178,6 +297,7 @@ def _adv_health_metrics(view, original) -> tuple[int, int, int, int, int, int, i
 
     wrapped_slots = 0
     stripped_break_slots = 0
+    revertable_wrap_slots = 0
     if original is not None:
         cont_box_nums = {s.box for s in dialogue_slots if s.continuation and s.box is not None}
         split_boxes = {b - 1 for b in cont_box_nums if b > 1}
@@ -192,6 +312,12 @@ def _adv_health_metrics(view, original) -> tuple[int, int, int, int, int, int, i
             is_split_slot = s.box is not None and s.box in split_boxes
             if cur_breaks > orig_breaks:
                 wrapped_slots += 1
+                new_text, did_unwrap, _did_ill, _skip = _plan_slot_unwrap(
+                    s.text, orig_slot.text, brk="\n", is_continuation=False,
+                    flatten_all=False, fix_illegal_breaks=True,
+                )
+                if new_text is not None and did_unwrap:
+                    revertable_wrap_slots += 1
             elif orig_breaks >= 1 and cur_breaks < orig_breaks and not is_split_slot:
                 stripped_break_slots += 1
 
@@ -203,6 +329,7 @@ def _adv_health_metrics(view, original) -> tuple[int, int, int, int, int, int, i
         stripped_break_slots,
         empty_continuations,
         glued_multiseg_boxes,
+        revertable_wrap_slots,
     )
 
 
@@ -309,22 +436,25 @@ def inspection_backups(audit, results):
             yield row.item.path, tuple(_verified(audit, row.item, index, original, row.sha, row))
 
 
-def _inspect_one(audit: Audit, item: Candidate, index):
+def _inspect_one(audit: Audit, item: Candidate, index, *, preloaded=None):
     original = view = None
     sha = warning = reason = ""
     size = 0
     invalid_container = False
-    try:
-        original = audit.pristine(item)
-    except Exception as exc:
-        warning = str(exc)
-    try:
-        raw, sha = read(item.path)
-        size = len(raw)
-        view = inspect_file(item, item.path, audit.registry, expected=sha)
-    except Exception as exc:
-        invalid_container = isinstance(exc, InvalidContainer)
-        reason = f"PARSE_ERROR: {exc}"
+    if preloaded is not None:
+        sha, size, view, invalid_container, reason, original, warning = preloaded
+    else:
+        try:
+            original = audit.pristine(item)
+        except Exception as exc:
+            warning = str(exc)
+        try:
+            raw, sha = read(item.path)
+            size = len(raw)
+            view = inspect_file(item, item.path, audit.registry, expected=sha)
+        except Exception as exc:
+            invalid_container = isinstance(exc, InvalidContainer)
+            reason = f"PARSE_ERROR: {exc}"
     drift = view.differences(original) if view and original else ()
     if view and view.hazards:
         reason = ", ".join(view.hazards)
@@ -332,6 +462,7 @@ def _inspect_one(audit: Audit, item: Candidate, index):
         reason += (" · " if reason else "") + "CDN mismatch: " + ", ".join(drift)
     wrapped_slots = overflow_boxes = continuation_boxes = 0
     illegal_break_slots = stripped_break_slots = empty_continuations = glued_multiseg_boxes = 0
+    revertable_wrap_slots = 0
     provenance = global_reference.classify_provenance(item, view, original) if view else ""
     exact_global = provenance == global_reference.PROVENANCE_OFFICIAL_GLOBAL
     protected = global_reference.protect(
@@ -392,10 +523,11 @@ def _inspect_one(audit: Audit, item: Candidate, index):
             stripped_break_slots,
             empty_continuations,
             glued_multiseg_boxes,
+            revertable_wrap_slots,
         ) = metrics
-        if status == "OK" and not protected and any(metrics):
+        if status == "OK" and not protected and any(metrics[:7]):
             status = "HEALTH_ISSUE"
-            reason = _health_issue_reason(*metrics)
+            reason = _health_issue_reason(*metrics[:7])
     if comparison:
         if protected:
             reason = reason.replace("CDN mismatch:", "JP differences:")
@@ -424,19 +556,62 @@ def _inspect_one(audit: Audit, item: Candidate, index):
         comparison=comparison,
         findings=inspection.findings if inspection else (),
         provenance=provenance,
+        revertable_wrap_slots=revertable_wrap_slots,
     )
     return row, view, original
 
 
 def check_integrity_with_views(audit: Audit, **selection):
-    """Single-pass integrity scan yielding (Health, local_view, jp_view) to avoid double parsing."""
+    """Single-pass 24-core integrity scan yielding (Health, local_view, jp_view)."""
     items = audit.candidates(**selection)
     index = _backup_index(audit)
+    if not items:
+        return []
 
-    def inspect(item):
-        return _inspect_one(audit, item, index)
+    can_proc = (
+        audit.workers > 1
+        and len(items) >= _parallel.DEFAULT_PROCESS_THRESHOLD
+        and inspect_file is _ORIG_INSPECT_FILE
+        and type(audit).pristine is Audit.pristine
+        and "pristine" not in audit.__dict__
+    )
+    preloaded_map: dict[int, tuple] | None = None
+    if can_proc:
+        reg_str = str(audit.registry) if audit.registry else None
+        tasks = [
+            (
+                item.family.name,
+                item.sid,
+                str(item.path),
+                reg_str,
+                str(item.source.path) if item.source else None,
+                item.source.version if item.source else None,
+                item.source.md5 if item.source else None,
+                item.source.stat if item.source else None,
+                bool(item.source.listed) if item.source else False,
+            )
+            for item in items
+        ]
+        total = len(items)
+        parsed = _parallel.parallel_process_map(
+            tasks,
+            _parallel.parse_integrity_bundle_worker,
+            max_workers=audit.workers,
+            per_item_timeout=audit.item_timeout,
+            timeout_factory=lambda _t, err: ("", 0, None, False, str(err), None, ""),
+            on_progress=lambda done, _t, task: audit.progress(f"{done}/{total} {Path(task[2]).name} PARSED"),
+            cancel_event=audit.cancel_event,
+        )
+        preloaded_map = {idx: parsed[idx] for idx in range(len(items))}
 
-    def on_timeout(item, exc):
+    indexed_items = list(enumerate(items))
+
+    def inspect(pair):
+        idx, item = pair
+        return _inspect_one(audit, item, index, preloaded=preloaded_map[idx] if preloaded_map is not None else None)
+
+    def on_timeout(pair, exc):
+        _idx, item = pair
         return (
             Health(item, "UNVERIFIED", "", 0, str(exc), None, "", (), protected=True),
             None,
@@ -445,7 +620,7 @@ def check_integrity_with_views(audit: Audit, **selection):
 
     return list(
         audit.parallel(
-            items,
+            indexed_items,
             inspect,
             summary=lambda triple: triple[0],
             timeout_factory=on_timeout,
@@ -838,88 +1013,22 @@ def revert_autowrap(
                         continue
                     cur_text = doc.records[s.index].args[s.arg]
                     orig_slot = orig_by_key.get(s.key) if not s.continuation else None
-                    has_illegal = bool(story_qc._ILLEGAL_BREAK_HACK_RE.search(cur_text)) and (
-                        orig_slot is None or not story_qc._ILLEGAL_BREAK_HACK_RE.search(orig_slot.text)
+                    new_text, did_unwrap, did_illegal, did_skip = _plan_slot_unwrap(
+                        cur_text,
+                        orig_slot.text if orig_slot is not None else None,
+                        brk=brk,
+                        is_continuation=bool(s.continuation),
+                        flatten_all=flatten_all,
+                        fix_illegal_breaks=fix_illegal_breaks,
                     )
-                    cur_breaks = _norm_break_count(cur_text)
-
-                    if s.continuation:
-                        if cur_breaks > 0 or (has_illegal and fix_illegal_breaks):
-                            res = word_wrap.unwrap_text(
-                                cur_text,
-                                break_char=brk,
-                                preserve_blank_paragraphs=not flatten_all,
-                                clean_illegal_breaks=bool(has_illegal and fix_illegal_breaks),
-                            )
-                            if res.changed:
-                                doc.records[s.index].args[s.arg] = res.unwrapped_text
-                                if cur_breaks > 0:
-                                    unwrapped_slots += 1
-                                if has_illegal and fix_illegal_breaks:
-                                    fixed_illegal_breaks += 1
-                    elif original is not None and orig_slot is not None:
-                        orig_breaks = _norm_break_count(orig_slot.text)
-                        if orig_breaks == 0 and (cur_breaks > 0 or (has_illegal and fix_illegal_breaks)):
-                            res = word_wrap.unwrap_text(
-                                cur_text,
-                                break_char=brk,
-                                preserve_blank_paragraphs=False,
-                                clean_illegal_breaks=bool(has_illegal and fix_illegal_breaks),
-                            )
-                            if res.changed:
-                                doc.records[s.index].args[s.arg] = res.unwrapped_text
-                                if cur_breaks > 0:
-                                    unwrapped_slots += 1
-                                if has_illegal and fix_illegal_breaks:
-                                    fixed_illegal_breaks += 1
-                        elif orig_breaks > 0 and cur_breaks > orig_breaks:
-                            if flatten_all:
-                                res = word_wrap.unwrap_text(
-                                    cur_text,
-                                    break_char=brk,
-                                    preserve_blank_paragraphs=False,
-                                    clean_illegal_breaks=bool(has_illegal and fix_illegal_breaks),
-                                )
-                                if res.changed:
-                                    doc.records[s.index].args[s.arg] = res.unwrapped_text
-                                    unwrapped_slots += 1
-                                    if has_illegal and fix_illegal_breaks:
-                                        fixed_illegal_breaks += 1
-                            else:
-                                skipped_multibreak += 1
-                                if has_illegal and fix_illegal_breaks:
-                                    cleaned = _clean_illegal_breaks_only(cur_text)
-                                    if cleaned != cur_text:
-                                        doc.records[s.index].args[s.arg] = cleaned
-                                        fixed_illegal_breaks += 1
-                        elif has_illegal and fix_illegal_breaks:
-                            cleaned = _clean_illegal_breaks_only(cur_text)
-                            if cleaned != cur_text:
-                                doc.records[s.index].args[s.arg] = cleaned
-                                fixed_illegal_breaks += 1
-                    elif not flatten_all:
-                        # A spacing candidate does not authorize flattening other dialogue.
-                        if cur_breaks:
-                            skipped_multibreak += 1
-                        if has_illegal and fix_illegal_breaks:
-                            cleaned = _clean_illegal_breaks_only(cur_text)
-                            if cleaned != cur_text:
-                                doc.records[s.index].args[s.arg] = cleaned
-                                fixed_illegal_breaks += 1
-                    else:
-                        if cur_breaks > 0 or (has_illegal and fix_illegal_breaks):
-                            res = word_wrap.unwrap_text(
-                                cur_text,
-                                break_char=brk,
-                                preserve_blank_paragraphs=not flatten_all,
-                                clean_illegal_breaks=bool(has_illegal and fix_illegal_breaks),
-                            )
-                            if res.changed:
-                                doc.records[s.index].args[s.arg] = res.unwrapped_text
-                                if cur_breaks > 0:
-                                    unwrapped_slots += 1
-                                if has_illegal and fix_illegal_breaks:
-                                    fixed_illegal_breaks += 1
+                    if new_text is not None and new_text != cur_text:
+                        doc.records[s.index].args[s.arg] = new_text
+                        if did_unwrap:
+                            unwrapped_slots += 1
+                        if did_illegal:
+                            fixed_illegal_breaks += 1
+                    if did_skip:
+                        skipped_multibreak += 1
 
                 def live_text(slot):
                     return doc.records[slot.index].args[slot.arg]

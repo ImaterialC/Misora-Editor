@@ -153,8 +153,12 @@ def summarize_jobs(state, resources) -> RepairJobSummary:
     )
 
 
+_COMPAT_RULES = frozenset({"global-repair-3.1", RULES})
+
+
 def save(audit, r):
     path = _journal_path(audit.state, audit.resources, r)
+    r["rules"] = RULES
     r["updated"] = now()
     raw = worker.encode(dict(r, checksum=worker.digest(worker.encode(r))))
     if len(raw) > worker.LIMIT:
@@ -191,7 +195,7 @@ def exclusions(lib, family, version, hashes, installed):
         if family.name != r["family"] or r["phase"] in {"Installed", "Undone", "Cancelled"}:
             continue
         if r["phase"] == "Verified No Text":
-            if (sid in installed or r["rules"] != RULES or str(version) != str(r["truth"])
+            if (sid in installed or r["rules"] not in _COMPAT_RULES or str(version) != str(r["truth"])
                     or hashes.get(sid) != r["md5"] or config.checked(Path(r["path"])).exists()
                     or (global_reference.load_catalog().get(family.filename(sid)) or "") != (r["G"] or "")
                     or _proofs(Path(r["config"])).get(r["proof_id"]) != r["proof"]):
@@ -230,7 +234,7 @@ def _inputs(audit, r):
     active = audit.candidates(ids={sid}, families=(family,))
     src = audit.source(family, sid)
     expected_g = global_reference.load_catalog().get(family.filename(sid)) or ""
-    if (audit.cancelled or not src or src.signature != r["manifest"] or r["rules"] != RULES
+    if (audit.cancelled or not src or src.signature != r["manifest"] or r["rules"] not in _COMPAT_RULES
             or expected_g != (r["G"] or "")
             or _content_signature(audit.registry) != r["registry"]):
         raise ValueError("Inputs changed. Recheck integrity.")

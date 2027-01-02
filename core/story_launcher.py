@@ -671,15 +671,23 @@ def _confirm_preflight(lib, plans, options, *, cfg=None, sources=None):
 def _start(lib, no_db, run=None, *, libraries=None, server_url=None, cfg=None, sources=None):
     if run:
         _check_db(lib, no_db, run)
-        options = _choose_dispatch(lib, ask_github=True)
-        if options:
-            _preflight_github_if_needed(lib, options)
-            orig_url = getattr(lib, "_dashboard_server_url", None)
-            lib._dashboard_server_url = server_url
-            try:
-                lib.send(run, no_db=no_db, **options)
-            finally:
-                lib._dashboard_server_url = orig_url
+        options = _choose_dispatch(lib, ask_github=False)
+        if not options:
+            return
+        record = lib.current(run)
+        rem_ids = [
+            sid for sid, b in record.get("bindings", {}).items()
+            if "hold" not in b and sid not in lib.installed
+        ]
+        if not _confirm_preflight(lib, [(lib, rem_ids or list(record.get("bindings", {})))], options, cfg=cfg, sources=sources):
+            return
+        _preflight_github_if_needed(lib, options)
+        orig_url = getattr(lib, "_dashboard_server_url", None)
+        lib._dashboard_server_url = server_url
+        try:
+            lib.send(run, no_db=no_db, **options)
+        finally:
+            lib._dashboard_server_url = orig_url
         return
 
     libraries = libraries or [lib]
@@ -1341,7 +1349,7 @@ def watch_active_runs(paths, wrap, no_db, *, auto_apply: bool = False, interval:
         return 0
 
 
-def _resume(no_db, active, *, collect=False, libraries=None, server_url=None):
+def _resume(no_db, active, *, collect=False, libraries=None, server_url=None, cfg=None, sources=None):
     if not active:
         if collect and libraries:
             return _collect_all(libraries)
@@ -1422,7 +1430,7 @@ def _resume(no_db, active, *, collect=False, libraries=None, server_url=None):
     elif action in ("watch", "watch_auto"):
         return action
     elif action == "resend":
-        _start(lib, no_db, run)
+        _start(lib, no_db, run, cfg=cfg, sources=sources)
     elif action == "cancel" and input(f"Cancel {run}? [y/N] ").strip().lower() in ("y", "yes"):
         lib.remove(run, "cancel", False)
 
@@ -1432,7 +1440,7 @@ def _menu(lib, no_db, active, command, *, libraries=None, server_url=None, cfg=N
     if command == "1":
         return _start(lib, no_db, libraries=libraries, server_url=server_url, cfg=cfg, sources=sources)
     elif command in ("2", "9"):
-        return _resume(no_db, active, collect=command == "2", libraries=libraries, server_url=server_url)
+        return _resume(no_db, active, collect=command == "2", libraries=libraries, server_url=server_url, cfg=cfg, sources=sources)
     elif command == "3":
         _undo_latest(libraries)
     elif command == "4":
@@ -1905,18 +1913,31 @@ def _installed_action(audit, row, wrap, no_db, launch):
             actions[("Undo merge", "Restore only a matching receipt.")] = "undo"
         if not row.cdn_sha:
             actions[("Sync CDN", "Retry this ID via Kyouka.")] = "sync"
-        actions[("Keep installed", "Leave all variants untouched.")] = "keep"
+        if row.status in ("CONTENT_WARNING", "MISSING_CONTENT", "REVIEW") and not row.item.duplicate:
+            actions[(
+                "Backup & Remove from RedirectedResources (.bak saved in backups/)",
+                "Move this problematic bundle to backups/ so it can be re-translated cleanly.",
+            )] = "park_protected"
+        actions[("Keep installed (Back)", "Leave this file untouched and return.")] = "keep"
         title = "Protected bundle"
         if row.item.global_sha and row.cdn_sha and not merge.PREVIEW_ENABLED:
             title += "\n  --  Preview merge with JP · Opt-in only (MISORA_MERGE_PREVIEW=1)"
         action = select(title)
         if action == "sync":
             return action
+        if action == "park_protected":
+            if input(f"Back up {row.item.relative} to {audit.backups} and remove from RedirectedResources [y/N] > ").strip().lower() == "y":
+                data, _ = health.read(row.item.path, row.sha)
+                bak = health._backup(audit, row, data)
+                row.item.path.unlink()
+                print(f"Backup saved: {bak}\nRemoved from RedirectedResources: {row.item.relative}")
+                return "check-integrity"
+            return None
         if action == "undo" and input("Restore verified backup [y/N] > ").lower() == "y":
             print("Restored", merge.undo_merge(audit, row))
             return "check-integrity"
         if action not in ("load", "preview"):
-            return
+            return None
         review = None
         if action == "load":
             path = input("review.json path > ").strip().strip('"')
@@ -2084,6 +2105,8 @@ def _run_batch_revert(
         f"unwrapped={total_unwrapped} merged_pa04={total_merged} "
         f"fixed_illegal={total_illegal} failed={failed}"
     )
+    if reverted:
+        print(f"  Backups (.bak) saved in: {audit.backups}")
     return reverted
 
 
@@ -2124,72 +2147,85 @@ def _run_batch_repair(audit, repairable) -> int:
 
 
 def _resolve_duplicates_cli(audit, session) -> bool:
-    """Grouped duplicate-episode resolution (Byte-Identical, Auto/Misora vs Legacy_Global, Ambiguous)."""
+    """Dynamic folder-pair 1-click batch duplicate resolution (zero 1-by-1 trap)."""
+    from collections import defaultdict
     from . import repair_duplicates as dups
 
     changed = False
     while session.duplicate_groups:
         groups = session.duplicate_groups
-        by_pat = {
-            dups.PATTERN_BYTE_IDENTICAL: [g for g in groups if g.pattern == dups.PATTERN_BYTE_IDENTICAL],
-            dups.PATTERN_AUTO_MISORA_VS_LEGACY_GLOBAL: [
-                g for g in groups if g.pattern == dups.PATTERN_AUTO_MISORA_VS_LEGACY_GLOBAL
-            ],
-            dups.PATTERN_AMBIGUOUS: [g for g in groups if g.pattern == dups.PATTERN_AMBIGUOUS],
-        }
+        ident = [g for g in groups if g.pattern == dups.PATTERN_BYTE_IDENTICAL]
+        am_lg = [g for g in groups if g.pattern == dups.PATTERN_AUTO_MISORA_VS_LEGACY_GLOBAL]
+        folder_buckets: dict[tuple[str, str], list] = defaultdict(list)
+        for g in groups:
+            if g.pattern == dups.PATTERN_FOLDER_PAIR and len(g.folder_pair) == 2:
+                folder_buckets[g.folder_pair].append(g)
+        ambig = [g for g in groups if g.pattern == dups.PATTERN_AMBIGUOUS]
+
         print("\n" + "-" * 66)
         print(f"  DUPLICATE EPISODES ({len(groups)} pair(s) / {sum(len(g.rows) for g in groups)} files)")
-        print("  Note: PrincessRedirector loads only one file per ID — duplicates cause shadowing.")
+        print(f"  Backups (.bak) are stored outside RedirectedResources in: {audit.backups}")
         print("-" * 66)
         choices = {}
-        ident = by_pat[dups.PATTERN_BYTE_IDENTICAL]
         if ident:
             choices[(
-                f"Byte-Identical pairs ({len(ident)}) — Safe Batch Keep Canonical",
-                "Identical bytes in two paths. Back up and remove redundant copies with Undo receipt.",
-            )] = ("batch_identical", ident)
-        am_lg = by_pat[dups.PATTERN_AUTO_MISORA_VS_LEGACY_GLOBAL]
+                f"Byte-Identical ({len(ident)} pairs) — 1-Click Keep Canonical",
+                "Identical bytes. Archive redundant copies to backups/ (undoable).",
+            )] = ("batch_identical", ident, None)
         if am_lg:
             all_auto_clean = all(g.recommended_keep is not None for g in am_lg)
             rec_tag = " (Recommended)" if all_auto_clean else ""
             choices[(
-                f"Auto/Misora vs Legacy_Global ({len(am_lg)}) — Keep Auto/Misora{rec_tag}",
-                "Keep Auto/Misora translations and archive Legacy_Global copies to .bak (undoable).",
-            )] = ("batch_keep_auto", am_lg)
+                f"Auto/Misora vs Legacy_Global ({len(am_lg)} pairs) — Keep Auto/Misora{rec_tag}",
+                "Archive Legacy_Global copies to backups/ (undoable).",
+            )] = ("batch_keep_auto", am_lg, None)
             choices[(
-                f"Auto/Misora vs Legacy_Global ({len(am_lg)}) — Keep Legacy_Global",
-                "Keep Legacy_Global files and archive Auto/Misora copies to .bak (undoable).",
-            )] = ("batch_keep_legacy", am_lg)
+                f"Auto/Misora vs Legacy_Global ({len(am_lg)} pairs) — Keep Legacy_Global",
+                "Archive Auto/Misora copies to backups/ (undoable).",
+            )] = ("batch_keep_legacy", am_lg, None)
+        for (fa, fb), fgroups in sorted(folder_buckets.items()):
             choices[(
-                f"Auto/Misora vs Legacy_Global ({len(am_lg)}) — Inspect Pair-by-Pair",
-                "Compare paths, provenance, sizes, and untranslated counts one pair at a time.",
-            )] = ("inspect", am_lg)
-        ambig = by_pat[dups.PATTERN_AMBIGUOUS]
-        if ambig:
+                f"{fa} vs {fb} ({len(fgroups)} pairs) — Keep {fa}",
+                f"1-click batch: keep {fa}, archive {fb} to backups/ (undoable).",
+            )] = ("batch_keep_folder", fgroups, fa)
             choices[(
-                f"Ambiguous / Multi-Copy Duplicates ({len(ambig)}) — Inspect Pair-by-Pair",
-                "Compare copies and explicitly choose which file to keep.",
-            )] = ("inspect", ambig)
+                f"{fa} vs {fb} ({len(fgroups)} pairs) — Keep {fb}",
+                f"1-click batch: keep {fb}, archive {fa} to backups/ (undoable).",
+            )] = ("batch_keep_folder", fgroups, fb)
+        if ambig or am_lg or folder_buckets:
+            choices[(
+                f"Inspect Pair-by-Pair ({len(ambig) if ambig else len(groups)} pairs)",
+                "Compare sizes, provenance, and JP counts one pair at a time.",
+            )] = ("inspect", ambig if ambig else list(groups), None)
+
         picked = choose("Resolve Duplicate Conflicts", choices)
         if not picked:
             break
-        mode, target_groups = picked
+        mode, target_groups, keep_folder = picked
         affected: set[tuple[str, str]] = set()
-        if mode in ("batch_identical", "batch_keep_auto", "batch_keep_legacy"):
+        if mode in ("batch_identical", "batch_keep_auto", "batch_keep_legacy", "batch_keep_folder"):
             label = {
-                "batch_identical": f"Keep canonical copy for {len(target_groups)} byte-identical pair(s)",
-                "batch_keep_auto": f"Keep Auto/Misora and archive Legacy_Global for {len(target_groups)} pair(s)",
-                "batch_keep_legacy": f"Keep Legacy_Global and archive Auto/Misora for {len(target_groups)} pair(s)",
+                "batch_identical": f"Keep canonical for {len(target_groups)} byte-identical pair(s)",
+                "batch_keep_auto": f"Keep Auto/Misora and archive Legacy_Global ({len(target_groups)} pairs)",
+                "batch_keep_legacy": f"Keep Legacy_Global and archive Auto/Misora ({len(target_groups)} pairs)",
+                "batch_keep_folder": f"Keep '{keep_folder}' and archive the other folder ({len(target_groups)} pairs)",
             }[mode]
-            if input(f"Confirm: {label} (.bak + Undo receipt) [y/N] > ").strip().lower() != "y":
+            if input(f"Confirm: {label} [y/N] > ").strip().lower() != "y":
                 continue
             ok = failed = 0
             for grp in target_groups:
-                keep_path = (
-                    grp.recommended_keep if mode == "batch_identical" else
-                    grp.auto_misora_row.item.path if mode == "batch_keep_auto" else
-                    grp.legacy_global_row.item.path
-                )
+                if mode == "batch_identical":
+                    keep_path = grp.recommended_keep
+                elif mode == "batch_keep_auto":
+                    keep_path = grp.auto_misora_row.item.path
+                elif mode == "batch_keep_legacy":
+                    keep_path = grp.legacy_global_row.item.path
+                else:
+                    row_k = grp.row_in_folder(keep_folder)
+                    keep_path = row_k.item.path if row_k is not None else None
+                if keep_path is None:
+                    failed += 1
+                    continue
                 try:
                     dups.resolve_duplicate_group(audit, grp, keep_path)
                     affected.add((grp.family, grp.sid))
@@ -2198,6 +2234,8 @@ def _resolve_duplicates_cli(audit, session) -> bool:
                     failed += 1
                     print(f"Failed for {grp.key}: {exc}")
             print(f"Duplicate batch complete: resolved={ok}/{len(target_groups)} failed={failed}")
+            if ok:
+                print(f"  Backups (.bak) saved in: {audit.backups}")
         else:
             for grp in target_groups:
                 print(f"\nPair {grp.key} [{grp.pattern}]")
@@ -2218,12 +2256,12 @@ def _resolve_duplicates_cli(audit, session) -> bool:
                     break
                 if keep_path == "__skip__":
                     continue
-                if input(f"Keep {keep_path.name} and archive other copy(ies) to .bak [y/N] > ").strip().lower() != "y":
+                if input(f"Keep {keep_path.name} and archive other copy(ies) to {audit.backups} [y/N] > ").strip().lower() != "y":
                     continue
                 try:
                     dups.resolve_duplicate_group(audit, grp, keep_path)
                     affected.add((grp.family, grp.sid))
-                    print(f"Resolved {grp.key}.")
+                    print(f"Resolved {grp.key}. Backup saved in: {audit.backups}")
                 except _ERRORS as exc:
                     print(f"Failed for {grp.key}: {exc}")
         if affected:
@@ -2232,15 +2270,73 @@ def _resolve_duplicates_cli(audit, session) -> bool:
     return changed
 
 
+def _search_browse_cli(audit, session, wrap, no_db, launch) -> None:
+    """Interactive search/browse across all scanned files (ID, path, Regional diff, Audio info)."""
+    query = input("Search by ID or path (blank = browse Regional/Audio, 0 = cancel) > ").strip()
+    if query == "0":
+        return
+    if not query:
+        pick = choose("Browse Scanned Files", {
+            (f"Regional differences ({sum(1 for e in session.entries if e.row.status == 'REGIONAL_DIFFERENCE'):,})",
+             "Verified official Global files with JP differences (healthy)."): "regional",
+            (f"Audio unverified ({session.audio_unverified_count:,})",
+             "Files without local voice banks (info only)."): "audio",
+            (f"All files ({len(session.entries):,})", "Browse all scanned files."): "all",
+        })
+        if not pick:
+            return
+        if pick == "regional":
+            matches = [e for e in session.entries if e.row.status == "REGIONAL_DIFFERENCE"]
+        elif pick == "audio":
+            matches = [e for e in session.entries if getattr(e.row, "audio_unverified", ())]
+        else:
+            matches = list(session.entries)
+    else:
+        q = query.casefold()
+        matches = [
+            e for e in session.entries
+            if q in e.key.casefold() or q in str(e.row.item.relative).casefold()
+        ]
+    if not matches:
+        print("No matching files.")
+        return
+    start = 0
+    while True:
+        page_items = matches[start:start + 25]
+        page = {
+            (f"{e.row.item.relative}  [{e.bucket}]", f"{e.row.status} · {e.provenance}"): e
+            for e in page_items
+        }
+        if start:
+            page[("Previous page", "")] = "prev"
+        if start + 25 < len(matches):
+            page[("Next page", "")] = "next"
+        sel = choose(f"Matches · {start + 1}–{min(start + 25, len(matches))} of {len(matches)}", page)
+        if not sel:
+            return
+        if sel in ("prev", "next"):
+            start += 25 if sel == "next" else -25
+            continue
+        row = sel.row
+        print(f"\n{row.item.relative}  [{sel.bucket} / {row.status} / {sel.provenance}]")
+        print(" ", sel.decision.reason or row.reason)
+        if row.audio_unverified:
+            print("  Audio info:", "; ".join(row.audio_unverified[:3]))
+        res = _installed_action(audit, row, wrap, no_db, launch)
+        if res is not None:
+            session.refresh_sids(audit, {(row.item.family.name, row.item.sid)})
+            return
+
+
 def _review_unresolved_cli(audit, session, wrap, no_db, launch) -> None:
-    """Grouped review hub for genuine unresolved issues (never a 1,963-item noise wall)."""
-    from . import repair_session as rs
+    """Grouped review hub with batch actions and zero no-op loops."""
+    from . import bundle_integrity as health, repair_session as rs
 
     while session.review_groups:
         groups_map = session.groups()
         choices = {}
         for cause, entries in sorted(session.review_groups.items()):
-            choices[(f"{cause} ({len(entries)})", "Inspect or resolve this defect group.")] = ("cause", cause, entries)
+            choices[(f"{cause} ({len(entries)})", "Batch action or inspect individual files.")] = ("cause", cause, entries)
         if groups_map[rs.EXPORT]:
             choices[(f"{rs.EXPORT} ({len(groups_map[rs.EXPORT])})", rs.IMPACT[rs.EXPORT])] = ("repair_action", rs.EXPORT, groups_map[rs.EXPORT])
         if groups_map[rs.IMPORT]:
@@ -2251,7 +2347,7 @@ def _review_unresolved_cli(audit, session, wrap, no_db, launch) -> None:
             choices[(f"{rs.INDEPENDENT} ({len(groups_map[rs.INDEPENDENT])})", rs.IMPACT[rs.INDEPENDENT])] = (
                 "repair_action", rs.INDEPENDENT, groups_map[rs.INDEPENDENT]
             )
-        picked = choose("Review Unresolved Issues (Grouped)", choices)
+        picked = choose("Review Remaining Issues", choices)
         if not picked:
             return
         kind = picked[0]
@@ -2277,27 +2373,57 @@ def _review_unresolved_cli(audit, session, wrap, no_db, launch) -> None:
                 session.refresh_sids(audit, {(e.row.item.family.name, e.row.item.sid) for e in entries})
                 continue
 
+        mode = choose(f"{cause} ({len(entries)} file(s))", {
+            (f"Backup & Remove ALL {len(entries)} file(s) to backups/ for clean re-translation",
+             f"Saves verified .bak copies in {audit.backups} and removes broken copies from RedirectedResources."): "batch_park",
+            ("Inspect 1-by-1", "View details and choose action per file."): "single",
+        })
+        if not mode:
+            continue
+        if mode == "batch_park":
+            if input(f"Back up {len(entries)} file(s) to {audit.backups} and remove from RedirectedResources [y/N] > ").strip().lower() != "y":
+                continue
+            ok = failed = 0
+            affected = set()
+            for e in entries:
+                r = e.row
+                try:
+                    data, _ = health.read(r.item.path, r.sha)
+                    health._backup(audit, r, data)
+                    r.item.path.unlink()
+                    affected.add((r.item.family.name, r.item.sid))
+                    ok += 1
+                except _ERRORS as exc:
+                    failed += 1
+                    print(f"Failed for {r.item.relative}: {exc}")
+            print(f"Batch backup & remove complete: moved={ok}/{len(entries)} failed={failed}")
+            if ok:
+                print(f"  Backups (.bak) saved in: {audit.backups}")
+                session.refresh_sids(audit, affected)
+            continue
+
         start = 0
         while True:
-            page_entries = entries[start:start + 30]
+            page_entries = entries[start:start + 25]
             page = {(f"{e.row.item.relative}  [{e.row.status}]", (e.decision.reason or e.row.reason)[:90]): e for e in page_entries}
             if start:
                 page[("Previous page", "")] = "prev"
-            if start + 30 < len(entries):
+            if start + 25 < len(entries):
                 page[("Next page", "")] = "next"
-            sel = choose(f"{cause} · {start + 1}–{min(start + 30, len(entries))} of {len(entries)}", page)
+            sel = choose(f"{cause} · {start + 1}–{min(start + 25, len(entries))} of {len(entries)}", page)
             if not sel:
                 break
             if sel in ("prev", "next"):
-                start += 30 if sel == "next" else -30
+                start += 25 if sel == "next" else -25
                 continue
             row = sel.row
             print(f"\n{row.item.relative}  [{row.status}]")
             print(" ", sel.decision.reason or row.reason)
             try:
-                _installed_action(audit, row, wrap, no_db, launch)
-                session.refresh_sids(audit, {(row.item.family.name, row.item.sid)})
-                break
+                res = _installed_action(audit, row, wrap, no_db, launch)
+                if res is not None:
+                    session.refresh_sids(audit, {(row.item.family.name, row.item.sid)})
+                    break
             except _ERRORS as exc:
                 print("Recovery stopped:", exc)
 
@@ -2421,9 +2547,8 @@ def _integrity_hub_cli(audit, session, wrap, no_db, launch, *, full_rescan_cb) -
                 f"Manage Repair Jobs ({job_summary.one_line() or f'{dup_undo_n} duplicate undo'})",
                 "Dispatch Pending, Collect & Apply, Re-queue QC Blocked, Recover, or Undo.",
             )] = ("jobs", None)
-        options[("Open HTML Integrity Report", str(session.report))] = ("open_report", None)
-        options[("Open Technical Log", str(session.log))] = ("open_log", None)
-        options[("Full Re-scan", "Re-scan every file in scope from disk.")] = ("full_rescan", None)
+        options[("Search / Inspect Any File", "Find by ID or path, compare Regional diff, or check Audio info.")] = ("search", None)
+        options[("Open HTML Report", str(session.report))] = ("open_report", None)
 
         picked = choose("Installation Integrity Hub", options)
         if not picked:
@@ -2433,13 +2558,8 @@ def _integrity_hub_cli(audit, session, wrap, no_db, launch, *, full_rescan_cb) -
             msg = session.open(session.report)
             if msg:
                 print(msg)
-        elif kind == "open_log":
-            msg = session.open(session.log)
-            if msg:
-                print(msg)
-        elif kind == "full_rescan":
-            audit, rows, views = full_rescan_cb()
-            session.refresh(audit, rows, views=views)
+        elif kind == "search":
+            _search_browse_cli(audit, session, wrap, no_db, launch)
         elif kind == "duplicates":
             _resolve_duplicates_cli(audit, session)
         elif kind == "review":
@@ -2495,7 +2615,7 @@ def _integrity_hub_cli(audit, session, wrap, no_db, launch, *, full_rescan_cb) -
                 print(session.message)
                 sendable = [k for k in queued_ready if k in session.groups()[rs.SEND]]
                 if sendable and input(f"Dispatch {len(sendable)} queued episode(s) now? [y/N] > ").strip().lower() == "y":
-                    chosen = rs._prompt_transport()
+                    chosen = rs._prompt_transport(cfg_path=audit.config_path)
                     if chosen is not None:
                         via, publish = chosen
                         session.run(audit, rs.SEND, sendable, via=via, publish=publish)
@@ -2512,7 +2632,7 @@ def _integrity_hub_cli(audit, session, wrap, no_db, launch, *, full_rescan_cb) -
             print(session.message)
             sendable = [k for k in keys if k in session.groups()[rs.SEND]]
             if sendable and input(f"Dispatch {len(sendable)} queued episode(s) now? [y/N] > ").strip().lower() == "y":
-                chosen = rs._prompt_transport()
+                chosen = rs._prompt_transport(cfg_path=audit.config_path)
                 if chosen is not None:
                     via, publish = chosen
                     session.run(audit, rs.SEND, sendable, via=via, publish=publish)

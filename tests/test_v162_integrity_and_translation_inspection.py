@@ -227,8 +227,8 @@ class TestBundleIntegrityTool1(unittest.TestCase):
         self.assertEqual(repair_adv_separator(*split, original=split), split)
         doc = StoryDocument([Record(6, "print", ["A", t]) for t in ("you ", " again")])
         view = _make_view("source", tuple(installed._adv(doc)[1]))
-        self.assertEqual(integrity._adv_health_metrics(view, None)[-1], 1)
-        self.assertEqual(integrity._adv_health_metrics(view, _make_view("cdn", ()))[-1], 0)
+        self.assertEqual(integrity._adv_health_metrics(view, None)[6], 1)
+        self.assertEqual(integrity._adv_health_metrics(view, _make_view("cdn", ()))[6], 0)
         self.assertEqual([r.args[1] for r in doc.records], ["you ", " again"])
 
     def test_revert_glued_only_counts_boxes_and_repairs_each_boundary(self):
@@ -248,15 +248,15 @@ class TestBundleIntegrityTool1(unittest.TestCase):
         tail = [(r.uid, r.cmd_id, list(r.args)) for r in doc.records[3:]]
         view = _make_view("source", tuple(installed._adv(doc)[1]))
         metrics = integrity._adv_health_metrics(view, None)
-        self.assertEqual(metrics[-1], 1)
-        self.assertEqual(integrity._adv_health_metrics(view, view)[-1], 0)
+        self.assertEqual(metrics[6], 1)
+        self.assertEqual(integrity._adv_health_metrics(view, view)[6], 0)
         with tempfile.TemporaryDirectory() as tmp:
             env = _make_audit_layout(Path(tmp))
             raw = _make_fake_bundle_bytes("glued")
             path, sha = _write_bytes(env.resources / "storydata_0000021.unity3d", raw)
             item = installed.Candidate(path, Path(path.name), ADV, "0000021", False, None)
             health = integrity.Health(item, "HEALTH_ISSUE", sha, len(raw),
-                                      integrity._health_issue_reason(*metrics), None, "", glued_multiseg_boxes=1)
+                                      integrity._health_issue_reason(*metrics[:7]), None, "", glued_multiseg_boxes=1)
             self.assertTrue(health.has_health_issues and health.can_revert_wrap)
             self.assertEqual(health.reason, "Glued multi-seg (1)")
             staged = _make_fake_bundle_bytes("fixed")

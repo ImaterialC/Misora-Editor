@@ -18,12 +18,13 @@ T = TypeVar("T")
 R = TypeVar("R")
 
 MAX_CONFIGURED_WORKERS = 64
-DEFAULT_CPU_CAP = 16
+DEFAULT_CPU_CAP = 24
 DEFAULT_PROCESS_THRESHOLD = 8
 _WORKER_ENV_VAR = "MISORA_STORY_WORKERS"
 
 # Per-process worker state initialized once per spawned ProcessPoolExecutor worker.
 _EXTRACT_STATE: dict[str, Any] = {}
+_VALIDATE_STATE: dict[str, Any] = {}
 _REBUILD_WRAP_CACHE: dict[bool, Any] = {}
 
 
@@ -35,7 +36,7 @@ def validate_workers(value: int, *, field: str = "workers") -> int:
 
 
 def default_cpu_workers(configured: int = 0, *, cap: int = DEFAULT_CPU_CAP) -> int:
-    """Resolve effective parallel worker count (16 default on 24-thread CPUs)."""
+    """Resolve effective parallel worker count (up to 24 threads by default on 24-thread CPUs)."""
     cpus = max(1, os.cpu_count() or 4)
     if isinstance(configured, int) and not isinstance(configured, bool) and configured > 0:
         return max(1, min(cpus, configured))
@@ -44,9 +45,7 @@ def default_cpu_workers(configured: int = 0, *, cap: int = DEFAULT_CPU_CAP) -> i
         env_val = int(raw_env)
         if env_val > 0:
             return max(1, min(cpus, env_val))
-    if cpus <= 2:
-        return cpus
-    return max(2, min(cap, cpus - 2))
+    return max(1, min(cap, cpus))
 
 
 def parallel_map(
@@ -479,3 +478,109 @@ def inspect_installed_bundle_worker(
         return view, None
     except Exception as exc:  # noqa: BLE001
         return None, str(exc)
+
+
+def init_validate_worker(glossary_path_str: str, run_id: str, job_dir_str: str) -> None:
+    """Initialize Glossary v4 snapshot once per spawned job-validation worker process."""
+    from .glossary_v4 import load as load_glossary
+
+    _VALIDATE_STATE.clear()
+    _VALIDATE_STATE["glossary"] = load_glossary(Path(glossary_path_str))
+    _VALIDATE_STATE["run"] = run_id
+    _VALIDATE_STATE["job_dir"] = Path(job_dir_str)
+
+
+def validate_episode_worker(
+    task: tuple[str, dict[str, Any], str, list[dict[str, str]] | None],
+) -> str:
+    """Validate one private job episode in a dedicated worker process (true 24-core parallelism)."""
+    from . import story_config as config, story_worker as worker
+    from .glossary_v4 import Assignment
+    from .story_files import StoryError
+    from .story_packet import narrative_packet, sources
+
+    MAX_STATE = 2 * 1024 * 1024
+    sid, binding, agent_pkt_str, arc_overview = task
+    glossary = _VALIDATE_STATE["glossary"]
+    run = _VALIDATE_STATE["run"]
+    job = _VALIDATE_STATE["job_dir"]
+    try:
+        fields_raw = config.checked(job / f"{sid}.json").read_bytes()
+        fields = worker.decode(fields_raw)["fields"]
+        pkt_raw = config.checked(job / f"{sid}.packet").read_bytes()
+        packet = worker.decode(pkt_raw)
+        path = config.checked(job / f"{sid}.state")
+        if not path.is_file() or path.stat().st_size > MAX_STATE:
+            raise ValueError("invalid private state")
+        state = path.read_bytes().decode()
+        assignment = Assignment.from_state(glossary, state, expected_digest=binding["state"])
+        pkt_canon = worker.encode(packet)
+        if agent_pkt_str:
+            agent = config.checked(Path(agent_pkt_str))
+            if agent.exists():
+                agent_raw = agent.read_bytes()
+                if agent_raw != pkt_raw and worker.encode(worker.decode(agent_raw)) != pkt_canon:
+                    raise ValueError("agent packet changed")
+        if binding["file"] == sid:
+            has_box = any("box" in line for line in packet.get("lines", {}).values())
+            projection = narrative_packet(assignment, fields, state, include_box=has_box)
+            projection.update(episode=sid, run=run)
+            if "arc_overview" in packet and arc_overview is not None:
+                projection["arc_overview"] = arc_overview
+            expected = worker.encode(projection)
+        else:
+            expected = assignment.payload().encode()
+        if (
+            worker.digest(worker.encode(fields)) != binding["addresses"]
+            or worker.digest(pkt_canon) != binding["packet"]
+            or expected != pkt_canon
+            or packet["lines"].keys() != sources(fields).keys()
+        ):
+            raise ValueError("packet or addresses changed")
+        return sid
+    except (KeyError, TypeError, OSError, ValueError, StoryError) as exc:
+        raise ValueError(f"{run}/{sid}: cannot replay job: {exc}") from exc
+
+
+def parse_integrity_bundle_worker(
+    task: tuple[str, str, str, str | None, str | None, str | None, str | None, tuple | None, bool],
+) -> tuple[str, int, Any, bool, str, Any, str]:
+    """Open and parse installed + CDN bundles in a dedicated worker process (24-core UnityPy)."""
+    from types import SimpleNamespace
+    from .installed_bundles import InvalidContainer, inspect_file, read
+    from .story_family import FAMILIES
+
+    family_name, sid, path_str, registry_str, src_path_str, src_version, src_md5, src_stat, src_listed = task
+    family = FAMILIES[family_name]
+    item = SimpleNamespace(family=family, sid=sid)
+    reg = Path(registry_str) if registry_str else None
+    original = view = None
+    cdn_warning = local_err = sha = ""
+    size = 0
+    invalid_container = False
+
+    if src_path_str:
+        try:
+            if not src_stat:
+                raise ValueError("cdn_missing")
+            if not src_listed:
+                raise ValueError(f"{sid} absent from TruthVersion {src_version}")
+            if not src_version or not src_md5:
+                raise ValueError("JP coverage unverified: missing pinned manifest digest")
+            source = SimpleNamespace(path=Path(src_path_str), version=src_version, md5=src_md5, stat=src_stat, listed=src_listed)
+            orig = inspect_file(item, Path(src_path_str), source=source)
+            if orig.hazards:
+                raise ValueError("Unsafe CDN content: " + ", ".join(orig.hazards))
+            original = orig
+        except Exception as exc:  # noqa: BLE001
+            cdn_warning = str(exc)
+
+    try:
+        raw, sha = read(Path(path_str))
+        size = len(raw)
+        view = inspect_file(item, Path(path_str), reg, expected=sha)
+    except Exception as exc:  # noqa: BLE001
+        invalid_container = isinstance(exc, InvalidContainer)
+        local_err = f"PARSE_ERROR: {exc}"
+
+    return sha, size, view, invalid_container, local_err, original, cdn_warning

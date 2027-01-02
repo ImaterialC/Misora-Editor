@@ -6,12 +6,16 @@ from contextlib import nullcontext
 from dataclasses import dataclass, replace
 from datetime import datetime, timezone
 
-from . import global_reference
+from pathlib import Path
+
+from . import global_reference, story_parallel as _parallel
 from .regional_integrity import Comparison, align, compare
 from . import story_config as config, story_worker as worker
 from .glossary_v4.masking import PROTECTED_SPAN_RE
 from .installed_bundles import Audit, Candidate, Slot, inspect_file, read, stamp, structural_warnings
 from .story_files import ensure_safe_directory, write_bytes_atomic
+
+_ORIG_INSPECT_FILE = inspect_file
 
 
 # Restrict the exception to faces with symbolic eyes. A parenthesized utterance
@@ -185,12 +189,19 @@ def _content_signature(path):
     return read(path)[1]
 
 
-def _inspect(audit, item, data, registry, deep, include_original=False):
+def _inspect(audit, item, data, registry, deep, include_original=False, *, preloaded=None):
     rel = item.relative.as_posix()
     src = item.source
     signature = src.signature if src else None
     before = stamp(item.path)
-    _, sha = read(item.path)
+    if preloaded is not None:
+        sha, _size, pre_view, _is_corrupt, parse_err, pre_orig, pre_orig_err = preloaded
+        if parse_err:
+            raise ValueError(parse_err)
+    else:
+        pre_view = pre_orig = None
+        pre_orig_err = ""
+        _, sha = read(item.path)
     if before != stamp(item.path) or (src and stamp(src.path) != src.stat):
         raise ValueError("file changed before cache lookup")
     # Never reuse a JP-only clean result for a potentially regional, conflicting or renamed file.
@@ -203,7 +214,7 @@ def _inspect(audit, item, data, registry, deep, include_original=False):
         return Inspection(item, "CLEAN_CACHED", sha, legit_empty_count=cached["legit_empty_count"],
                           jp_labels=cached["jp_labels"], cdn_sha=cached["cdn_sha256"]), cached, None
 
-    view = inspect_file(item, item.path, audit.registry, expected=sha)
+    view = pre_view if pre_view is not None else inspect_file(item, item.path, audit.registry, expected=sha)
     blanks = {s.key for s in view.slots if s.blank and s.role != "label" and not s.continuation}
     proof_binding = worker.digest(worker.encode([item.sid, signature, view.asset, view.path_id,
                                                  view.layout, view.others]))
@@ -215,10 +226,14 @@ def _inspect(audit, item, data, registry, deep, include_original=False):
     reason = ""
     if may_be_regional or blanks - proven or any(
             s.role != "label" and japanese(s.text) for s in view.slots):
-        try:
-            original = audit.pristine(item)
-        except Exception as exc:  # UnityPy can surface backend-specific decode errors.
-            reason = str(exc)
+        if preloaded is not None:
+            original = pre_orig
+            reason = pre_orig_err
+        else:
+            try:
+                original = audit.pristine(item)
+            except Exception as exc:  # UnityPy can surface backend-specific decode errors.
+                reason = str(exc)
         if original and not view.differences(original):
             proof = dict(binding=proof_binding, cdn_sha256=original.sha,
                          empty_slots=[s.key for s in original.slots if s.blank and s.role != "label"])
@@ -261,17 +276,67 @@ def inspect_translations(audit: Audit, *, deep=False, clear_cache=False, include
         data = _empty() if clear_cache or audit.read_only else ledger.load()
         registry = None if audit.read_only else _content_signature(audit.registry)
 
-        def inspect(item):
+        can_proc = (
+            audit.workers > 1
+            and len(items) >= _parallel.DEFAULT_PROCESS_THRESHOLD
+            and inspect_file is _ORIG_INSPECT_FILE
+            and type(audit).pristine is Audit.pristine
+            and "pristine" not in audit.__dict__
+        )
+        preloaded_map: dict[int, tuple] = {}
+        if can_proc:
+            # Only pre-parse items that are not obviously cache-eligible when deep=False.
+            to_parse_indices = []
+            for idx, item in enumerate(items):
+                rel = item.relative.as_posix()
+                cached = data["verified_bundles"].get(rel)
+                if deep or clear_cache or audit.read_only or not cached or item.misnamed:
+                    to_parse_indices.append(idx)
+            if len(to_parse_indices) >= _parallel.DEFAULT_PROCESS_THRESHOLD:
+                reg_str = str(audit.registry) if audit.registry else None
+                tasks = [
+                    (
+                        items[idx].family.name,
+                        items[idx].sid,
+                        str(items[idx].path),
+                        reg_str,
+                        str(items[idx].source.path) if items[idx].source else None,
+                        items[idx].source.version if items[idx].source else None,
+                        items[idx].source.md5 if items[idx].source else None,
+                        items[idx].source.stat if items[idx].source else None,
+                        bool(items[idx].source.listed) if items[idx].source else False,
+                    )
+                    for idx in to_parse_indices
+                ]
+                total = len(tasks)
+                parsed = _parallel.parallel_process_map(
+                    tasks,
+                    _parallel.parse_integrity_bundle_worker,
+                    max_workers=audit.workers,
+                    per_item_timeout=audit.item_timeout,
+                    timeout_factory=lambda _t, err: ("", 0, None, False, str(err), None, ""),
+                    on_progress=lambda done, _t, task: audit.progress(f"{done}/{total} {Path(task[2]).name} PARSED"),
+                    cancel_event=audit.cancel_event,
+                )
+                for idx, val in zip(to_parse_indices, parsed):
+                    preloaded_map[idx] = val
+
+        indexed_items = list(enumerate(items))
+
+        def inspect(pair):
+            idx, item = pair
             try:
-                return _inspect(audit, item, data, registry, deep, include_original)
+                return _inspect(audit, item, data, registry, deep, include_original,
+                                preloaded=preloaded_map.get(idx))
             except Exception as exc:
                 return Inspection(item, "NEEDS_INTEGRITY_CHECK", reason=f"PARSE_ERROR: {exc}"), None, None
 
-        def on_timeout(item, exc):
+        def on_timeout(pair, exc):
+            _idx, item = pair
             return Inspection(item, "NEEDS_INTEGRITY_CHECK", reason=str(exc)), None, None
 
         for result, clean, proof in audit.parallel(
-            items, inspect, summary=lambda row: row[0], timeout_factory=on_timeout
+            indexed_items, inspect, summary=lambda row: row[0], timeout_factory=on_timeout
         ):
             results.append(result)
             if audit.read_only:

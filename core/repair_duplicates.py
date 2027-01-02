@@ -15,6 +15,7 @@ from .translation_inspector import Ledger
 
 PATTERN_BYTE_IDENTICAL = "BYTE_IDENTICAL"
 PATTERN_AUTO_MISORA_VS_LEGACY_GLOBAL = "AUTO_MISORA_VS_LEGACY_GLOBAL"
+PATTERN_FOLDER_PAIR = "FOLDER_PAIR"
 PATTERN_AMBIGUOUS = "AMBIGUOUS"
 
 _AUTO_MISORA_PARTS = tuple(p.casefold() for p in Path(config.DEFAULT_OUTPUT_SUBDIR).parts)
@@ -51,10 +52,18 @@ class DuplicateGroup:
     recommended_keep: Path | None = None
     auto_misora_row: object = None
     legacy_global_row: object = None
+    folder_pair: tuple[str, str] = ()
 
     @property
     def key(self) -> str:
         return f"{self.family}/{self.sid}"
+
+    def row_in_folder(self, folder: str):
+        want = folder.casefold()
+        for r in self.rows:
+            if (r.item.relative.parent.as_posix() or ".").casefold() == want:
+                return r
+        return None
 
 
 def _untranslated_count(row) -> int:
@@ -84,6 +93,8 @@ def classify_duplicate_group(family: str, sid: str, rows: tuple) -> DuplicateGro
         )
 
     if len(ordered) == 2 and all_valid:
+        dir_a = ordered[0].item.relative.parent.as_posix() or "."
+        dir_b = ordered[1].item.relative.parent.as_posix() or "."
         auto_row = next((r for r in ordered if is_auto_misora_path(r.item)), None)
         legacy_row = next((r for r in ordered if global_reference.is_legacy_global_path(r.item)), None)
         if auto_row is not None and legacy_row is not None and auto_row is not legacy_row:
@@ -99,6 +110,19 @@ def classify_duplicate_group(family: str, sid: str, rows: tuple) -> DuplicateGro
                 recommended_keep=auto_row.item.path if auto_clean else None,
                 auto_misora_row=auto_row,
                 legacy_global_row=legacy_row,
+                folder_pair=(dir_a, dir_b),
+            )
+        if dir_a.casefold() != dir_b.casefold():
+            # Group ANY consistent 2-folder duplicate pair (e.g. lipsync_love vs lipsync_love_Partial)
+            # so users get 1-click batch resolution instead of 1-by-1 picking.
+            pair = tuple(sorted((dir_a, dir_b), key=str.casefold))
+            return DuplicateGroup(
+                family=family,
+                sid=sid,
+                rows=ordered,
+                pattern=PATTERN_FOLDER_PAIR,
+                recommended_keep=None,
+                folder_pair=pair,
             )
 
     return DuplicateGroup(
